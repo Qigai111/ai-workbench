@@ -1,0 +1,79 @@
+export type AccountKind = "relay" | "official";
+export type AdapterName = "newapi" | "oneapi" | "manual";
+export type CredentialKind = "account_token" | "model_key";
+export type TaskType = "deadline" | "weekly";
+
+export interface Account {
+  id: number;
+  name: string;
+  kind: AccountKind;
+  adapter: AdapterName;
+  baseUrl: string | null;
+  currency: string;
+  quotaPerUnit: number | null;
+  siteTimezone: string;
+  archivedAt: string | null;
+  createdAt: string;
+  credentialKind: CredentialKind | null;
+  credentialHint: string | null;
+  capabilities: Record<string, boolean>;
+  lastOkAt: string | null;
+  usage: DailyUsage | null;
+}
+
+export interface DailyUsage {
+  accountId: number;
+  usageDate: string;
+  consumedQuota: number | null;
+  balanceQuota: number | null;
+  planRemainingQuota: number | null;
+  planResetAt: string | null;
+  source: string;
+  status: string;
+  updatedAt: string;
+}
+
+export interface Subscription {
+  id: number;
+  accountId: number | null;
+  name: string;
+  priceMinor: number;
+  currency: string;
+  billingCycle: string;
+  renewDate: string | null;
+  autoRenew: boolean;
+  manualUsed: string;
+  manualUpdatedAt: string | null;
+  notes: string;
+  archivedAt: string | null;
+  createdAt: string;
+}
+
+export interface Task {
+  id: number;
+  title: string;
+  type: TaskType;
+  dueDate: string | null;
+  dueTime: string | null;
+  weekdays: number[];
+  priority: number;
+  notes: string;
+  paused: boolean;
+  archivedAt: string | null;
+  createdAt: string;
+}
+
+export interface TaskItem extends Task {
+  occurrenceDate: string;
+  occurrenceStatus: "pending" | "done" | "skipped";
+}
+
+export interface SyncRun {
+  id: number;
+  accountId: number;
+  trigger: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: string;
+  errorMessage: string | null;
+}

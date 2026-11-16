@@ -1,0 +1,27 @@
+import type { Account } from "@/lib/types";
+
+export interface AdapterCapabilities {
+  status: boolean;
+  account: boolean;
+  todayUsage: boolean;
+  plan: boolean;
+}
+
+export interface AdapterResult {
+  capabilities: AdapterCapabilities;
+  quotaPerUnit: number | null;
+  balanceQuota: number | null;
+  usedQuota: number | null;
+  consumedToday: number | null;
+  planRemainingQuota: number | null;
+  planResetAt: string | null;
+}
+
+export interface Adapter {
+  probe(account: Account, secret: string): Promise<{ capabilities: AdapterCapabilities; quotaPerUnit: number | null }>;
+  fetchUsage(account: Account, secret: string): Promise<AdapterResult>;
+}
+
+export function emptyCapabilities(): AdapterCapabilities {
+  return { status: false, account: false, todayUsage: false, plan: false };
+}

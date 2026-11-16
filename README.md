@@ -1,0 +1,48 @@
+# AI Workbench
+
+个人 AI 订阅、中转站额度和截止日/每周任务工作台。本地 Web 运行，数据保存在 SQLite。
+
+## 快速开始
+
+```bash
+npm install
+npm run setup                  # 安全生成 .env.local 和本地加密主密钥
+npm run dev:all                # Web :3100 + Worker
+```
+
+浏览器打开 <http://127.0.0.1:3100>。
+
+## 日常运行
+
+```bash
+npm run build
+npm run start
+npm run worker
+```
+
+也可以安装 systemd 用户服务：
+
+```bash
+chmod +x scripts/*.sh
+./scripts/install-autostart.sh
+```
+
+Worker 每 5 秒检查手动刷新请求，并按设置周期同步中转站。New API/One API 账户需要账户级访问凭据；站点地址、凭据、余额与消费数据都只在服务端处理。
+
+## 数据与备份
+
+- SQLite 文件：`data/workbench.db`
+- 手动备份：`./scripts/backup.sh`
+- 恢复：`./scripts/restore.sh /path/to/workbench.db`
+- 默认保留最近 14 份备份；安装自启时会启用每日 `Persistent=true` 备份 timer
+
+备份数据库后必须同时保留 `.env.local` 中的 `AIW_MASTER_KEY`，否则加密保存的中转站凭据无法恢复。
+
+## 检查
+
+```bash
+npm run type-check
+npm run lint
+npm run test
+npm run build
+```
