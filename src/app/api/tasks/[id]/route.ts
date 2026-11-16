@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { archiveTask, getTask, updateTask } from "@/db/repositories";
-import { assertSameOrigin, taskSchema } from "@/lib/validation";
+import { assertSameOrigin, taskPatchSchema } from "@/lib/validation";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const task = getTask(Number((await params).id));
@@ -10,7 +10,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     assertSameOrigin(request);
-    const input = taskSchema.partial().parse(await request.json());
+    const input = taskPatchSchema.parse(await request.json());
     const id = Number((await params).id);
     const current = getTask(id);
     if (!current) return NextResponse.json({ error: "任务不存在" }, { status: 404 });

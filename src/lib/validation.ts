@@ -11,38 +11,65 @@ export function isCalendarDate(value: string): boolean {
 
 const clockTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 
-export const accountSchema = z.object({
+const accountBase = z.object({
   name: z.string().trim().min(1).max(100),
   kind: z.enum(["relay", "official"]),
   adapter: z.enum(["newapi", "oneapi", "manual"]),
   baseUrl: z.string().trim().max(500).nullable().optional(),
-  currency: z.string().trim().min(1).max(8).default("USD"),
-  siteTimezone: z.string().trim().min(1).max(80).default("Asia/Shanghai"),
+  currency: z.string().trim().min(1).max(8),
+  siteTimezone: z.string().trim().min(1).max(80),
   credential: z.string().trim().max(2000).optional(),
-  credentialKind: z.enum(["account_token", "model_key"]).default("account_token"),
+  credentialKind: z.enum(["account_token", "model_key"]),
 });
 
-export const subscriptionSchema = z.object({
+export const accountSchema = accountBase.extend({
+  currency: accountBase.shape.currency.default("USD"),
+  siteTimezone: accountBase.shape.siteTimezone.default("Asia/Shanghai"),
+  credentialKind: accountBase.shape.credentialKind.default("account_token"),
+});
+
+export const accountPatchSchema = accountBase.partial();
+
+const subscriptionBase = z.object({
   accountId: z.number().int().positive().nullable().optional(),
   name: z.string().trim().min(1).max(100),
-  priceMinor: z.number().int().nonnegative().default(0),
-  currency: z.string().trim().min(1).max(8).default("USD"),
-  billingCycle: z.enum(["monthly", "yearly", "custom"]).default("monthly"),
+  priceMinor: z.number().int().nonnegative(),
+  currency: z.string().trim().min(1).max(8),
+  billingCycle: z.enum(["monthly", "yearly", "custom"]),
   renewDate: calendarDate.nullable().optional(),
-  autoRenew: z.boolean().default(true),
-  manualUsed: z.string().max(200).default(""),
-  notes: z.string().max(2000).default(""),
+  autoRenew: z.boolean(),
+  manualUsed: z.string().max(200),
+  notes: z.string().max(2000),
 });
 
-export const taskSchema = z.object({
+export const subscriptionSchema = subscriptionBase.extend({
+  priceMinor: subscriptionBase.shape.priceMinor.default(0),
+  currency: subscriptionBase.shape.currency.default("USD"),
+  billingCycle: subscriptionBase.shape.billingCycle.default("monthly"),
+  autoRenew: subscriptionBase.shape.autoRenew.default(true),
+  manualUsed: subscriptionBase.shape.manualUsed.default(""),
+  notes: subscriptionBase.shape.notes.default(""),
+});
+
+export const subscriptionPatchSchema = subscriptionBase.partial();
+
+const taskBase = z.object({
   title: z.string().trim().min(1).max(200),
   type: z.enum(["deadline", "weekly"]),
   dueDate: calendarDate.nullable().optional(),
   dueTime: clockTime.nullable().optional(),
-  weekdays: z.array(z.number().int().min(1).max(7)).max(7).default([]),
-  priority: z.number().int().min(1).max(3).default(2),
-  notes: z.string().max(2000).default(""),
+  weekdays: z.array(z.number().int().min(1).max(7)).max(7),
+  priority: z.number().int().min(1).max(3),
+  notes: z.string().max(2000),
 });
+
+export const taskSchema = taskBase.extend({
+  weekdays: taskBase.shape.weekdays.default([]),
+  priority: taskBase.shape.priority.default(2),
+  notes: taskBase.shape.notes.default(""),
+});
+
+export const taskPatchSchema = taskBase.partial();
 
 export function safeUrl(value: string | null | undefined): string | null {
   if (!value) return null;

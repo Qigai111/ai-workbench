@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { archiveAccount, getAccount, updateAccount } from "@/db/repositories";
-import { accountSchema, assertSameOrigin, safeUrl } from "@/lib/validation";
+import { accountPatchSchema, assertSameOrigin, safeUrl } from "@/lib/validation";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -12,7 +12,7 @@ export async function GET(_request: Request, context: Context) {
 export async function PATCH(request: Request, context: Context) {
   try {
     assertSameOrigin(request);
-    const body = accountSchema.partial().parse(await request.json());
+    const body = accountPatchSchema.parse(await request.json());
     if (body.credential && body.credential.length < 4) throw new Error("凭据长度无效");
     const account = updateAccount(Number((await context.params).id), { ...body, baseUrl: body.baseUrl === undefined ? undefined : safeUrl(body.baseUrl) });
     return account ? NextResponse.json({ account }) : NextResponse.json({ error: "账户不存在" }, { status: 404 });

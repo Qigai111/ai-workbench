@@ -57,7 +57,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
     return { status, message: status === "ok" ? "同步完成" : "余额已更新，今日统计接口不可用" };
   } catch (error) {
     const message = adapterError(error).replace(/(?:sk-|Bearer\s*)[A-Za-z0-9._-]{8,}/gi, "[已隐藏]");
-    markDailyUsageStatus(accountId, "stale");
+    markDailyUsageStatus(accountId, "error");
     if (runId !== null) finishSyncRun(runId, "error", message, account.capabilities);
     return { status: "error", message };
   } finally {
