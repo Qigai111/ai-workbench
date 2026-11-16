@@ -14,7 +14,7 @@ const clockTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const accountBase = z.object({
   name: z.string().trim().min(1).max(100),
   kind: z.enum(["relay", "official"]),
-  adapter: z.enum(["newapi", "oneapi", "manual"]),
+  adapter: z.enum(["newapi", "oneapi", "manual", "opencodego", "glmcoding"]),
   baseUrl: z.string().trim().max(500).nullable().optional(),
   currency: z.string().trim().min(1).max(8),
   siteTimezone: z.string().trim().min(1).max(80),

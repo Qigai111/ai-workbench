@@ -1,5 +1,5 @@
 export type AccountKind = "relay" | "official";
-export type AdapterName = "newapi" | "oneapi" | "manual";
+export type AdapterName = "newapi" | "oneapi" | "manual" | "opencodego" | "glmcoding";
 export type CredentialKind = "account_token" | "model_key";
 export type TaskType = "deadline" | "weekly";
 
@@ -28,6 +28,11 @@ export interface DailyUsage {
   balanceQuota: number | null;
   planRemainingQuota: number | null;
   planResetAt: string | null;
+  rollingPercent: number | null;
+  rollingResetAt: string | null;
+  weeklyPercent: number | null;
+  weeklyResetAt: string | null;
+  planTier: string | null;
   source: string;
   status: string;
   updatedAt: string;

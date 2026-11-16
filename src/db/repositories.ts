@@ -31,6 +31,11 @@ function mapUsage(row: Row | undefined): DailyUsage | null {
     balanceQuota: row.balance_quota == null ? null : Number(row.balance_quota),
     planRemainingQuota: row.plan_remaining_quota == null ? null : Number(row.plan_remaining_quota),
     planResetAt: row.plan_reset_at == null ? null : String(row.plan_reset_at),
+    rollingPercent: row.rolling_percent == null ? null : Number(row.rolling_percent),
+    rollingResetAt: row.rolling_reset_at == null ? null : String(row.rolling_reset_at),
+    weeklyPercent: row.weekly_percent == null ? null : Number(row.weekly_percent),
+    weeklyResetAt: row.weekly_reset_at == null ? null : String(row.weekly_reset_at),
+    planTier: row.plan_tier == null ? null : String(row.plan_tier),
     source: String(row.source),
     status: String(row.status),
     updatedAt: String(row.updated_at),
@@ -64,6 +69,7 @@ export function listAccounts(): Account[] {
            c.capabilities_json, c.last_ok_at,
            u.account_id AS usage_account_id, u.usage_date, u.consumed_quota,
            u.balance_quota, u.plan_remaining_quota, u.plan_reset_at,
+           u.rolling_percent, u.rolling_reset_at, u.weekly_percent, u.weekly_reset_at, u.plan_tier,
            u.source, u.status, u.updated_at
     FROM accounts a
     LEFT JOIN credentials c ON c.id = (SELECT id FROM credentials WHERE account_id = a.id ORDER BY id DESC LIMIT 1)
@@ -171,17 +177,26 @@ export function updateCapabilities(accountId: number, capabilities: object, quot
 
 export function upsertDailyUsage(usage: Omit<DailyUsage, "updatedAt">): void {
   db().prepare(`
-    INSERT INTO usage_daily(account_id, usage_date, consumed_quota, balance_quota, plan_remaining_quota, plan_reset_at, source, status, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO usage_daily(account_id, usage_date, consumed_quota, balance_quota, plan_remaining_quota, plan_reset_at,
+                            rolling_percent, rolling_reset_at, weekly_percent, weekly_reset_at, plan_tier,
+                            source, status, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(account_id, usage_date) DO UPDATE SET
       consumed_quota = excluded.consumed_quota,
       balance_quota = excluded.balance_quota,
       plan_remaining_quota = excluded.plan_remaining_quota,
       plan_reset_at = excluded.plan_reset_at,
+      rolling_percent = excluded.rolling_percent,
+      rolling_reset_at = excluded.rolling_reset_at,
+      weekly_percent = excluded.weekly_percent,
+      weekly_reset_at = excluded.weekly_reset_at,
+      plan_tier = excluded.plan_tier,
       source = excluded.source,
       status = excluded.status,
       updated_at = excluded.updated_at
-  `).run(usage.accountId, usage.usageDate, usage.consumedQuota, usage.balanceQuota, usage.planRemainingQuota, usage.planResetAt, usage.source, usage.status, nowIso());
+  `).run(usage.accountId, usage.usageDate, usage.consumedQuota, usage.balanceQuota, usage.planRemainingQuota, usage.planResetAt,
+         usage.rollingPercent, usage.rollingResetAt, usage.weeklyPercent, usage.weeklyResetAt, usage.planTier,
+         usage.source, usage.status, nowIso());
 }
 
 export function addUsageSample(accountId: number, balanceQuota: number | null, usedQuota: number | null): void {
@@ -318,6 +333,11 @@ export function saveManualAccountUsage(accountId: number, input: { consumedQuota
     balanceQuota: input.balanceQuota,
     planRemainingQuota: input.remainingQuota,
     planResetAt: null,
+    rollingPercent: null,
+    rollingResetAt: null,
+    weeklyPercent: null,
+    weeklyResetAt: null,
+    planTier: null,
     source: "manual",
     status: "ok",
   });

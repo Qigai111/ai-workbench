@@ -15,6 +15,11 @@ export interface AdapterResult {
   consumedToday: number | null;
   planRemainingQuota: number | null;
   planResetAt: string | null;
+  rollingPercent?: number | null;
+  rollingResetAt?: string | null;
+  weeklyPercent?: number | null;
+  weeklyResetAt?: string | null;
+  planTier?: string | null;
 }
 
 export interface Adapter {

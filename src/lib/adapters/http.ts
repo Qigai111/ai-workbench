@@ -22,6 +22,15 @@ export async function assertSafeTarget(urlValue: string): Promise<void> {
 
 export async function fetchJson(url: string, init: RequestInit = {}): Promise<{ status: number; data: unknown }> {
   await assertSafeTarget(url);
+  return fetchJsonRaw(url, init);
+}
+
+/** Fetch from a hardcoded external URL without SSRF checking. */
+export async function fetchJsonExternal(url: string, init: RequestInit = {}): Promise<{ status: number; data: unknown }> {
+  return fetchJsonRaw(url, init);
+}
+
+async function fetchJsonRaw(url: string, init: RequestInit): Promise<{ status: number; data: unknown }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {

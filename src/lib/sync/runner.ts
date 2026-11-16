@@ -38,7 +38,8 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
         source = "estimate";
       }
     }
-    if (consumed === null) source = "unknown";
+    if (result.rollingPercent !== null) source = "plan_window";
+    else if (consumed === null) source = "unknown";
 
     upsertDailyUsage({
       accountId,
@@ -47,12 +48,17 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
       balanceQuota: result.balanceQuota,
       planRemainingQuota: result.planRemainingQuota,
       planResetAt: result.planResetAt,
+      rollingPercent: result.rollingPercent ?? null,
+      rollingResetAt: result.rollingResetAt ?? null,
+      weeklyPercent: result.weeklyPercent ?? null,
+      weeklyResetAt: result.weeklyResetAt ?? null,
+      planTier: result.planTier ?? null,
       source,
-      status: result.consumedToday === null ? "partial" : "ok",
+      status: source === "plan_window" ? "ok" : (result.consumedToday === null ? "partial" : "ok"),
     });
     addUsageSample(accountId, result.balanceQuota, result.usedQuota);
     updateCapabilities(accountId, result.capabilities, result.quotaPerUnit, nowIso());
-    const status = result.consumedToday === null ? "partial" : "ok";
+    const status = source === "plan_window" ? "ok" : (result.consumedToday === null ? "partial" : "ok");
     finishSyncRun(runId, status, null, result.capabilities);
     return { status, message: status === "ok" ? "同步完成" : "余额已更新，今日统计接口不可用" };
   } catch (error) {
