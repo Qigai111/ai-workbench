@@ -15,6 +15,7 @@ export function useApi<T>(url: string, initial: T) {
     setLoading(true);
     try {
       const response = await fetch(url, { cache: "no-store" });
+      if (response.status === 401) { window.location.replace("/login"); return; }
       const body = await response.json() as T & { error?: string };
       if (!response.ok) throw new Error(body.error || "请求失败");
       setData(body);
@@ -35,6 +36,7 @@ export function useApi<T>(url: string, initial: T) {
 
 export async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
+  if (response.status === 401 && !url.startsWith("/api/auth/")) window.location.replace("/login");
   const data = await response.json() as T & { error?: string };
   if (!response.ok) throw new Error(data.error || "请求失败");
   return data;

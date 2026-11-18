@@ -1,16 +1,17 @@
 import { NextResponse } from "next/server";
+import { withWorkspace } from "@/lib/auth";
 import { acquireSyncLock, archiveAccount, getAccount, queueSyncRequest, releaseSyncLock, updateAccount } from "@/db/repositories";
 import { accountPatchSchema, assertSameOrigin, safeUrl, sub2apiBaseUrl } from "@/lib/validation";
 import { isSub2ApiKey } from "@/lib/sub2api";
 
 type Context = { params: Promise<{ id: string }> };
 
-export async function GET(_request: Request, context: Context) {
+export const GET = withWorkspace(async (_request, context: Context) => {
   const account = getAccount(Number((await context.params).id));
   return account ? NextResponse.json({ account }) : NextResponse.json({ error: "账户不存在" }, { status: 404 });
-}
+});
 
-export async function PATCH(request: Request, context: Context) {
+export const PATCH = withWorkspace(async (request, context: Context) => {
   try {
     assertSameOrigin(request);
     const body = accountPatchSchema.parse(await request.json());
@@ -38,9 +39,9 @@ export async function PATCH(request: Request, context: Context) {
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "请求无效" }, { status: 400 });
   }
-}
+});
 
-export async function DELETE(request: Request, context: Context) {
+export const DELETE = withWorkspace(async (request, context: Context) => {
   try {
     assertSameOrigin(request);
     archiveAccount(Number((await context.params).id));
@@ -48,4 +49,4 @@ export async function DELETE(request: Request, context: Context) {
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "删除失败" }, { status: 400 });
   }
-}
+});

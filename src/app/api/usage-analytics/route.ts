@@ -1,9 +1,10 @@
 import { listAnalyticsAccounts, readAnalyticsDays } from "@/db/usage-analytics";
+import { withWorkspace } from "@/lib/auth";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
 import { isCalendarDate } from "@/lib/validation";
 
-export function GET(request: Request) {
+export const GET = withWorkspace((request) => {
   const params = new URL(request.url).searchParams;
   const today = todayInTimezone(ANALYTICS_TIMEZONE);
   const date = params.get("date") ?? today;
@@ -19,4 +20,4 @@ export function GET(request: Request) {
   const { start, end } = usageRange(period as UsagePeriod, date, today);
   const days = accountId === null ? [] : readAnalyticsDays(accountId, start, end);
   return Response.json({ accounts, accountId, today, start, end, days }, { headers: { "Cache-Control": "no-store" } });
-}
+});

@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
+import { withWorkspace } from "@/lib/auth";
 import { archiveTask, getTask, updateTask } from "@/db/repositories";
 import { assertSameOrigin, taskPatchSchema } from "@/lib/validation";
 
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const GET = withWorkspace(async (_request, { params }: { params: Promise<{ id: string }> }) => {
   const task = getTask(Number((await params).id));
   return task ? NextResponse.json({ task }) : NextResponse.json({ error: "任务不存在" }, { status: 404 });
-}
+});
 
-export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const PATCH = withWorkspace(async (request, { params }: { params: Promise<{ id: string }> }) => {
   try {
     assertSameOrigin(request);
     const input = taskPatchSchema.parse(await request.json());
@@ -22,9 +23,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "请求无效" }, { status: 400 });
   }
-}
+});
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const DELETE = withWorkspace(async (request, { params }: { params: Promise<{ id: string }> }) => {
   try {
     assertSameOrigin(request);
     archiveTask(Number((await params).id));
@@ -32,4 +33,4 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "删除失败" }, { status: 400 });
   }
-}
+});

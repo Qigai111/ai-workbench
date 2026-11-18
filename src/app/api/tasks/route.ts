@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
+import { withWorkspace } from "@/lib/auth";
 import { createTask, listTaskItems, listTasks } from "@/db/repositories";
 import { assertSameOrigin, isCalendarDate, taskSchema } from "@/lib/validation";
 import { todayInTimezone } from "@/lib/time";
 
-export function GET(request: Request) {
+export const GET = withWorkspace((request) => {
   const url = new URL(request.url);
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
@@ -21,9 +22,9 @@ export function GET(request: Request) {
     return NextResponse.json({ tasks: listTaskItems(from, to) });
   }
   return NextResponse.json({ tasks: listTasks() });
-}
+});
 
-export async function POST(request: Request) {
+export const POST = withWorkspace(async (request) => {
   try {
     assertSameOrigin(request);
     const input = taskSchema.parse(await request.json());
@@ -33,4 +34,4 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "请求无效" }, { status: 400 });
   }
-}
+});

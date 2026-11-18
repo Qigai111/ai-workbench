@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
+import { withWorkspace } from "@/lib/auth";
 import { assertSameOrigin } from "@/lib/validation";
 import { getAccount, queueSyncRequest } from "@/db/repositories";
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const POST = withWorkspace(async (request, { params }: { params: Promise<{ id: string }> }) => {
   try {
     assertSameOrigin(request);
     const id = Number((await params).id);
@@ -12,4 +13,4 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "刷新失败" }, { status: 400 });
   }
-}
+});

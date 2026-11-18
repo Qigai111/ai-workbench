@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { withWorkspace } from "@/lib/auth";
 import { getTask, setTaskOccurrence } from "@/db/repositories";
 import { assertSameOrigin } from "@/lib/validation";
 import { z } from "zod";
@@ -8,7 +9,7 @@ const schema = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }, "日期无效"), status: z.enum(["done", "skipped", "pending"]) });
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const POST = withWorkspace(async (request, { params }: { params: Promise<{ id: string }> }) => {
   try {
     assertSameOrigin(request);
     const taskId = Number((await params).id);
@@ -19,4 +20,4 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "请求无效" }, { status: 400 });
   }
-}
+});

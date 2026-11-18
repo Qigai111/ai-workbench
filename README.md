@@ -1,16 +1,23 @@
 # AI Workbench
 
-个人 AI 订阅、中转站额度和截止日/每周任务工作台。本地 Web 运行，数据保存在 SQLite。
+AI 用量、套餐额度、订阅和任务工作台。支持在本机或云服务器运行，数据保存在 SQLite。
 
 ## 快速开始
 
 ```bash
 npm install
 npm run setup                  # 安全生成 .env.local 和本地加密主密钥
+npm run user -- add owner      # 输入密码，创建首个登录账户
 npm run dev:all                # Web :3100 + Worker
 ```
 
 浏览器打开 <http://127.0.0.1:3100>。
+
+## 登录与邀请
+
+首个账户继承 `data/workbench.db` 中的已有记录。管理员可在服务器上运行 `npm run user -- add <用户名>` 给新用户创建独立工作区。用 `npm run user -- reset <用户名>` 修改密码并注销该用户的旧会话。
+
+网页默认绑定 `127.0.0.1`。可以用 SSH 隧道访问。对外提供服务时，在受信任的 HTTPS 反向代理后运行，代理保留原始 `Host` 并覆盖 `X-Forwarded-Proto`。生产部署需要 Node.js 22.19 或更新版本。
 
 ## 日常运行
 
@@ -29,7 +36,7 @@ chmod +x scripts/*.sh
 
 Worker 每 5 秒检查手动刷新请求，并按设置周期同步中转站。New API/One API 账户需要账户级访问凭据；站点地址、凭据、余额与消费数据都只在服务端处理。
 
-Sub2API 网关（例如鑫旺 Neko API）选择 **AI 资源 → 添加账户 → Sub2API（模型 Key）**，填入 HTTPS 站点根地址或配置中的 `/v1` 地址，再填写该站发放的模型 API Key。Worker 只请求 `GET /v1/usage`，不发起模型推理。卡片显示钱包余额和今日实扣，「明细与管理」可查看 Key 的请求数、Token 和按日记录。按日记录和「今日」沿用站点口径，不参与首页按本地日历计算的消费汇总。接口没有返回的数据保持未知。
+Sub2API 网关（例如鑫旺 Neko API）选择 **AI 资源 → 添加账户 → Sub2API（模型 Key）**，填入 HTTPS 站点根地址或配置中的 `/v1` 地址，再填写该站发放的模型 API Key。Worker 只请求 `GET /v1/usage`，不发起模型推理。卡片显示钱包余额和站点今日实扣，「明细与管理」可查看 Key 的请求数、Token 和按日记录。首页总览基于北京时间的历史采样，按币种汇总各 Key 的实扣，钱包余额单独展示。接口没有返回的数据保持未知。
 
 GLM Coding Plan V2 分开显示 5 小时和周额度的剩余比例，以及 MCP 剩余次数。每项重置时间以智谱接口返回为准。接口未返回的窗口不会推算，也不会与其他额度合并。
 
@@ -37,9 +44,9 @@ GLM Coding Plan V2 分开显示 5 小时和周额度的剩余比例，以及 MCP
 
 ## 数据与备份
 
-- SQLite 文件：`data/workbench.db`
+- 首个账户的 SQLite 文件为 `data/workbench.db`，其他工作区位于 `data/workspaces/<编号>/workbench.db`。登录账户及会话保存在 `data/identity.db`。
 - 手动备份：`./scripts/backup.sh`
-- 恢复：`./scripts/restore.sh /path/to/workbench.db`
+- 恢复首个工作区：`./scripts/restore.sh /path/to/workbench.db`
 - 默认保留最近 14 份备份；安装自启时会启用每日 `Persistent=true` 备份 timer
 
 备份数据库后必须同时保留 `.env.local` 中的 `AIW_MASTER_KEY`，否则加密保存的中转站凭据无法恢复。

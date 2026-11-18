@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
+import { withWorkspace } from "@/lib/auth";
 import { archiveSubscription, updateSubscription } from "@/db/repositories";
 import { assertSameOrigin, subscriptionPatchSchema } from "@/lib/validation";
 
-export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const PATCH = withWorkspace(async (request, { params }: { params: Promise<{ id: string }> }) => {
   try {
     assertSameOrigin(request);
     const input = subscriptionPatchSchema.parse(await request.json());
@@ -11,9 +12,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "请求无效" }, { status: 400 });
   }
-}
+});
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const DELETE = withWorkspace(async (request, { params }: { params: Promise<{ id: string }> }) => {
   try {
     assertSameOrigin(request);
     archiveSubscription(Number((await params).id));
@@ -21,4 +22,4 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "删除失败" }, { status: 400 });
   }
-}
+});

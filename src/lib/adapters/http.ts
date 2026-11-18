@@ -1,28 +1,35 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { Agent, fetch as dispatchFetch, type RequestInit as DispatchOptions } from "undici";
+import ipaddr from "ipaddr.js";
+import { workspaceId } from "@/lib/workspace";
 
-function isPrivateAddress(address: string): boolean {
-  const normalized = address.toLowerCase().replace(/^::ffff:/, "");
-  if (isIP(normalized) === 4) {
-    const [a, b] = normalized.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-  }
-  return normalized === "::1" || normalized === "::" || normalized.startsWith("fc") || normalized.startsWith("fd") || normalized.startsWith("fe80:");
-}
+const isPublicAddress = (value: string) => ipaddr.process(value).range() === "unicast";
 
-export async function assertSafeTarget(urlValue: string): Promise<void> {
+async function resolveTarget(urlValue: string) {
   const url = new URL(urlValue);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("站点地址只能使用 HTTP 或 HTTPS");
-  if (process.env.AIW_ALLOW_PRIVATE_HOSTS === "true") return;
-  if (url.hostname === "localhost" || url.hostname.endsWith(".localhost") || url.hostname.endsWith(".local")) throw new Error("默认禁止访问本机或局域网地址");
-  const literal = isIP(url.hostname);
-  const addresses = literal ? [{ address: url.hostname }] : await lookup(url.hostname, { all: true, verbatim: true });
-  if (addresses.length === 0 || addresses.some(({ address }) => isPrivateAddress(address))) throw new Error("站点地址解析到本机或私有网络，已拒绝连接");
+  if (workspaceId() === 1 && process.env.AIW_ALLOW_PRIVATE_HOSTS === "true") return null;
+  const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) throw new Error("默认禁止访问本机或局域网地址");
+  const literal = isIP(hostname);
+  const addresses = literal ? [{ address: hostname, family: literal }] : await lookup(hostname, { all: true, order: "verbatim" });
+  if (addresses.length === 0 || addresses.some(({ address }) => !isPublicAddress(address))) throw new Error("站点地址解析到非公网地址，已拒绝连接");
+  return addresses;
 }
 
 export async function fetchJson(url: string, init: RequestInit = {}): Promise<{ status: number; data: unknown }> {
-  await assertSafeTarget(url);
-  return fetchJsonRaw(url, init);
+  const addresses = await resolveTarget(url);
+  if (!addresses) return fetchJsonRaw(url, init);
+  // Reuse the verified DNS answers at connection time while preserving HTTP Host and TLS SNI.
+  const agent = new Agent({ connect: { autoSelectFamily: true, lookup: (_hostname, options, callback) => {
+    const selected = options.family ? addresses.filter(({ family }) => family === options.family) : addresses;
+    if (!selected.length) return callback(Object.assign(new Error("站点没有可用地址"), { code: "ENOTFOUND" }), "", 0);
+    if (options.all) return callback(null, selected);
+    callback(null, selected[0].address, selected[0].family);
+  } } });
+  try { return await fetchJsonRaw(url, init, agent); }
+  finally { await agent.destroy(); }
 }
 
 /** Fetch from a hardcoded external URL without SSRF checking. */
@@ -30,16 +37,17 @@ export async function fetchJsonExternal(url: string, init: RequestInit = {}): Pr
   return fetchJsonRaw(url, init);
 }
 
-async function fetchJsonRaw(url: string, init: RequestInit): Promise<{ status: number; data: unknown }> {
+async function fetchJsonRaw(url: string, init: RequestInit, dispatcher?: Agent): Promise<{ status: number; data: unknown }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {
-    const response = await fetch(url, {
+    const options: RequestInit = {
       ...init,
       redirect: "error",
       signal: controller.signal,
       headers: { Accept: "application/json", "User-Agent": "ai-workbench/0.1", ...(init.headers || {}) },
-    });
+    };
+    const response = dispatcher ? await dispatchFetch(url, { ...options as DispatchOptions, dispatcher }) : await fetch(url, options);
     const reader = response.body?.getReader();
     let text = "";
     let size = 0;

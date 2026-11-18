@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
+import { withWorkspace } from "@/lib/auth";
 import { createSubscription, listSubscriptions } from "@/db/repositories";
 import { assertSameOrigin, subscriptionSchema } from "@/lib/validation";
 
-export function GET() {
+export const GET = withWorkspace(() => {
   return NextResponse.json({ subscriptions: listSubscriptions() });
-}
+});
 
-export async function POST(request: Request) {
+export const POST = withWorkspace(async (request) => {
   try {
     assertSameOrigin(request);
     const input = subscriptionSchema.parse(await request.json());
@@ -14,4 +15,4 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "请求无效" }, { status: 400 });
   }
-}
+});

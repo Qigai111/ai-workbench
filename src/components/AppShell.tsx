@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot, CheckSquare, LayoutDashboard, Settings2 } from "lucide-react";
+import { Bot, CheckSquare, LayoutDashboard, LogOut, Settings2 } from "lucide-react";
 
 const links = [
-  { href: "/", label: "今日", icon: LayoutDashboard },
+  { href: "/", label: "总览", icon: LayoutDashboard },
   { href: "/ai", label: "AI 资源", icon: Bot },
   { href: "/tasks", label: "任务", icon: CheckSquare },
   { href: "/settings", label: "设置", icon: Settings2 },
@@ -24,6 +24,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               return <Link className="nav-link" aria-current={active ? "page" : undefined} href={href} key={href}><Icon size={16} aria-hidden="true" /><span>{label}</span></Link>;
             })}
           </nav>
+          <form className="shell-logout" action="/api/auth/logout" method="post"><button className="icon-button" type="submit" title="退出登录" aria-label="退出登录"><LogOut size={16} /></button></form>
         </div>
       </header>
       <main className="main">{children}</main>

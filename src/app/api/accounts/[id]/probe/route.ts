@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
+import { withWorkspace } from "@/lib/auth";
 import { acquireSyncLock, getAccount, getCredential, releaseSyncLock, updateCapabilities } from "@/db/repositories";
 import { getAdapter } from "@/lib/adapters/registry";
 import { assertSameOrigin } from "@/lib/validation";
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const POST = withWorkspace(async (request, { params }: { params: Promise<{ id: string }> }) => {
   try {
     assertSameOrigin(request);
     const id = Number((await params).id);
@@ -24,4 +25,4 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "连接测试失败" }, { status: 400 });
   }
-}
+});

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { withWorkspace } from "@/lib/auth";
 import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { getDb } from "@/db/client";
@@ -9,7 +10,7 @@ function sqlString(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 
-export async function POST(request: Request) {
+export const POST = withWorkspace(async (request) => {
   try {
     assertSameOrigin(request);
     const source = join(dataDirectory(), "workbench.db");
@@ -22,4 +23,4 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "备份失败" }, { status: 400 });
   }
-}
+});

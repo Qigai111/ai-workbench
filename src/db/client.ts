@@ -3,12 +3,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { dataDirectory } from "@/lib/paths";
 
-let database: DatabaseSync | null = null;
+const databases = new Map<string, DatabaseSync>();
 
 export function getDb(): DatabaseSync {
+  const path = join(dataDirectory(), "workbench.db");
+  const database = databases.get(path);
   if (database) return database;
-  const dir = dataDirectory();
-  const db = new DatabaseSync(join(dir, "workbench.db"));
+  const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec("CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);");
   const migrationPath = join(process.cwd(), "src/db/migrations");
@@ -28,11 +29,11 @@ export function getDb(): DatabaseSync {
       throw error;
     }
   }
-  database = db;
+  databases.set(path, db);
   return db;
 }
 
 export function closeDb(): void {
-  database?.close();
-  database = null;
+  for (const db of databases.values()) db.close();
+  databases.clear();
 }

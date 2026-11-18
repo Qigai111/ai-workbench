@@ -10,19 +10,21 @@ import { closeDb, getDb } from "@/db/client";
 import { acquireSyncLock, archiveAccount, claimSyncRequest, createAccount as insertAccount, getAccount, getCredential, latestSyncRequest, pendingSyncRequests, queueSyncRequest, releaseSyncLock, requeueSyncRequest } from "@/db/repositories";
 import { GET as getAnalytics } from "@/app/api/usage-analytics/route";
 import { readAnalyticsDays } from "@/db/usage-analytics";
+import { closeIdentity, login, setLogin } from "@/db/identity";
 import { fetchJson, fetchJsonExternal } from "@/lib/adapters/http";
 import { syncAccount } from "@/lib/sync/runner";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, shiftUsageDate } from "@/lib/usage-analytics";
 
 const sandbox = vi.hoisted(() => ({ dir: "" }));
-vi.mock("@/lib/paths", () => ({ dataDirectory: () => sandbox.dir }));
+vi.mock("@/lib/paths", () => ({ dataDirectory: () => sandbox.dir, dataRoot: () => sandbox.dir }));
 vi.mock("@/lib/adapters/http", { spy: true });
 const fetchMock = vi.mocked(fetchJson);
 
 const origin = "http://localhost:3100";
+let cookie: string;
 function request(method: string, body?: unknown) {
-  return new Request(`${origin}/api/accounts`, { method, headers: { origin, host: "localhost:3100", "content-type": "application/json" }, body: JSON.stringify(body) });
+  return new Request(`${origin}/api/accounts`, { method, headers: { origin, host: "localhost:3100", cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 
 async function createRelay() {
@@ -31,13 +33,18 @@ async function createRelay() {
   return (await response.json()).account.id as number;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   sandbox.dir = mkdtempSync(join(tmpdir(), "aiw-sub2api-test-"));
   vi.stubEnv("AIW_MASTER_KEY", randomBytes(32).toString("base64"));
+  await setLogin("tester", "fixture-password-only");
+  const result = await login("tester", "fixture-password-only");
+  if (result.status !== "ok") throw new Error("Fixture login failed");
+  cookie = `aiw_session=${result.token}`;
 });
 
 afterEach(() => {
   closeDb();
+  closeIdentity();
   rmSync(sandbox.dir, { recursive: true, force: true });
   vi.unstubAllEnvs();
   vi.resetAllMocks();
@@ -124,15 +131,15 @@ describe("Sub2API sync and account routes", () => {
     expect(readAnalyticsDays(id, old, today)).toMatchObject([{ date: old, modelsCurrent: true }, { date: today, requests: 3, modelsCurrent: false, models: [{ model: "current", requests: 2 }] }]);
     expect(getAccount(id)?.sub2apiUsage?.status).toBe("ok");
     archiveAccount(id);
-    const report = (id: number, date: string) => getAnalytics(new Request(`${origin}/api/usage-analytics?account=${id}&period=day&date=${date}`));
-    const archived = await report(id, old).json();
+    const report = (id: number, date: string) => getAnalytics(new Request(`${origin}/api/usage-analytics?account=${id}&period=day&date=${date}`, { headers: { cookie } }));
+    const archived = await (await report(id, old)).json();
     expect(archived.accounts).toEqual(expect.arrayContaining([expect.objectContaining({ id, archived: true, canRefresh: false })]));
     expect(archived.days).toMatchObject([{ date: old, models: [{ model: "historic" }] }]);
     expect(JSON.stringify(archived)).not.toContain("sk-fixture");
-    expect((await report(otherId, old).json()).days).toEqual([]);
-    expect(report(glm.id, old).status).toBe(404);
-    expect(report(id, "2026-02-30").status).toBe(400);
-    expect(getAnalytics(new Request(`${origin}/api/usage-analytics?period=constructor`)).status).toBe(400);
+    expect((await (await report(otherId, old)).json()).days).toEqual([]);
+    expect((await report(glm.id, old)).status).toBe(404);
+    expect((await report(id, "2026-02-30")).status).toBe(400);
+    expect((await getAnalytics(new Request(`${origin}/api/usage-analytics?period=constructor`, { headers: { cookie } }))).status).toBe(400);
   });
 });
 
