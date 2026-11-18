@@ -10,7 +10,7 @@ function dateLabel(date: string, today: string): { label: string; className: str
 }
 
 export function TaskList({ tasks, today, onStatus }: { tasks: TaskItem[]; today: string; onStatus: (task: TaskItem, status: "done" | "skipped" | "pending") => void }) {
-  if (tasks.length === 0) return <div className="empty">今天没有待办，保留一点空白给真正重要的事。</div>;
+  if (tasks.length === 0) return <div className="empty empty-line">暂无任务</div>;
   const sorted = [...tasks].sort((a, b) => {
     const aDone = a.occurrenceStatus !== "pending";
     const bDone = b.occurrenceStatus !== "pending";

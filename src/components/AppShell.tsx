@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import { Bot, CheckSquare, LayoutDashboard, Settings2 } from "lucide-react";
 
 const links = [
-  { href: "/", label: "今日工作台", icon: LayoutDashboard },
+  { href: "/", label: "今日", icon: LayoutDashboard },
   { href: "/ai", label: "AI 资源", icon: Bot },
-  { href: "/tasks", label: "任务安排", icon: CheckSquare },
+  { href: "/tasks", label: "任务", icon: CheckSquare },
   { href: "/settings", label: "设置", icon: Settings2 },
 ];
 
@@ -15,22 +15,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   return (
     <div className="app-shell">
-      <aside className="rail">
-        <div className="brand">
-          <div className="brand-mark">A</div>
-          <div className="brand-copy">
-            <div className="brand-title">AI Workbench</div>
-            <div className="brand-subtitle">个人资源工作台</div>
-          </div>
+      <header className="shell-header">
+        <div className="shell-inner">
+          <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">A</span>AI Workbench</Link>
+          <nav className="nav" aria-label="主导航">
+            {links.map(({ href, label, icon: Icon }) => {
+              const active = pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
+              return <Link className="nav-link" aria-current={active ? "page" : undefined} href={href} key={href}><Icon size={16} aria-hidden="true" /><span>{label}</span></Link>;
+            })}
+          </nav>
         </div>
-        <nav className="nav" aria-label="主导航">
-          {links.map(({ href, label, icon: Icon }) => {
-            const active = href === "/" ? pathname === href : pathname.startsWith(href);
-            return <Link className={`nav-link${active ? " active" : ""}`} href={href} key={href} title={label}><Icon size={18} strokeWidth={1.8} /><span>{label}</span></Link>;
-          })}
-        </nav>
-        <div className="rail-footer">本地数据<br />默认仅监听 127.0.0.1</div>
-      </aside>
+      </header>
       <main className="main">{children}</main>
     </div>
   );

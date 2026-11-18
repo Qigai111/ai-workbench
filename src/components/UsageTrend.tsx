@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { DailyUsage } from "@/lib/types";
 
-export function UsageTrend({ accountId, quotaPerUnit, currency }: { accountId: number; quotaPerUnit: number | null; currency: string }) {
+export function UsageTrend({ accountId, quotaPerUnit, currency, updatedAt }: { accountId: number; quotaPerUnit: number | null; currency: string; updatedAt?: string }) {
   const [usage, setUsage] = useState<DailyUsage[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -12,17 +12,18 @@ export function UsageTrend({ accountId, quotaPerUnit, currency }: { accountId: n
       .then(async (response) => {
         const result = await response.json() as { usage?: DailyUsage[]; error?: string };
         if (!response.ok) throw new Error(result.error || "读取历史失败");
-        if (active) setUsage(result.usage || []);
+        if (active) { setUsage(result.usage || []); setError(""); }
       })
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "读取历史失败"); });
     return () => { active = false; };
-  }, [accountId]);
+  }, [accountId, updatedAt]);
 
   if (error) return <div className="trend-empty">{error}</div>;
-  if (usage.length === 0) return <div className="trend-empty">暂无 7 日历史</div>;
-  const max = Math.max(1, ...usage.map((day) => day.consumedQuota || 0));
+  const days = usage.filter((day) => day.consumedQuota !== null).reverse();
+  if (days.length === 0) return <div className="trend-empty">暂无消耗记录</div>;
+  const max = Math.max(1, ...days.map((day) => day.consumedQuota ?? 0));
   return <div className="usage-trend" aria-label="最近 7 日消耗">
-    {usage.map((day) => {
+    {days.map((day) => {
       const amount = day.consumedQuota || 0;
       const height = amount > 0 ? Math.max(8, amount / max * 60) : 3;
       const display = quotaPerUnit ? `${currency} ${(amount / quotaPerUnit).toFixed(2)}` : `${amount.toLocaleString()} quota`;
