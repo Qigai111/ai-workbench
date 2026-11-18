@@ -1,4 +1,4 @@
-import { getAccount, getCredential, beginSyncRun, finishSyncRun, acquireSyncLock, releaseSyncLock, upsertDailyUsage, addUsageSample, dailyUsageBaseline, updateCapabilities, markDailyUsageStatus } from "@/db/repositories";
+import { getAccount, getCredential, beginSyncRun, finishSyncRun, acquireSyncLock, releaseSyncLock, upsertDailyUsage, addUsageSample, dailyUsageBaseline, updateCapabilities, markDailyUsageStatus, saveSub2ApiUsage, markSub2ApiUsageError } from "@/db/repositories";
 import { getAdapter } from "@/lib/adapters/registry";
 import { adapterError } from "@/lib/adapters/newapi";
 import { todayInTimezone, nowIso } from "@/lib/time";
@@ -9,18 +9,32 @@ export interface SyncOutcome {
 }
 
 export async function syncAccount(accountId: number, trigger: "manual" | "worker" | "probe" = "manual"): Promise<SyncOutcome> {
-  const account = getAccount(accountId);
+  let account = getAccount(accountId);
   if (!account || account.kind !== "relay") return { status: "error", message: "找不到中转站账户" };
   if (!acquireSyncLock(accountId, 90)) return { status: "busy", message: "该账户正在同步" };
   let runId: number | null = null;
+  let secret: string | undefined;
   try {
+    const current = getAccount(accountId);
+    if (!current || current.kind !== "relay") return { status: "error", message: "找不到中转站账户" };
+    account = current;
     runId = beginSyncRun(accountId, trigger);
-    const usageDate = todayInTimezone();
-    const baseline = dailyUsageBaseline(accountId, usageDate);
     const credential = getCredential(accountId);
     if (!credential) throw new Error("未配置账户访问凭据");
+    secret = credential.secret;
     const adapter = getAdapter(account.adapter);
-    const result = await adapter.fetchUsage(account, credential.secret);
+    const result = await adapter.fetchUsage(account, secret);
+    if (result.sub2api) {
+      const sampledAt = nowIso();
+      const status = result.sub2api.today ? "ok" : "partial";
+      saveSub2ApiUsage(accountId, result.sub2api, status, sampledAt);
+      updateCapabilities(accountId, result.capabilities, null, sampledAt);
+      finishSyncRun(runId, status, null, result.capabilities);
+      return { status, message: status === "ok" ? "Sub2API 用量已同步" : "已同步，站点未返回今日用量" };
+    }
+
+    const usageDate = todayInTimezone();
+    const baseline = dailyUsageBaseline(accountId, usageDate);
 
     let consumed = result.consumedToday;
     let source = "stat";
@@ -38,7 +52,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
         source = "estimate";
       }
     }
-    if (result.rollingPercent !== null) source = "plan_window";
+    if (result.rollingPercent != null || result.weeklyPercent != null || ((account.adapter === "opencodego" || account.adapter === "glmcoding") && result.planRemainingQuota !== null)) source = "plan_window";
     else if (consumed === null) source = "unknown";
 
     upsertDailyUsage({
@@ -62,8 +76,10 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
     finishSyncRun(runId, status, null, result.capabilities);
     return { status, message: status === "ok" ? "同步完成" : "余额已更新，今日统计接口不可用" };
   } catch (error) {
-    const message = adapterError(error).replace(/(?:sk-|Bearer\s*)[A-Za-z0-9._-]{8,}/gi, "[已隐藏]");
-    markDailyUsageStatus(accountId, "error");
+    const rawMessage = adapterError(error);
+    const message = (secret ? rawMessage.replaceAll(secret, "[已隐藏]") : rawMessage).replace(/(?:sk-|Bearer\s*)[A-Za-z0-9._-]{8,}/gi, "[已隐藏]");
+    if (account.adapter === "sub2api") markSub2ApiUsageError(accountId);
+    else markDailyUsageStatus(accountId, "error");
     if (runId !== null) finishSyncRun(runId, "error", message, account.capabilities);
     return { status: "error", message };
   } finally {

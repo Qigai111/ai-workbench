@@ -22,8 +22,8 @@ export default function HomePage() {
   const todayTasks = data.tasks.filter((task) => task.occurrenceDate <= data.today);
   const upcomingTasks = data.tasks.filter((task) => task.occurrenceDate > data.today);
   const dueSoon = data.subscriptions.filter((item) => { const days = daysUntil(item.renewDate, data.today); return days !== null && days <= 14 && days >= 0; });
-  const synced = data.accounts.filter((account) => account.usage?.status === "ok").length;
-  const failedCount = data.accounts.filter((account) => account.usage?.status === "error").length;
+  const synced = data.accounts.filter((account) => (account.sub2apiUsage ?? account.usage)?.status === "ok").length;
+  const failedCount = data.accounts.filter((account) => (account.sub2apiUsage ?? account.usage)?.status === "error").length;
   const dailySpend = useMemo(() => {
     const totals = new Map<string, number>();
     let unknownUnitCount = 0;

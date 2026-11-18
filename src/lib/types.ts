@@ -1,5 +1,5 @@
 export type AccountKind = "relay" | "official";
-export type AdapterName = "newapi" | "oneapi" | "manual" | "opencodego" | "glmcoding";
+export type AdapterName = "newapi" | "oneapi" | "manual" | "opencodego" | "glmcoding" | "sub2api";
 export type CredentialKind = "account_token" | "model_key";
 export type TaskType = "deadline" | "weekly";
 
@@ -19,6 +19,27 @@ export interface Account {
   capabilities: Record<string, boolean>;
   lastOkAt: string | null;
   usage: DailyUsage | null;
+  sub2apiUsage: Sub2ApiUsage | null;
+}
+
+export interface Sub2ApiCounters {
+  requests: number | null;
+  tokens: number | null;
+  actualCost: number | null;
+}
+
+export interface Sub2ApiSnapshot {
+  currency: string | null;
+  walletBalance: number | null;
+  today: Sub2ApiCounters | null;
+  total: Sub2ApiCounters | null;
+  days: (Sub2ApiCounters & { date: string })[];
+}
+
+export interface Sub2ApiUsage {
+  snapshot: Sub2ApiSnapshot | null;
+  status: "ok" | "partial" | "error";
+  sampledAt: string | null;
 }
 
 export interface DailyUsage {

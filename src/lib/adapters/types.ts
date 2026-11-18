@@ -1,4 +1,4 @@
-import type { Account } from "@/lib/types";
+import type { Account, Sub2ApiSnapshot } from "@/lib/types";
 
 export interface AdapterCapabilities {
   status: boolean;
@@ -20,6 +20,7 @@ export interface AdapterResult {
   weeklyPercent?: number | null;
   weeklyResetAt?: string | null;
   planTier?: string | null;
+  sub2api?: Sub2ApiSnapshot;
 }
 
 export interface Adapter {

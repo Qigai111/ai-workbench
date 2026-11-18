@@ -3,7 +3,7 @@ import { getDb } from "@/db/client";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { localDayStartUnix, nowIso, todayInTimezone } from "@/lib/time";
 import { weekdayForDate, weeklyOccurrences } from "@/lib/tasks/recurrence";
-import type { Account, DailyUsage, Subscription, SyncRun, Task, TaskItem, TaskType } from "@/lib/types";
+import type { Account, DailyUsage, Sub2ApiSnapshot, Sub2ApiUsage, Subscription, SyncRun, Task, TaskItem, TaskType } from "@/lib/types";
 
 type SqlValue = string | number | bigint | Uint8Array | null;
 type Row = Record<string, SqlValue>;
@@ -25,7 +25,7 @@ function jsonObject(value: unknown): Record<string, boolean> {
 function mapUsage(row: Row | undefined): DailyUsage | null {
   if (!row) return null;
   return {
-    accountId: Number(row.account_id),
+    accountId: Number(row.usage_account_id ?? row.account_id),
     usageDate: String(row.usage_date),
     consumedQuota: row.consumed_quota == null ? null : Number(row.consumed_quota),
     balanceQuota: row.balance_quota == null ? null : Number(row.balance_quota),
@@ -59,6 +59,11 @@ function mapAccount(row: Row): Account {
     capabilities: jsonObject(row.capabilities_json),
     lastOkAt: row.last_ok_at == null ? null : String(row.last_ok_at),
     usage: mapUsage(row.usage_account_id == null ? undefined : row),
+    sub2apiUsage: row.sub2api_status == null ? null : {
+      snapshot: typeof row.sub2api_snapshot === "string" ? JSON.parse(row.sub2api_snapshot) as Sub2ApiSnapshot : null,
+      status: row.sub2api_status as Sub2ApiUsage["status"],
+      sampledAt: row.sub2api_sampled_at == null ? null : String(row.sub2api_sampled_at),
+    },
   };
 }
 
@@ -70,10 +75,12 @@ export function listAccounts(): Account[] {
            u.account_id AS usage_account_id, u.usage_date, u.consumed_quota,
            u.balance_quota, u.plan_remaining_quota, u.plan_reset_at,
            u.rolling_percent, u.rolling_reset_at, u.weekly_percent, u.weekly_reset_at, u.plan_tier,
-           u.source, u.status, u.updated_at
+           u.source, u.status, u.updated_at,
+           s.status AS sub2api_status, s.snapshot_json AS sub2api_snapshot, s.sampled_at AS sub2api_sampled_at
     FROM accounts a
     LEFT JOIN credentials c ON c.id = (SELECT id FROM credentials WHERE account_id = a.id ORDER BY id DESC LIMIT 1)
-    LEFT JOIN usage_daily u ON u.account_id = a.id AND u.usage_date = ?
+    LEFT JOIN usage_daily u ON u.account_id = a.id AND u.usage_date = ? AND a.adapter <> 'sub2api'
+    LEFT JOIN sub2api_usage s ON s.account_id = a.id AND a.adapter = 'sub2api'
     WHERE a.archived_at IS NULL
     ORDER BY a.kind, a.id
   `).all(today) as Row[];
@@ -129,6 +136,9 @@ export function updateAccount(id: number, input: Partial<AccountInput>): Account
     if (encrypted && input.credential) {
       connection.prepare("DELETE FROM credentials WHERE account_id = ?").run(id);
       insertCredential(connection, id, input.credential, encrypted, input.credentialKind || current.credentialKind || "account_token");
+    }
+    if (current.adapter === "sub2api" && (encrypted || (input.adapter !== undefined && input.adapter !== current.adapter) || (input.baseUrl !== undefined && input.baseUrl !== current.baseUrl))) {
+      connection.prepare("DELETE FROM sub2api_usage WHERE account_id = ?").run(id);
     }
     connection.exec("COMMIT");
   } catch (error) {
@@ -201,6 +211,20 @@ export function upsertDailyUsage(usage: Omit<DailyUsage, "updatedAt">): void {
 
 export function addUsageSample(accountId: number, balanceQuota: number | null, usedQuota: number | null): void {
   db().prepare("INSERT INTO usage_samples(account_id, sampled_at, balance_quota, used_quota) VALUES (?, ?, ?, ?)").run(accountId, nowIso(), balanceQuota, usedQuota);
+}
+
+export function saveSub2ApiUsage(accountId: number, snapshot: Sub2ApiSnapshot, status: "ok" | "partial", sampledAt: string): void {
+  db().prepare(`
+    INSERT INTO sub2api_usage(account_id, snapshot_json, status, sampled_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(account_id) DO UPDATE SET snapshot_json = excluded.snapshot_json, status = excluded.status, sampled_at = excluded.sampled_at
+  `).run(accountId, JSON.stringify(snapshot), status, sampledAt);
+}
+
+export function markSub2ApiUsageError(accountId: number): void {
+  db().prepare(`
+    INSERT INTO sub2api_usage(account_id, status) VALUES (?, 'error')
+    ON CONFLICT(account_id) DO UPDATE SET status = 'error'
+  `).run(accountId);
 }
 
 export function dailyUsageBaseline(accountId: number, date: string): { balanceQuota: number | null; usedQuota: number | null } | null {
@@ -323,8 +347,9 @@ export function archiveSubscription(id: number): void {
 }
 
 export function saveManualAccountUsage(accountId: number, input: { consumedQuota: number | null; balanceQuota: number | null; remainingQuota: number | null }): void {
-  const account = db().prepare("SELECT id FROM accounts WHERE id = ? AND archived_at IS NULL").get(accountId);
+  const account = db().prepare("SELECT adapter FROM accounts WHERE id = ? AND archived_at IS NULL").get(accountId);
   if (!account) throw new Error("账户不存在");
+  if (account.adapter === "sub2api") throw new Error("Sub2API 用量由站点同步，不支持手填 quota");
   const date = todayInTimezone();
   upsertDailyUsage({
     accountId,

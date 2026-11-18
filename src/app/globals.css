@@ -102,6 +102,13 @@ h3 { font-size: 15px; }
 .progress { height: 5px; background: #252e3a; border-radius: 99px; overflow: hidden; margin-top: 14px; }
 .progress > span { display: block; height: 100%; background: var(--cyan); border-radius: inherit; }
 .resource-footer { color: var(--muted); display: flex; justify-content: space-between; gap: 8px; font-size: 11px; margin-top: 9px; }
+.sub2api-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); gap: 12px; margin: 17px 0 0; }
+.sub2api-metrics dt { color: var(--muted); font-size: 11px; }
+.sub2api-metrics dd { margin: 5px 0 0; font-weight: 650; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sub2api-counts { flex-wrap: wrap; justify-content: flex-start; gap: 4px 14px; }
+.sub2api-history { font-size: 12px; margin-top: 12px; color: var(--muted); }
+.sub2api-history summary { cursor: pointer; }
+.sub2api-history th, .sub2api-history td { padding: 7px 8px; }
 .resource-windows { margin-top: 16px; display: flex; flex-direction: column; gap: 13px; }
 .plan-row { display: flex; flex-direction: column; gap: 5px; }
 .plan-row-head { display: flex; justify-content: space-between; align-items: baseline; }

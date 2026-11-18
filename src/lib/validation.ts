@@ -14,7 +14,7 @@ const clockTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const accountBase = z.object({
   name: z.string().trim().min(1).max(100),
   kind: z.enum(["relay", "official"]),
-  adapter: z.enum(["newapi", "oneapi", "manual", "opencodego", "glmcoding"]),
+  adapter: z.enum(["newapi", "oneapi", "manual", "opencodego", "glmcoding", "sub2api"]),
   baseUrl: z.string().trim().max(500).nullable().optional(),
   currency: z.string().trim().min(1).max(8),
   siteTimezone: z.string().trim().min(1).max(80),
@@ -78,6 +78,16 @@ export function safeUrl(value: string | null | undefined): string | null {
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("站点地址只能使用 http 或 https");
   if (url.username || url.password || url.search || url.hash) throw new Error("站点地址不能包含账号、密码、查询参数或片段");
   return url.toString().replace(/\/$/, "");
+}
+
+export function sub2apiBaseUrl(value: string | null | undefined): string {
+  const base = safeUrl(value);
+  if (!base) throw new Error("请填写 Sub2API 站点地址");
+  const url = new URL(base);
+  if (url.protocol !== "https:" || !["/", "/v1"].includes(url.pathname)) {
+    throw new Error("Sub2API 地址须为 HTTPS 站点根地址或以 /v1 结尾");
+  }
+  return url.origin;
 }
 
 export function assertSameOrigin(request: Request): void {

@@ -29,6 +29,8 @@ chmod +x scripts/*.sh
 
 Worker 每 5 秒检查手动刷新请求，并按设置周期同步中转站。New API/One API 账户需要账户级访问凭据；站点地址、凭据、余额与消费数据都只在服务端处理。
 
+Sub2API 网关（例如鑫旺 Neko API）选择 **AI 资源 → 添加中转站 → Sub2API（模型 Key）**，填入 HTTPS 站点根地址或配置中的 `/v1` 地址，再填写该站发放的模型 API Key。Worker 只请求 `GET /v1/usage`，不发起模型推理。账户钱包余额与当前 Key 的请求数、Token 和实扣费用分别显示；按日记录和「今日」沿用站点口径，不参与首页按本地日历计算的消费汇总。接口没有返回的数据保持未知。
+
 ## 数据与备份
 
 - SQLite 文件：`data/workbench.db`

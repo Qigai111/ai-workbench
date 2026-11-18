@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { archiveAccount, getAccount, updateAccount } from "@/db/repositories";
-import { accountPatchSchema, assertSameOrigin, safeUrl } from "@/lib/validation";
+import { acquireSyncLock, archiveAccount, getAccount, queueSyncRequest, releaseSyncLock, updateAccount } from "@/db/repositories";
+import { accountPatchSchema, assertSameOrigin, safeUrl, sub2apiBaseUrl } from "@/lib/validation";
+import { isSub2ApiKey } from "@/lib/sub2api";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -14,7 +15,25 @@ export async function PATCH(request: Request, context: Context) {
     assertSameOrigin(request);
     const body = accountPatchSchema.parse(await request.json());
     if (body.credential && body.credential.length < 4) throw new Error("凭据长度无效");
-    const account = updateAccount(Number((await context.params).id), { ...body, baseUrl: body.baseUrl === undefined ? undefined : safeUrl(body.baseUrl) });
+    const id = Number((await context.params).id);
+    const current = getAccount(id);
+    if (!current) return NextResponse.json({ error: "账户不存在" }, { status: 404 });
+    const adapter = body.adapter ?? current.adapter;
+    const baseUrl = adapter === "sub2api" ? sub2apiBaseUrl(body.baseUrl === undefined ? current.baseUrl : body.baseUrl) : body.baseUrl === undefined ? undefined : safeUrl(body.baseUrl);
+    const usesSub2Api = adapter === "sub2api" || current.adapter === "sub2api";
+    const targetChanged = adapter !== current.adapter || (baseUrl !== undefined && baseUrl !== current.baseUrl);
+    if (adapter === "sub2api" && (body.kind ?? current.kind) !== "relay") throw new Error("Sub2API 只支持中转站账户");
+    if (adapter === "sub2api" && body.credential && !isSub2ApiKey(body.credential)) throw new Error("Sub2API 模型 Key 格式无效");
+    if (usesSub2Api && (targetChanged || !current.credentialHint) && !body.credential) throw new Error("更换适配器或站点时，请输入对应的 API Key");
+    const reconfigure = usesSub2Api && (targetChanged || Boolean(body.credential));
+    if (reconfigure && !acquireSyncLock(id, 90)) return NextResponse.json({ error: "该账户正在同步，请稍后再保存" }, { status: 409 });
+    let account;
+    try {
+      account = updateAccount(id, { ...body, baseUrl, credentialKind: adapter === "sub2api" ? "model_key" : body.credentialKind });
+      if (reconfigure && account?.adapter === "sub2api") queueSyncRequest(id);
+    } finally {
+      if (reconfigure) releaseSyncLock(id);
+    }
     return account ? NextResponse.json({ account }) : NextResponse.json({ error: "账户不存在" }, { status: 404 });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "请求无效" }, { status: 400 });
