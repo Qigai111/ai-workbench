@@ -11,7 +11,7 @@
   --red: #ef817d;
   --green: #89d9a3;
   --shadow: 0 6px 24px rgb(0 0 0 / 24%);
-  --gutter: clamp(16px, 4vw, 40px);
+  --gutter: clamp(16px, 3vw, 56px);
 }
 
 * { box-sizing: border-box; }
@@ -30,7 +30,7 @@ a { color: inherit; text-decoration: none; }
 
 .app-shell { min-height: 100vh; }
 .shell-header { border-bottom: 1px solid var(--line); }
-.shell-inner, .main { width: 100%; max-width: 1120px; margin-inline: auto; padding-inline: var(--gutter); }
+.shell-inner, .main { width: 100%; padding-inline: var(--gutter); }
 .shell-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 10px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; white-space: nowrap; }
 .brand-mark { width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--line); color: var(--cyan); font-size: 13px; border-radius: 6px; }
@@ -56,7 +56,7 @@ h3 { font-size: 15px; }
 .button.danger { color: var(--red); }
 .button.small { min-height: 31px; padding: 0 9px; font-size: 12px; }
 .status-chip { border: 1px solid var(--line); color: var(--muted); border-radius: 99px; padding: 7px 10px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
-.content-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 32px; align-items: start; }
+.content-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 34%, 600px); gap: 32px; align-items: start; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .section-stack > .section-heading { margin-bottom: 0; }
 .text-link { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -92,7 +92,6 @@ h3 { font-size: 15px; }
 .icon-button:hover { color: var(--text); border-color: var(--line); background: var(--panel-strong); }
 
 .resource-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: start; gap: 12px; }
-.overview-resources { grid-template-columns: minmax(0, 1fr); }
 .resource-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 15px 16px; }
 .resource-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
 .resource-top > div { min-width: 0; }

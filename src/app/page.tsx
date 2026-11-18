@@ -61,7 +61,7 @@ export default function HomePage() {
     <div className="content-grid">
       <section className="section-stack">
         <div className="section-heading"><h2>AI 资源</h2><Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></div>
-        {data.accounts.length ? <div className="resource-grid overview-resources">{data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} />)}</div> : <div className="empty empty-line">{data.today ? "暂无 AI 账户" : "正在读取账户…"}</div>}
+        {data.accounts.length ? <div className="resource-grid">{data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} />)}</div> : <div className="empty empty-line">{data.today ? "暂无 AI 账户" : "正在读取账户…"}</div>}
         {(dailySpend.totals.length > 0 || spendNotes.length > 0) && <div className="spend-line secondary-text">
           今日消耗（可换算）<strong>{dailySpend.totals.map(([currency, amount]) => `${currency} ${amount.toFixed(2)}`).join(" · ") || "未知"}</strong>
           {spendNotes.length > 0 && <span>{spendNotes.join(" · ")}</span>}
