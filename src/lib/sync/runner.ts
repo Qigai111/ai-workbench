@@ -2,6 +2,7 @@ import { getAccount, getCredential, beginSyncRun, finishSyncRun, acquireSyncLock
 import { getAdapter } from "@/lib/adapters/registry";
 import { adapterError } from "@/lib/adapters/newapi";
 import { todayInTimezone, nowIso } from "@/lib/time";
+import { syncUsageAnalytics } from "@/lib/sync/usage-analytics";
 
 export interface SyncOutcome {
   status: "ok" | "partial" | "error" | "busy";
@@ -38,8 +39,12 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
       const status = result.sub2api.today ? "ok" : "partial";
       saveSub2ApiUsage(accountId, result.sub2api, status, sampledAt);
       updateCapabilities(accountId, result.capabilities, null, sampledAt);
-      finishSyncRun(runId, status, null, result.capabilities);
-      return { status, message: status === "ok" ? "Sub2API 用量已同步" : "已同步，站点未返回今日用量" };
+      // Analytics failures do not discard a valid snapshot or change worker backoff behavior.
+      const history = await syncUsageAnalytics(account, secret).catch(() => "unavailable");
+      const syncStatus = status === "ok" && history === "ok" ? "ok" : "partial";
+      const message = status === "ok" ? "Sub2API 用量已同步" : "已同步，站点未返回今日用量";
+      finishSyncRun(runId, syncStatus, null, result.capabilities);
+      return { status: syncStatus, message: message + (history === "ok" ? "" : history === "partial" ? "；部分模型明细未同步" : "；历史用量暂不可用") };
     }
 
     const usageDate = todayInTimezone();

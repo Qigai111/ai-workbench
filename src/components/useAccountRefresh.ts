@@ -13,7 +13,7 @@ export function useAccountRefresh(reload: () => Promise<void>, notify: (message:
     return () => { for (const controller of requests.values()) controller.abort(); };
   }, []);
 
-  async function refreshAccount(account: Account) {
+  async function refreshAccount(account: Pick<Account, "id">) {
     if (pending.current.has(account.id)) return;
     const controller = new AbortController();
     const { signal } = controller;

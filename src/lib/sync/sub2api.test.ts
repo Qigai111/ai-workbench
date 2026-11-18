@@ -7,10 +7,13 @@ import { POST as createAccount } from "@/app/api/accounts/route";
 import { PATCH as editAccount } from "@/app/api/accounts/[id]/route";
 import { POST as probeAccount } from "@/app/api/accounts/[id]/probe/route";
 import { closeDb, getDb } from "@/db/client";
-import { acquireSyncLock, claimSyncRequest, createAccount as insertAccount, getAccount, getCredential, latestSyncRequest, pendingSyncRequests, queueSyncRequest, releaseSyncLock, requeueSyncRequest } from "@/db/repositories";
+import { acquireSyncLock, archiveAccount, claimSyncRequest, createAccount as insertAccount, getAccount, getCredential, latestSyncRequest, pendingSyncRequests, queueSyncRequest, releaseSyncLock, requeueSyncRequest } from "@/db/repositories";
+import { GET as getAnalytics } from "@/app/api/usage-analytics/route";
+import { readAnalyticsDays } from "@/db/usage-analytics";
 import { fetchJson, fetchJsonExternal } from "@/lib/adapters/http";
 import { syncAccount } from "@/lib/sync/runner";
 import { todayInTimezone } from "@/lib/time";
+import { ANALYTICS_TIMEZONE, shiftUsageDate } from "@/lib/usage-analytics";
 
 const sandbox = vi.hoisted(() => ({ dir: "" }));
 vi.mock("@/lib/paths", () => ({ dataDirectory: () => sandbox.dir }));
@@ -47,7 +50,7 @@ describe("Sub2API sync and account routes", () => {
     expect(getAccount(id)).toMatchObject({ baseUrl: "https://relay.example", credentialHint: "1234", credentialKind: "model_key" });
     expect(getDb().prepare("SELECT ciphertext FROM credentials").get()?.ciphertext).not.toContain("sk-fixture-1234");
 
-    const data = { isValid: true, mode: "unrestricted", unit: "USD", balance: 17.5, usage: { today: { actual_cost: 0.03 } } };
+    const data = { isValid: true, mode: "unrestricted", unit: "USD", balance: 17.5, usage: { today: { actual_cost: 0.03 } }, daily_usage: [] };
     fetchMock.mockResolvedValue({ status: 200, data });
     const probe = await probeAccount(request("POST"), { params: Promise.resolve({ id: String(id) }) });
     expect(probe.status).toBe(200);
@@ -80,6 +83,56 @@ describe("Sub2API sync and account routes", () => {
     expect(changed.status).toBe(200);
     expect(getAccount(id)).toMatchObject({ baseUrl: "https://second.example", sub2apiUsage: null });
     expect(getCredential(id)?.secret).toBe("sk-fixture-5678");
+  });
+
+  it("backfills daily totals and verified single-day models, then retains history and isolates accounts", async () => {
+    const id = await createRelay();
+    const otherId = await createRelay();
+    const glm = insertAccount({ name: "GLM fixture", kind: "relay", adapter: "glmcoding" });
+    const today = todayInTimezone(ANALYTICS_TIMEZONE);
+    const old = shiftUsageDate(today, -65);
+    const snapshot = { isValid: true, unit: "USD", usage: { today: { requests: 2 } } };
+    const oldDay = { date: old, requests: 1, total_tokens: 20, actual_cost: 0.00000123 };
+    const todayRow = { date: today, requests: 2, total_tokens: 60, cost: 10 };
+    const queries: string[] = [];
+    let firstRun = true;
+    let matches = true;
+    fetchMock.mockImplementation(async (url) => {
+      const q = new URL(url).searchParams;
+      const start = q.get("start_date");
+      const end = q.get("end_date");
+      if (!start) return { status: 200, data: snapshot };
+      expect(q.get("timezone")).toBe(ANALYTICS_TIMEZONE);
+      queries.push(`${q.get("days")}:${start}:${end}`);
+      const data = { ...snapshot, daily_usage: firstRun ? [oldDay, todayRow] : [{ ...todayRow, requests: 3 }] };
+      const model_stats = start !== end ? [{ model: "range-total", requests: 3 }] : start === old
+        ? [{ model: "historic", requests: 1, total_tokens: 20, actual_cost: 0.00000123, cache_read_tokens: 4 }]
+        : [{ model: "current", requests: matches ? 2 : 999, total_tokens: 60, cost: 10, output_tokens: 0 }];
+      return { status: 200, data: { ...data, model_stats } };
+    });
+    expect((await syncAccount(id)).status).toBe("ok");
+    expect(queries).toEqual(expect.arrayContaining([`90:${shiftUsageDate(today, -89)}:${today}`, `90:${old}:${old}`, `90:${today}:${today}`]));
+    expect(readAnalyticsDays(id, old, today)).toEqual([
+      expect.objectContaining({ date: old, actualCost: 123, modelsCurrent: true, models: [expect.objectContaining({ model: "historic", actualCost: 123, cacheReadTokens: 4 })] }),
+      expect.objectContaining({ date: today, actualCost: null, modelsCurrent: true, models: [expect.objectContaining({ model: "current", actualCost: null, outputTokens: 0, inputTokens: null })] }),
+    ]);
+    queries.length = 0;
+    firstRun = false;
+    matches = false;
+    expect(await syncAccount(id)).toMatchObject({ status: "partial", message: expect.stringContaining("部分模型明细") });
+    expect(queries).toEqual([`7:${shiftUsageDate(today, -6)}:${today}`, `90:${today}:${today}`]);
+    expect(readAnalyticsDays(id, old, today)).toMatchObject([{ date: old, modelsCurrent: true }, { date: today, requests: 3, modelsCurrent: false, models: [{ model: "current", requests: 2 }] }]);
+    expect(getAccount(id)?.sub2apiUsage?.status).toBe("ok");
+    archiveAccount(id);
+    const report = (id: number, date: string) => getAnalytics(new Request(`${origin}/api/usage-analytics?account=${id}&period=day&date=${date}`));
+    const archived = await report(id, old).json();
+    expect(archived.accounts).toEqual(expect.arrayContaining([expect.objectContaining({ id, archived: true, canRefresh: false })]));
+    expect(archived.days).toMatchObject([{ date: old, models: [{ model: "historic" }] }]);
+    expect(JSON.stringify(archived)).not.toContain("sk-fixture");
+    expect((await report(otherId, old).json()).days).toEqual([]);
+    expect(report(glm.id, old).status).toBe(404);
+    expect(report(id, "2026-02-30").status).toBe(400);
+    expect(getAnalytics(new Request(`${origin}/api/usage-analytics?period=constructor`)).status).toBe(400);
   });
 });
 

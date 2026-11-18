@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { ChartNoAxesColumnIncreasing, ChevronDown, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
 import { ResourceCard } from "@/components/ResourceCard";
@@ -98,6 +99,7 @@ export default function AiPage() {
   const addAccount = () => { setEditingAccount(null); setAccountForm(initialAccount); setModal("account"); };
   return <ClientPage>
     <div className="topbar"><h1>AI 资源</h1><div className="topbar-actions">
+      <Link className="button" href="/ai/usage"><ChartNoAxesColumnIncreasing size={15} aria-hidden="true" />用量分析</Link>
       <button className="icon-button" onClick={() => void reload()} aria-label="刷新列表" title="刷新列表"><RefreshCw size={16} /></button>
       <button className="button primary" onClick={addAccount}><Plus size={15} />添加账户</button>
     </div></div>
