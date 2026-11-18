@@ -90,6 +90,11 @@ h3 { font-size: 15px; }
 .task-actions { display: flex; gap: 6px; }
 .icon-button { width: 31px; height: 31px; display: grid; place-items: center; background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 6px; }
 .icon-button:hover { color: var(--text); border-color: var(--line); background: var(--panel-strong); }
+.icon-button:disabled { opacity: .65; cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  .sync-spinner { animation: sync-spin 1s linear infinite; }
+  @keyframes sync-spin { to { transform: rotate(360deg); } }
+}
 
 .resource-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: start; gap: 12px; }
 .resource-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 15px 16px; }
@@ -123,7 +128,7 @@ h3 { font-size: 15px; }
 .sub2api-history th, .sub2api-history td { padding: 7px 8px; }
 .resource-windows { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr)); gap: 11px 16px; }
 .plan-row { display: flex; flex-direction: column; gap: 5px; }
-.plan-row-head { display: flex; justify-content: space-between; align-items: baseline; }
+.plan-row-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 6px; }
 .plan-label { font-size: 11px; color: var(--muted); }
 .plan-percent { color: var(--text); font-size: 12px; font-weight: 650; }
 .plan-bar { height: 6px; background: var(--panel-strong); border-radius: 99px; overflow: hidden; }

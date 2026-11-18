@@ -1,4 +1,4 @@
-import type { Account, Sub2ApiSnapshot } from "@/lib/types";
+import type { Account, GlmCodingSnapshot, Sub2ApiSnapshot } from "@/lib/types";
 
 export interface AdapterCapabilities {
   status: boolean;
@@ -21,6 +21,7 @@ export interface AdapterResult {
   weeklyResetAt?: string | null;
   planTier?: string | null;
   sub2api?: Sub2ApiSnapshot;
+  glmCoding?: GlmCodingSnapshot;
 }
 
 export interface Adapter {

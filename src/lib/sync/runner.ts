@@ -1,4 +1,4 @@
-import { getAccount, getCredential, beginSyncRun, finishSyncRun, acquireSyncLock, releaseSyncLock, upsertDailyUsage, addUsageSample, dailyUsageBaseline, updateCapabilities, markDailyUsageStatus, saveSub2ApiUsage, markSub2ApiUsageError } from "@/db/repositories";
+import { getAccount, getCredential, beginSyncRun, finishSyncRun, acquireSyncLock, releaseSyncLock, upsertDailyUsage, addUsageSample, dailyUsageBaseline, updateCapabilities, markDailyUsageStatus, saveSub2ApiUsage, markSub2ApiUsageError, saveGlmCodingUsage, markGlmCodingUsageError } from "@/db/repositories";
 import { getAdapter } from "@/lib/adapters/registry";
 import { adapterError } from "@/lib/adapters/newapi";
 import { todayInTimezone, nowIso } from "@/lib/time";
@@ -24,6 +24,15 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
     secret = credential.secret;
     const adapter = getAdapter(account.adapter);
     const result = await adapter.fetchUsage(account, secret);
+    if (result.glmCoding) {
+      const sampledAt = nowIso();
+      const { fiveHour, weekly, mcp } = result.glmCoding;
+      const status = fiveHour && weekly && mcp ? "ok" : "partial";
+      saveGlmCodingUsage(accountId, result.glmCoding, status, sampledAt);
+      updateCapabilities(accountId, result.capabilities, null, sampledAt);
+      finishSyncRun(runId, status, null, result.capabilities);
+      return { status, message: status === "ok" ? "GLM 套餐额度已同步" : "GLM 套餐已同步，部分额度未返回" };
+    }
     if (result.sub2api) {
       const sampledAt = nowIso();
       const status = result.sub2api.today ? "ok" : "partial";
@@ -52,7 +61,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
         source = "estimate";
       }
     }
-    if (result.rollingPercent != null || result.weeklyPercent != null || ((account.adapter === "opencodego" || account.adapter === "glmcoding") && result.planRemainingQuota !== null)) source = "plan_window";
+    if (result.rollingPercent != null || result.weeklyPercent != null || (account.adapter === "opencodego" && result.planRemainingQuota !== null)) source = "plan_window";
     else if (consumed === null) source = "unknown";
 
     upsertDailyUsage({
@@ -79,6 +88,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
     const rawMessage = adapterError(error);
     const message = (secret ? rawMessage.replaceAll(secret, "[已隐藏]") : rawMessage).replace(/(?:sk-|Bearer\s*)[A-Za-z0-9._-]{8,}/gi, "[已隐藏]");
     if (account.adapter === "sub2api") markSub2ApiUsageError(accountId);
+    else if (account.adapter === "glmcoding") markGlmCodingUsageError(accountId);
     else markDailyUsageStatus(accountId, "error");
     if (runId !== null) finishSyncRun(runId, "error", message, account.capabilities);
     return { status: "error", message };

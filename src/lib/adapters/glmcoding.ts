@@ -1,98 +1,78 @@
-import type { Account } from "@/lib/types";
-import { fetchJson, fetchJsonExternal } from "@/lib/adapters/http";
-import type { Adapter, AdapterCapabilities, AdapterResult } from "@/lib/adapters/types";
-import { emptyCapabilities } from "@/lib/adapters/types";
+import { z } from "zod";
+import { apiUrl, fetchJson, fetchJsonExternal } from "@/lib/adapters/http";
+import { emptyCapabilities, type Adapter, type AdapterResult } from "@/lib/adapters/types";
+import type { Account, GlmCodingSnapshot, GlmQuotaWindow } from "@/lib/types";
 
-const DEFAULT_URL = "https://open.bigmodel.cn/api/monitor/usage/quota/limit";
+const QUOTA_PATH = "/api/monitor/usage/quota/limit";
+const DEFAULT_URL = `https://open.bigmodel.cn${QUOTA_PATH}`;
+const wrapper = z.object({ code: z.literal(200), success: z.literal(true), data: z.object({ level: z.unknown().optional(), limits: z.array(z.unknown()) }) });
+const limitRow = z.object({
+  type: z.string(),
+  unit: z.number(),
+  number: z.number(),
+  percentage: z.unknown().optional(),
+  nextResetTime: z.unknown().optional(),
+  usage: z.unknown().optional(),
+  currentValue: z.unknown().optional(),
+  remaining: z.unknown().optional(),
+});
+const count = z.number().int().nonnegative();
+const percent = z.number().min(0).max(100);
 
-interface LimitItem { type?: string; percentage?: number; nextResetTime?: number }
-interface GlmResponse {
-  data?: { limits?: LimitItem[]; level?: string };
-  code?: number;
-  msg?: string;
+function resetTime(value: unknown): string | null {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
-function parsePercent(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, Math.min(100, Math.round(value)));
-  return null;
-}
-
-function parseEpochMs(value: unknown): string | null {
-  if (typeof value === "number" && value > 0) {
-    const ms = value < 10_000_000_000 ? value * 1000 : value;
-    return new Date(ms).toISOString();
+export function parseGlmCodingQuota(payload: unknown): GlmCodingSnapshot {
+  const parsed = wrapper.safeParse(payload);
+  if (!parsed.success) throw new Error("智谱未返回有效的 Coding Plan 用量");
+  const { limits, level } = parsed.data.data;
+  const rows = limits.flatMap((item) => {
+    const row = limitRow.safeParse(item);
+    return row.success ? [row.data] : [];
+  });
+  // V2 returns MCP and model windows in the same array, in no meaningful order.
+  function find(type: string, unit: number, duration: number) {
+    const matches = rows.filter((row) => row.type === type && row.unit === unit && row.number === duration);
+    return matches.length === 1 ? matches[0] : null;
   }
-  return null;
-}
-
-async function fetchUsageRaw(baseUrl: string | null, secret: string): Promise<{ ok: boolean; data: GlmResponse | null; error?: string }> {
-  // If baseUrl is set (e.g. for testing), use it and apply SSRF guard; otherwise use the well-known URL directly.
-  const url = baseUrl ? `${baseUrl.replace(/\/+$/, "")}/api/monitor/usage/quota/limit` : DEFAULT_URL;
-  const fetcher = baseUrl ? fetchJson : fetchJsonExternal;
-  try {
-    // GLM monitoring endpoint uses the raw API key without Bearer prefix
-    const response = await fetcher(url, { headers: { Authorization: secret } });
-    if (response.status === 401 || response.status === 403) return { ok: false, data: null, error: "API Key 无效或无 GLM Coding Plan 订阅" };
-    if (response.status < 200 || response.status >= 300) return { ok: false, data: null, error: `接口返回 HTTP ${response.status}` };
-    const body = response.data as GlmResponse;
-    if (!body?.data?.limits) return { ok: false, data: null, error: "响应格式不符合预期（确认 API Key 对应套餐账号）" };
-    return { ok: true, data: body };
-  } catch (error) {
-    return { ok: false, data: null, error: error instanceof Error ? error.message.slice(0, 200) : "请求失败" };
+  function model(unit: number, duration: number): GlmQuotaWindow | null {
+    const row = find("TOKENS_LIMIT", unit, duration);
+    const usedPercent = percent.safeParse(row?.percentage).data ?? null;
+    return usedPercent === null ? null : { usedPercent, resetAt: resetTime(row?.nextResetTime) };
   }
+
+  const fiveHour = model(3, 5);
+  const weekly = model(6, 1);
+  const row = find("TIME_LIMIT", 5, 1);
+  const total = count.safeParse(row?.usage).data ?? null;
+  const used = count.safeParse(row?.currentValue).data ?? null;
+  const remaining = count.safeParse(row?.remaining).data ?? null;
+  const usedPercent = percent.safeParse(row?.percentage).data ?? null;
+  const mcp = row && [total, used, remaining, usedPercent].some((value) => value !== null)
+    ? { total, used, remaining, usedPercent, resetAt: resetTime(row.nextResetTime) }
+    : null;
+  if (!fiveHour && !weekly && !mcp) throw new Error("智谱接口未返回可识别的 5 小时、每周或 MCP 额度");
+  const tier = typeof level === "string" && /^(lite|pro|max)$/i.test(level) ? level.toUpperCase() : null;
+  return { tier, fiveHour, weekly, mcp };
 }
 
 export class GlmCodingAdapter implements Adapter {
-  async probe(account: Account, secret: string): Promise<{ capabilities: AdapterCapabilities; quotaPerUnit: number | null }> {
-    const capabilities = emptyCapabilities();
-    const { ok, data, error } = await fetchUsageRaw(account.baseUrl, secret);
-    if (!ok || !data) throw new Error(error ?? "GLM Coding Plan 连接失败");
-    const limits = data.data?.limits ?? [];
-    capabilities.account = true;
-    capabilities.todayUsage = limits.length > 0;
-    capabilities.plan = limits.length > 1;
+  async probe(account: Pick<Account, "baseUrl">, secret: string) {
+    const { capabilities } = await this.fetchUsage(account, secret);
     return { capabilities, quotaPerUnit: null };
   }
 
-  async fetchUsage(account: Account, secret: string): Promise<AdapterResult> {
-    const capabilities = emptyCapabilities();
-    const { ok, data, error } = await fetchUsageRaw(account.baseUrl, secret);
-    if (!ok || !data) throw new Error(error ?? "GLM Coding Plan 同步失败");
-
-    const limits = data.data?.limits ?? [];
-    const level = data.data?.level ?? null;
-    capabilities.account = true;
-    capabilities.todayUsage = limits.length > 0;
-    capabilities.plan = limits.length > 1;
-
-    // GLM returns limits ordered: first is 5h window (rolling), second is weekly
-    const rolling = limits[0];
-    const weekly = limits[1] ?? null;
-
-    const rollingPercent = parsePercent(rolling?.percentage);
-    const rollingResetAt = parseEpochMs(rolling?.nextResetTime);
-    const weeklyPercent = parsePercent(weekly?.percentage);
-    const weeklyResetAt = parseEpochMs(weekly?.nextResetTime);
-
-    // No monthly window for GLM - use weekly as the primary plan window
-    const primaryRemaining = weeklyPercent !== null
-      ? Math.max(0, 100 - weeklyPercent)
-      : (rollingPercent !== null ? Math.max(0, 100 - rollingPercent) : null);
-    const primaryResetAt = weeklyResetAt ?? rollingResetAt;
-
-    return {
-      capabilities,
-      quotaPerUnit: null,
-      balanceQuota: null,
-      usedQuota: null,
-      consumedToday: null,
-      planRemainingQuota: primaryRemaining,
-      planResetAt: primaryResetAt,
-      rollingPercent,
-      rollingResetAt,
-      weeklyPercent,
-      weeklyResetAt,
-      planTier: level ? String(level).toUpperCase() : null,
-    };
+  async fetchUsage(account: Pick<Account, "baseUrl">, secret: string): Promise<AdapterResult> {
+    if (!/^[\x21-\x7e]+$/.test(secret)) throw new Error("智谱 API Key 格式无效");
+    const options = { headers: { Authorization: secret }, cache: "no-store" } as const;
+    const response = account.baseUrl ? await fetchJson(apiUrl(account.baseUrl, QUOTA_PATH), options) : await fetchJsonExternal(DEFAULT_URL, options);
+    if (response.status === 401 || response.status === 403) throw new Error("智谱 API Key 无效或无 Coding Plan 订阅");
+    if (response.status < 200 || response.status >= 300) throw new Error(`智谱用量接口返回 HTTP ${response.status}`);
+    const glmCoding = parseGlmCodingQuota(response.data);
+    const capabilities = { ...emptyCapabilities(), account: true, plan: true, fiveHour: !!glmCoding.fiveHour, weekly: !!glmCoding.weekly, mcp: !!glmCoding.mcp };
+    return { capabilities, glmCoding, quotaPerUnit: null, balanceQuota: null, usedQuota: null, consumedToday: null, planRemainingQuota: null, planResetAt: null };
   }
 }

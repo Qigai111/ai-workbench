@@ -20,6 +20,25 @@ export interface Account {
   lastOkAt: string | null;
   usage: DailyUsage | null;
   sub2apiUsage: Sub2ApiUsage | null;
+  glmCodingUsage: GlmCodingUsage | null;
+}
+
+export interface GlmQuotaWindow {
+  usedPercent: number | null;
+  resetAt: string | null;
+}
+
+export interface GlmCodingSnapshot {
+  tier: string | null;
+  fiveHour: GlmQuotaWindow | null;
+  weekly: GlmQuotaWindow | null;
+  mcp: (GlmQuotaWindow & { total: number | null; used: number | null; remaining: number | null }) | null;
+}
+
+export interface GlmCodingUsage {
+  snapshot: GlmCodingSnapshot | null;
+  status: "ok" | "partial" | "error";
+  sampledAt: string | null;
 }
 
 export interface Sub2ApiCounters {

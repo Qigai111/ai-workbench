@@ -20,17 +20,17 @@ export async function PATCH(request: Request, context: Context) {
     if (!current) return NextResponse.json({ error: "账户不存在" }, { status: 404 });
     const adapter = body.adapter ?? current.adapter;
     const baseUrl = adapter === "sub2api" ? sub2apiBaseUrl(body.baseUrl === undefined ? current.baseUrl : body.baseUrl) : body.baseUrl === undefined ? undefined : safeUrl(body.baseUrl);
-    const usesSub2Api = adapter === "sub2api" || current.adapter === "sub2api";
+    const usesSnapshot = [adapter, current.adapter].some((name) => name === "sub2api" || name === "glmcoding");
     const targetChanged = adapter !== current.adapter || (baseUrl !== undefined && baseUrl !== current.baseUrl);
     if (adapter === "sub2api" && (body.kind ?? current.kind) !== "relay") throw new Error("Sub2API 只支持中转站账户");
     if (adapter === "sub2api" && body.credential && !isSub2ApiKey(body.credential)) throw new Error("Sub2API 模型 Key 格式无效");
-    if (usesSub2Api && (targetChanged || !current.credentialHint) && !body.credential) throw new Error("更换适配器或站点时，请输入对应的 API Key");
-    const reconfigure = usesSub2Api && (targetChanged || Boolean(body.credential));
+    if (usesSnapshot && (targetChanged || !current.credentialHint) && !body.credential) throw new Error("更换适配器或站点时，请输入对应的 API Key");
+    const reconfigure = usesSnapshot && (targetChanged || Boolean(body.credential));
     if (reconfigure && !acquireSyncLock(id, 90)) return NextResponse.json({ error: "该账户正在同步，请稍后再保存" }, { status: 409 });
     let account;
     try {
       account = updateAccount(id, { ...body, baseUrl, credentialKind: adapter === "sub2api" ? "model_key" : body.credentialKind });
-      if (reconfigure && account?.adapter === "sub2api") queueSyncRequest(id);
+      if (reconfigure && (account?.adapter === "sub2api" || account?.adapter === "glmcoding")) queueSyncRequest(id);
     } finally {
       if (reconfigure) releaseSyncLock(id);
     }

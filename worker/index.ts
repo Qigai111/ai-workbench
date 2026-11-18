@@ -1,4 +1,4 @@
-import { listAccounts, pendingSyncRequests, claimSyncRequest, finishSyncRequest, getSyncIntervalMinutes, requeueInterruptedSyncRequests } from "@/db/repositories";
+import { listAccounts, pendingSyncRequests, claimSyncRequest, finishSyncRequest, getSyncIntervalMinutes, requeueInterruptedSyncRequests, requeueSyncRequest } from "@/db/repositories";
 import { syncAccount } from "@/lib/sync/runner";
 
 const nextSyncAt = new Map<number, number>();
@@ -12,6 +12,10 @@ async function processRequests(): Promise<void> {
     const accountId = Number(request.account_id);
     if (!claimSyncRequest(id)) continue;
     const outcome = await syncAccount(accountId, "manual");
+    if (outcome.status === "busy") {
+      requeueSyncRequest(id);
+      continue;
+    }
     failures.set(accountId, 0);
     nextSyncAt.set(accountId, Date.now() + getSyncIntervalMinutes() * 60_000);
     finishSyncRequest(id, outcome.status === "error" ? "error" : "done", outcome.message);
@@ -24,7 +28,9 @@ async function processAutomaticSync(): Promise<void> {
     if (account.kind !== "relay" || account.adapter === "manual") continue;
     if (Date.now() < (nextSyncAt.get(account.id) || 0)) continue;
     const outcome = await syncAccount(account.id, "worker");
-    if (outcome.status === "error") {
+    if (outcome.status === "busy") {
+      nextSyncAt.set(account.id, Date.now() + 5_000);
+    } else if (outcome.status === "error") {
       const count = (failures.get(account.id) || 0) + 1;
       failures.set(account.id, count);
       const backoff = Math.min(interval * 2 ** count, 6 * 60 * 60_000);

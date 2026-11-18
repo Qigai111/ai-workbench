@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
 import { ResourceCard } from "@/components/ResourceCard";
 import { TaskList } from "@/components/TaskList";
+import { useAccountRefresh } from "@/components/useAccountRefresh";
 import type { Account, Subscription, TaskItem } from "@/lib/types";
 
 interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; tasks: TaskItem[]; }
@@ -18,6 +19,7 @@ function daysUntil(date: string | null, today: string): number | null {
 export default function HomePage() {
   const { data, error, refresh } = useApi<Overview>("/api/overview", { today: "", timezone: "Asia/Shanghai", accounts: [], subscriptions: [], tasks: [] });
   const [message, setMessage] = useState("");
+  const { refreshAccount, refreshing } = useAccountRefresh(refresh, setMessage);
   const todayTasks = data.tasks.filter((task) => task.occurrenceDate <= data.today);
   const upcomingTasks = data.tasks.filter((task) => task.occurrenceDate > data.today);
   const dueSoon = data.subscriptions.filter((item) => { const days = daysUntil(item.renewDate, data.today); return days !== null && days <= 14 && days >= 0; });
@@ -44,9 +46,6 @@ export default function HomePage() {
   const finish = async (task: TaskItem, status: "done" | "skipped" | "pending") => {
     try { await apiRequest(`/api/tasks/${task.id}/occurrence`, { method: "POST", body: JSON.stringify({ date: task.occurrenceDate, status }) }); await refresh(); } catch (reason) { setMessage(reason instanceof Error ? reason.message : "更新失败"); }
   };
-  const refreshAccount = async (account: Account) => {
-    try { const result = await apiRequest<{ requestId: number }>(`/api/accounts/${account.id}/refresh`, { method: "POST" }); setMessage("已加入同步队列"); const started = Date.now(); const timer = window.setInterval(async () => { const body = await apiRequest<{ request: { status: string; result_message?: string } }>(`/api/sync-requests/${result.requestId}`); if (body.request.status !== "queued" && body.request.status !== "running" || Date.now() - started > 30_000) { window.clearInterval(timer); setMessage(body.request.result_message || "同步请求已完成"); await refresh(); } }, 1_000); } catch (reason) { setMessage(reason instanceof Error ? reason.message : "刷新失败"); }
-  };
   const dateText = useMemo(() => data.today ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "full", timeZone: data.timezone }).format(new Date(`${data.today}T12:00:00Z`)) : "正在读取日期", [data.today, data.timezone]);
   const spendNotes = [
     dailySpend.unknownUnitCount && `${dailySpend.unknownUnitCount} 项未换算`,
@@ -61,7 +60,7 @@ export default function HomePage() {
     <div className="content-grid">
       <section className="section-stack">
         <div className="section-heading"><h2>AI 资源</h2><Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></div>
-        {data.accounts.length ? <div className="resource-grid">{data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} />)}</div> : <div className="empty empty-line">{data.today ? "暂无 AI 账户" : "正在读取账户…"}</div>}
+        {data.accounts.length ? <div className="resource-grid">{data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} />)}</div> : <div className="empty empty-line">{data.today ? "暂无 AI 账户" : "正在读取账户…"}</div>}
         {(dailySpend.totals.length > 0 || spendNotes.length > 0) && <div className="spend-line secondary-text">
           今日消耗（可换算）<strong>{dailySpend.totals.map(([currency, amount]) => `${currency} ${amount.toFixed(2)}`).join(" · ") || "未知"}</strong>
           {spendNotes.length > 0 && <span>{spendNotes.join(" · ")}</span>}

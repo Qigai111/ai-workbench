@@ -7,6 +7,7 @@ import { Modal } from "@/components/Modal";
 import { ResourceCard } from "@/components/ResourceCard";
 import { Sub2ApiDetails } from "@/components/Sub2ApiUsage";
 import { UsageTrend } from "@/components/UsageTrend";
+import { useAccountRefresh } from "@/components/useAccountRefresh";
 import type { Account, Subscription } from "@/lib/types";
 
 interface AccountResponse { accounts: Account[]; }
@@ -17,6 +18,7 @@ const initialSubscription = { name: "", priceMinor: 0, currency: "CNY", billingC
 
 function capabilityLabel(key: string, adapter: Account["adapter"]): string {
   if (adapter === "sub2api" && key === "account") return "Key 用量接口";
+  if (adapter === "glmcoding") return ({ account: "账户认证", plan: "套餐用量", fiveHour: "5 小时额度", weekly: "周额度", mcp: "MCP 额度" } as Record<string, string>)[key] || key;
   return ({ status: "站点状态", account: "账户余额", todayUsage: "今日消费", plan: "套餐计划" } as Record<string, string>)[key] || key;
 }
 
@@ -31,11 +33,9 @@ export default function AiPage() {
   const [manualAccount, setManualAccount] = useState<Account | null>(null);
   const [manualForm, setManualForm] = useState({ consumedQuota: "", balanceQuota: "", remainingQuota: "" });
   const [message, setMessage] = useState("");
+  const { refreshAccount, refreshing } = useAccountRefresh(accounts.refresh, setMessage);
 
   const reload = async () => { await Promise.all([accounts.refresh(), subscriptions.refresh()]); };
-  const refreshAccount = async (account: Account) => {
-    try { await apiRequest(`/api/accounts/${account.id}/refresh`, { method: "POST" }); setMessage(`${account.name} 已加入同步队列`); } catch (error) { setMessage(error instanceof Error ? error.message : "刷新失败"); }
-  };
   const probeAccount = async (account: Account) => {
     if (account.adapter === "manual") { setMessage("手动账户不需要连接测试"); return; }
     try {
@@ -103,16 +103,16 @@ export default function AiPage() {
     </div></div>
     {(accounts.error || subscriptions.error) && <div className="notice page-error" role="alert">{accounts.error || subscriptions.error}</div>}
     <div className="page-grid"><section aria-label="中转站与套餐账户">
-      {relayAccounts.length ? <div className="resource-grid">{relayAccounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount}>
-        {account.adapter === "sub2api" ? <Sub2ApiDetails usage={account.sub2apiUsage} /> : <div className="trend-wrap"><div className="trend-heading">最近 7 日消耗</div><UsageTrend accountId={account.id} quotaPerUnit={account.quotaPerUnit} currency={account.currency} updatedAt={account.usage?.updatedAt} /></div>}
+      {relayAccounts.length ? <div className="resource-grid">{relayAccounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)}>
+        {account.adapter === "sub2api" ? <Sub2ApiDetails usage={account.sub2apiUsage} /> : account.adapter !== "glmcoding" && <div className="trend-wrap"><div className="trend-heading">最近 7 日消耗</div><UsageTrend accountId={account.id} quotaPerUnit={account.quotaPerUnit} currency={account.currency} updatedAt={account.usage?.updatedAt} /></div>}
         {(account.credentialHint || account.lastOkAt || Object.keys(account.capabilities).length > 0) && <div className="detail-meta">
           {account.credentialHint && <span>{account.credentialKind === "model_key" ? "模型 Key" : "账户凭据"} · ****{account.credentialHint}</span>}
           {account.lastOkAt && <span>验证于 {new Date(account.lastOkAt).toLocaleDateString("zh-CN")}</span>}
-          {Object.values(account.capabilities).some(Boolean) && <span>支持：{Object.entries(account.capabilities).filter(([, supported]) => supported).map(([key]) => capabilityLabel(key, account.adapter)).join("、")}</span>}
+          {Object.values(account.capabilities).some(Boolean) && (account.adapter !== "glmcoding" || account.glmCodingUsage?.snapshot) && <span>支持：{Object.entries(account.capabilities).filter(([, supported]) => supported).map(([key]) => capabilityLabel(key, account.adapter)).join("、")}</span>}
         </div>}
           <div className="detail-actions">
             {account.adapter !== "manual" && <button className="button small" onClick={() => void probeAccount(account)}><ShieldCheck size={13} />测试连接</button>}
-            {account.adapter !== "sub2api" && <button className="button small" onClick={() => { setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
+            {account.adapter !== "sub2api" && account.adapter !== "glmcoding" && <button className="button small" onClick={() => { setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
             <button className="button small" onClick={() => editAccount(account)}><Pencil size={13} />编辑</button><button className="button small danger" onClick={() => void removeAccount(account)}><Trash2 size={13} />归档</button>
           </div>
       </ResourceCard>)}</div> : <div className="empty empty-line">{accounts.loading ? "正在读取账户…" : "暂无 AI 账户"}</div>}
