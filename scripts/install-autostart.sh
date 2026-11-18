@@ -47,6 +47,7 @@ Description=AI Workbench SQLite backup
 [Service]
 Type=oneshot
 WorkingDirectory=$root
+Environment=PATH=$runtime_path
 ExecStart=$root/scripts/backup.sh
 EOF
 cat > "$unit_dir/ai-workbench-backup.timer" <<EOF
