@@ -10,11 +10,11 @@ function count(value: number | null | undefined): string {
   return value == null ? "未知" : value.toLocaleString("zh-CN");
 }
 
-export function Sub2ApiUsage({ usage }: { usage: Usage | null }) {
+export function Sub2ApiUsage({ usage, balanceOnly = false }: { usage: Usage | null; balanceOnly?: boolean }) {
   const snapshot = usage?.snapshot;
   return <dl className="resource-metrics">
     <div><dt>钱包余额</dt><dd>{money(snapshot?.walletBalance, snapshot?.currency)}</dd></div>
-    <div><dt>{usage?.status === "error" ? "上次同步时的当日实扣" : "今日实扣（站点）"}</dt><dd>{money(snapshot?.today?.actualCost, snapshot?.currency)}</dd></div>
+    {!balanceOnly && <div><dt>{usage?.status === "error" ? "上次同步时的当日实扣" : "今日实扣（站点）"}</dt><dd>{money(snapshot?.today?.actualCost, snapshot?.currency)}</dd></div>}
   </dl>;
 }
 

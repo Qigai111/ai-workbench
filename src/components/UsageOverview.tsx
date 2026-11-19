@@ -1,61 +1,118 @@
+"use client";
+
 import Link from "next/link";
+import { useState, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
-import { usagePeriods } from "@/lib/usage-analytics";
-import type { UsageOverview as UsageSummary } from "@/lib/usage-overview";
+import { usagePeriods, type UsagePeriod } from "@/lib/usage-analytics";
+import type { PeriodOverview, UsageOverview as UsageSummary } from "@/lib/usage-overview";
+import styles from "./UsageOverview.module.css";
 
 const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 });
 const money = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const shortDate = (date: string) => date.slice(5).replace("-", "/");
 
-function costLabel(currency: string, amount: number) {
+function amountLabel(amount: number) {
   const value = amount / SUB2API_MONEY_SCALE;
-  return `${currency} ${value !== 0 && Math.abs(value) < 0.01 ? value.toFixed(8).replace(/0+$/, "") : money.format(value)}`;
+  return value !== 0 && Math.abs(value) < 0.01 ? value.toFixed(8).replace(/0+$/, "") : money.format(value);
 }
 
-function Trend({ trend }: { trend: UsageSummary["trend"] }) {
-  const currencies = [...new Set(trend.flatMap(({ costs }) => costs.map(([currency]) => currency)))].sort();
-  if (!currencies.length) return <p className="empty">无实扣记录</p>;
-  return <div className="overview-trends">{currencies.map((currency) => {
-    const values = trend.map(({ costs }) => costs.find(([unit]) => currency === unit)?.[1] ?? null);
-    const high = Math.max(0, ...values.map((value) => value ?? 0));
-    const low = Math.min(0, ...values.map((value) => value ?? 0));
-    const scale = high - low || 1;
-    return <div key={currency}>
-      <div className="overview-trend-caption"><span>{currency}</span><span>{costLabel(currency, high)}</span></div>
-      <div className="overview-trend-bars" role="list" aria-label={`${currency} 每日实扣`}>{trend.map(({ date }, index) => {
-        const value = values[index];
-        const caption = value === null ? "无数据" : costLabel(currency, value);
-        return <div key={date} className="overview-trend-day" role="listitem" title={`${date} · ${caption}`} aria-label={`${date} · ${caption}`}>
-          <div className="overview-trend-track" aria-hidden="true">
-            {value !== null && <span className={value === high && high > 0 ? "peak" : undefined}
-              style={{ bottom: `${100 * (Math.min(0, value) - low) / scale}%`, height: `${100 * Math.abs(value) / scale}%` }} />}
-          </div>
-          <time dateTime={date}>{date.slice(5).replace("-", "/")}</time>
-        </div>;
-      })}</div>
-    </div>;
-  })}</div>;
-}
-
-export function UsageOverview({ usage }: { usage: UsageSummary }) {
-  if (!usage.accountCount) return <section className="overview-panel"><h2>还没有 Sub2API 用量</h2><p className="secondary-text">添加中转站账户后，这里会显示实扣、趋势和模型排行。</p><Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></section>;
-  return <section className="overview-usage" aria-label="Sub2API 使用概况">
-    <div className="overview-kpis">
-      {usage.periods.map(({ period, costs, requests, tokens, reported, possible }) => <div className="overview-panel overview-kpi" key={period}>
-        <h2>{usagePeriods[period]}实扣</h2>
-        <strong>{costs.length ? costs.map(([currency, amount]) => <span key={currency}>{costLabel(currency, amount)}</span>) : "无数据"}</strong>
-        <span className="secondary-text">{requests === null ? "请求数无数据" : `${requests.toLocaleString("zh-CN")} 次请求`} · {tokens === null ? "Tokens 无数据" : `${compact.format(tokens)} Tokens`}</span>
-        {reported < possible && <span className="overview-coverage">实扣覆盖 {reported}/{possible} 个账户日</span>}
-      </div>)}
+function Trend({ report }: { report: PeriodOverview }) {
+  const currencies = [...new Set(report.trend.flatMap(({ costs }) => costs.map(([unit]) => unit)))].sort();
+  const [choice, setChoice] = useState("");
+  const [inspected, setInspected] = useState<string | null>(null);
+  const currency = currencies.includes(choice) ? choice : currencies[0];
+  const values = report.trend.map(({ costs }) => costs.find(([unit]) => currency === unit)?.[1] ?? null);
+  const reported = values.filter((value) => value !== null);
+  const peak = reported.length ? Math.max(...reported) : null;
+  const high = Math.max(0, peak ?? 0);
+  const low = Math.min(0, ...reported);
+  const scale = high - low || 1;
+  const point = inspected ? report.trend.findIndex(({ date }) => date === inspected) : values.indexOf(peak);
+  const value = values[point];
+  const pointLabel = (index: number) => values[index] === null ? "无数据" : `${currency} ${amountLabel(values[index]!)}`;
+  return <section className={styles.panel} aria-label="实扣趋势">
+    <div className={styles.sectionHead}><h2>{report.period === "day" ? "最近 7 天" : usagePeriods[report.period]}实扣趋势</h2>
+      {currencies.length > 1 && <select className="analytics-input" aria-label="趋势币种" value={currency} onChange={(event) => { setChoice(event.target.value); setInspected(null); }}>
+        {currencies.map((unit) => <option key={unit}>{unit}</option>)}
+      </select>}
     </div>
-    <div className="overview-insights">
-      <section className="overview-panel"><h2>最近 7 天实扣趋势</h2><Trend trend={usage.trend} /></section>
-      <section className="overview-panel"><h2>本月模型实扣排行</h2>
-        {usage.ranking.length ? usage.ranking.map(({ currency, models }) => <ol className="overview-ranking" key={currency} aria-label={`${currency} 模型排行`}>
-          {models.map(([model, cost]) => <li key={model}><span>{model}</span><strong>{costLabel(currency, cost)}</strong></li>)}
-        </ol>) : <p className="empty">无模型实扣明细</p>}
-        {usage.incompleteModels && <p className="overview-coverage">部分日期缺少模型实扣明细</p>}
-      </section>
-    </div>
+    {peak === null ? <p className="empty">这段时间没有实扣记录</p> : <>
+      <p className={styles.caption} aria-live="polite">{point >= 0 && <>{shortDate(report.trend[point].date)} · {pointLabel(point)}{value === peak && " · 最高实扣"}</>}</p>
+      <div className={styles.plot} style={{ gridTemplateColumns: `repeat(${values.length}, minmax(0, 1fr))` }}>
+        {report.trend.map(({ date }, i) => {
+          const amount = values[i];
+          const label = `${date} · ${pointLabel(i)}`;
+          return <button key={date} type="button" aria-label={label} title={label} aria-pressed={date === inspected}
+            onClick={() => setInspected(date === inspected ? null : date)}>
+            <span className={styles.track} aria-hidden="true">
+              {amount !== null && <span className={amount === peak ? styles.peak : undefined}
+                style={{ bottom: `${100 * (Math.min(0, amount) - low) / scale}%`, height: `${100 * Math.abs(amount) / scale}%` }} />}
+            </span>
+            <time dateTime={date}>{(values.length <= 8 || i === 0 || i === values.length - 1 || (i % 7 === 0 && i < values.length - 2)) && shortDate(date)}</time>
+          </button>;
+        })}
+      </div>
+    </>}
   </section>;
+}
+
+function CostRanking({ title, groups, partial = false }: { title: string; groups: PeriodOverview["accounts"]; partial?: boolean }) {
+  return <section className={styles.panel} aria-label={title}>
+    <div className={styles.sectionHead}><h2>{title}</h2><span>按实扣 · 前 3 名</span></div>
+    {groups.length ? groups.map(({ currency, rows }) => {
+      const largest = Math.max(...rows.map(({ amount }) => Math.abs(amount)));
+      return <ol className={styles.ranks} key={currency} aria-label={`${currency} ${title}`}>
+        {rows.map(({ key, name, amount }) => <li key={key}>
+          <div className={styles.rankRow}><span>{name}</span><strong>{currency} {amountLabel(amount)}</strong></div>
+          <div className={styles.rankTrack} aria-hidden="true"><i style={{ width: `${largest ? Math.abs(amount) / largest * 100 : 0}%` }} /></div>
+        </li>)}
+      </ol>;
+    }) : <p className="empty">暂无已报告的实扣</p>}
+    {partial && <p className={styles.caption}>仅列出已核对的模型实扣</p>}
+  </section>;
+}
+
+function SpendLeaders({ report }: { report: PeriodOverview }) {
+  if (!report.accounts.length && !report.models.length) return null;
+  const leaders = [["实扣最高账户", report.accounts], ["实扣最高模型", report.models]] as const;
+  return <dl className={styles.leaders}>
+    {leaders.map(([label, groups]) => <div key={label}>
+      <dt>{label}</dt>
+      <dd>{groups.length ? groups.map(({ currency, rows }) => <span key={currency}>
+        {report.costs.length > 1 && `${currency} · `}{rows[0].name}
+      </span>) : "无数据"}</dd>
+    </div>)}
+  </dl>;
+}
+
+export function UsageOverview({ usage, resources }: { usage: UsageSummary; resources: ReactNode }) {
+  const [period, setPeriod] = useState<UsagePeriod>("month");
+  const report = usage.periods.find((item) => item.period === period)!;
+  if (!usage.accountCount) return <div className={styles.dashboard}>
+    <section className={styles.panel}><h2>还没有按量计费的账户</h2><p className={styles.caption}>接入 Sub2API 账户后可查看实扣、Tokens 和模型用量。</p>
+      <Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></section><aside className={styles.resources}>{resources}</aside>
+  </div>;
+  return <div className={styles.dashboard}>
+    <div className={styles.primary}>
+      <section className={`${styles.panel} ${styles.hero}`} aria-label="用量与实扣">
+        <div className={styles.sectionHead}><h2>{usagePeriods[period]}实扣</h2>
+          <div className={styles.periods} role="group" aria-label="总览周期">{usage.periods.map((item) =>
+            <button type="button" key={item.period} aria-pressed={period === item.period} onClick={() => setPeriod(item.period)}>{usagePeriods[item.period]}</button>)}
+          </div>
+        </div>
+        <div className={styles.amounts}>{report.costs.length ? report.costs.map(([unit, amount]) => <strong key={unit}><small>{unit}</small> {amountLabel(amount)}</strong>) : <strong>无数据</strong>}</div>
+        <dl className={styles.metrics}><div><dt>请求数</dt><dd>{report.requests === null ? "无数据" : report.requests.toLocaleString("zh-CN")}</dd></div>
+          <div><dt>Tokens</dt><dd title={report.tokens?.toLocaleString("zh-CN")}>{report.tokens === null ? "无数据" : compact.format(report.tokens)}</dd></div></dl>
+        <SpendLeaders report={report} />
+        <p className={styles.caption}>{shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间 · {usage.accountCount} 个 Sub2API 账户{report.reported < report.possible && " · 仅计已报告实扣"}</p>
+      </section>
+      <Trend key={period} report={report} />
+    </div>
+    <aside className={styles.resources}>{resources}</aside>
+    <div className={styles.rankings}>
+      <CostRanking title={`${usagePeriods[period]}账户排行`} groups={report.accounts} />
+      <CostRanking title={`${usagePeriods[period]}模型排行`} groups={report.models} partial={report.incompleteModels} />
+    </div>
+  </div>;
 }

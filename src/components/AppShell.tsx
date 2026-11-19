@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot, CheckSquare, LayoutDashboard, LogOut, Settings2 } from "lucide-react";
+import { Bot, ChartNoAxesColumnIncreasing, CheckSquare, LayoutDashboard, LogOut, Settings2 } from "lucide-react";
 
 const links = [
   { href: "/", label: "总览", icon: LayoutDashboard },
-  { href: "/ai", label: "AI 资源", icon: Bot },
+  { href: "/ai/usage", label: "用量分析", icon: ChartNoAxesColumnIncreasing },
+  { href: "/ai", label: "账户", icon: Bot },
   { href: "/tasks", label: "任务", icon: CheckSquare },
   { href: "/settings", label: "设置", icon: Settings2 },
 ];
@@ -20,7 +21,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">A</span>AI Workbench</Link>
           <nav className="nav" aria-label="主导航">
             {links.map(({ href, label, icon: Icon }) => {
-              const active = pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
+              const active = pathname === href;
               return <Link className="nav-link" aria-current={active ? "page" : undefined} href={href} key={href}><Icon size={16} aria-hidden="true" /><span>{label}</span></Link>;
             })}
           </nav>

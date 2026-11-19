@@ -29,16 +29,15 @@ export default function HomePage() {
     try { await apiRequest(`/api/tasks/${task.id}/occurrence`, { method: "POST", body: JSON.stringify({ date: task.occurrenceDate, status }) }); await refresh(); } catch (reason) { setMessage(reason instanceof Error ? reason.message : "更新失败"); }
   };
   const dateText = useMemo(() => data.today ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "full", timeZone: data.timezone }).format(new Date(`${data.today}T12:00:00Z`)) : "正在读取日期", [data.today, data.timezone]);
+  const resources = <section aria-label="当前余额与额度">
+    <div className="section-heading"><h2>当前余额与额度</h2><Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></div>
+    {data.accounts.length ? <div className="resource-grid">{data.accounts.map((account) => <ResourceCard key={account.id} account={account} balanceOnly onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} />)}</div> : <p className="empty">暂无账户</p>}
+  </section>;
   return <ClientPage>
-    <div className="topbar"><div><h1>AI 用量总览</h1><p className="topbar-copy">{dateText}{data.usage?.accountCount ? " · Sub2API 实扣 · 北京时间" : ""}</p></div><div className="topbar-actions"><Link className="button" href="/ai/usage">用量明细 <ArrowUpRight size={15} /></Link></div></div>
+    <div className="topbar"><div><h1>AI 用量总览</h1><p className="topbar-copy">{dateText}</p></div><Link className="text-link" href="/ai/usage">查看历史明细 <ArrowUpRight size={14} /></Link></div>
     {error && <div className="notice page-error" role="alert">{error}</div>}
-    {data.usage ? <UsageOverview usage={data.usage} /> : !error && <div className="empty" role="status">正在读取用量…</div>}
-    <div className="page-grid overview-sections">
-      <section className="section-stack">
-        <div className="section-heading"><h2>余额与套餐额度</h2><Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></div>
-        {data.accounts.length ? <div className="resource-grid">{data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} />)}</div> : <div className="empty empty-line">{data.today ? "暂无 AI 账户" : "正在读取账户…"}</div>}
-      </section>
-      <div className="section-stack">
+    {data.usage ? <UsageOverview usage={data.usage} resources={resources} /> : !error && <div className="empty" role="status">正在读取用量…</div>}
+    {(todayTasks.length > 0 || upcomingTasks.length > 0 || dueSoon.length > 0) && <div className="section-stack overview-sections">
         {todayTasks.length > 0 && <section>
           <div className="section-heading"><h2>今日安排</h2><Link className="text-link" href="/tasks">管理任务 <Plus size={14} /></Link></div>
           <TaskList tasks={todayTasks} today={data.today} onStatus={finish} />
@@ -51,8 +50,7 @@ export default function HomePage() {
           <div className="section-heading"><h2>即将续费</h2><Link className="text-link" href="/ai">管理订阅 <ArrowUpRight size={14} /></Link></div>
           {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.currency} {(item.priceMinor / 100).toFixed(2)}</span></div>)}
         </section>}
-      </div>
-    </div>
+    </div>}
     {message && <button className="toast" onClick={() => setMessage("")}>{message}</button>}
   </ClientPage>;
 }

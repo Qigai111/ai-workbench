@@ -48,7 +48,7 @@ function GlmWindows({ snapshot }: { snapshot: GlmCodingSnapshot | null | undefin
   </div>;
 }
 
-export function ResourceCard({ account, onRefresh, refreshing = false, children }: { account: Account; onRefresh: (account: Account) => void; refreshing?: boolean; children?: ReactNode }) {
+export function ResourceCard({ account, onRefresh, refreshing = false, balanceOnly = false, children }: { account: Account; onRefresh: (account: Account) => void; refreshing?: boolean; balanceOnly?: boolean; children?: ReactNode }) {
   const usage = account.usage;
   const isSub2Api = account.adapter === "sub2api";
   const sub2apiUsage = account.sub2apiUsage;
@@ -61,12 +61,12 @@ export function ResourceCard({ account, onRefresh, refreshing = false, children 
   const statusLabel = status === "error" ? "同步失败" : status === "stale" ? "数据不完整" : usage?.source === "manual" ? "手动录入" : usage?.source === "estimate" ? "估算" : syncStatus ? "更新于" : "等待同步";
   const sampledAt = isGlm || isSub2Api ? snapshotUsage?.sampledAt : usage?.updatedAt;
   const tier = isGlm ? glm?.snapshot?.tier : usage?.planTier;
-  return <article className="resource-card" aria-label={account.name}>
+  return <article className={`resource-card${balanceOnly && isSub2Api ? " resource-wallet-compact" : ""}`} aria-label={account.name}>
     <div className="resource-top">
       <div><h3 className="resource-name">{account.name}</h3><div className="resource-sub">{adapterLabels[account.adapter]}{tier ? ` · ${tier}` : ""}</div></div>
       {account.adapter !== "manual" && <button type="button" className="icon-button" onClick={() => onRefresh(account)} title={refreshing ? "正在刷新" : "刷新用量"} aria-label={`刷新 ${account.name} 用量`} disabled={refreshing} aria-busy={refreshing}>{refreshing ? <LoaderCircle size={15} className="sync-spinner" /> : <RefreshCw size={15} />}</button>}
     </div>
-    {isSub2Api ? <Sub2ApiUsage usage={sub2apiUsage} /> : isGlm ? <GlmWindows snapshot={glm?.snapshot} /> : isPlanWindow ? (
+    {isSub2Api ? <Sub2ApiUsage usage={sub2apiUsage} balanceOnly={balanceOnly} /> : isGlm ? <GlmWindows snapshot={glm?.snapshot} /> : isPlanWindow ? (
       <div className="resource-windows">
         <PlanBar label="5 小时窗口" remaining={remainingPercent(usage?.rollingPercent)} resetAt={usage?.rollingResetAt ?? null} />
         <PlanBar label="本周额度" remaining={remainingPercent(usage?.weeklyPercent)} resetAt={usage?.weeklyResetAt ?? null} />

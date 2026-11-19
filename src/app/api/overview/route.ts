@@ -18,6 +18,6 @@ export const GET = withWorkspace(() => {
   const accounts = listAccounts();
   const analyticsToday = todayInTimezone(ANALYTICS_TIMEZONE);
   const start = [usageRange("month", analyticsToday, analyticsToday).start, shiftUsageDate(analyticsToday, -6)].sort()[0];
-  const usage = summarizeUsage(analyticsToday, accounts.filter((account) => account.adapter === "sub2api").map(({ id }) => ({ days: readAnalyticsDays(id, start, analyticsToday) })));
+  const usage = summarizeUsage(analyticsToday, accounts.filter((account) => account.adapter === "sub2api").map(({ id, name }) => ({ id, name, days: readAnalyticsDays(id, start, analyticsToday) })));
   return NextResponse.json({ today, timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", accounts, subscriptions: listSubscriptions(), tasks, usage });
 });
