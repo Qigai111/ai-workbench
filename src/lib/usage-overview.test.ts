@@ -3,7 +3,7 @@ import type { AnalyticsDay } from "@/lib/usage-analytics";
 import { summarizeUsage } from "@/lib/usage-overview";
 
 it("keeps currency and month boundaries separate, and never turns gaps into zeros", () => {
-  const base: AnalyticsDay = { date: "2026-06-01", currency: "USD", actualCost: 0, requests: 0, tokens: 0, sampledAt: "", modelsCurrent: true, models: [] };
+  const base: AnalyticsDay = { date: "2026-06-01", currency: "USD", actualCost: 0, requests: 0, tokens: 0, sampledAt: "", modelsCurrent: true, modelsCheckedOn: "2026-06-01", models: [] };
   const summary = summarizeUsage("2026-06-02", [{ id: 1, name: "One", days: [{ ...base, date: "2026-05-31", actualCost: 400 }, base] }, { id: 2, name: "Two", days: [
     { ...base, actualCost: 20, currency: "CNY", modelsCurrent: false },
     { ...base, date: "2026-06-02", actualCost: null, requests: null, tokens: null },
@@ -22,7 +22,7 @@ it("keeps currency and month boundaries separate, and never turns gaps into zero
 
 it("ranks the selected period and merges verified model costs across accounts only in the same currency", () => {
   const day = (date: string, model: string, currency: string, actualCost: number, modelsCurrent = true): AnalyticsDay => ({
-    date, actualCost, currency, requests: 1, tokens: 3, sampledAt: "", modelsCurrent,
+    date, actualCost, currency, requests: 1, tokens: 3, sampledAt: "", modelsCurrent, modelsCheckedOn: date,
     models: [{ model, actualCost, currency, requests: 1, tokens: 3, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheCreationTokens: null }],
   });
   const report = summarizeUsage("2026-06-10", [

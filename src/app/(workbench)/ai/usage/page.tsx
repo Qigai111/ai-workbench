@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { apiRequest, ClientPage } from "@/components/ClientPage";
+import { ModelEfficiency } from "@/components/ModelEfficiency";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
@@ -79,41 +80,6 @@ function UsageTrend({ dates, days, metric, currency, selected, onSelect }: {
       })}
     </div>
   </div>;
-}
-
-function Models({ days, metric, currency, selected, clear }: {
-  days: AnalyticsDay[]; metric: UsageMetric; currency: string; selected: string | null; clear: () => void;
-}) {
-  const relevant = selected ? days.filter(({ date }) => date === selected) : days;
-  const groups = new Map<string, AnalyticsDay["models"]>();
-  const current = relevant.filter((day) => day.modelsCurrent);
-  for (const day of current) for (const model of day.models) {
-    if (!groups.has(model.model)) groups.set(model.model, []);
-    groups.get(model.model)!.push(model);
-  }
-  const rows = [...groups].map(([model, items]) => {
-    const sum = (field: Exclude<keyof AnalyticsDay["models"][number], "model" | "currency">) => {
-      const total = sumReported(items.map((item) => item[field]));
-      return total.reported === items.length ? total.value : null;
-    };
-    const costs = groupCosts(items);
-    return { model, requests: sum("requests"), tokens: sum("tokens"), costs, actualCost: costs.find(([unit]) => unit === currency)?.[1] ?? null,
-      inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), cacheCreationTokens: sum("cacheCreationTokens"), cacheReadTokens: sum("cacheReadTokens") };
-  }).sort((a, b) => (b[metric] ?? -Infinity) - (a[metric] ?? -Infinity) || a.model.localeCompare(b.model));
-
-  return <section className="analytics-section" aria-labelledby="models-heading">
-    <div className="analytics-heading"><div><h2 id="models-heading">{selected ? `${selected} 模型明细` : "周期模型排行"}</h2>
-      {current.length < relevant.length && <p>已核对 {current.length} / {relevant.length} 个有记录日期的模型明细</p>}
-    </div>{selected && <button className="button small" onClick={clear}>返回周期排行</button>}</div>
-    {rows.length ? <div className="table-wrap" role="region" aria-label="模型用量表" tabIndex={0}>
-      <table className="analytics-models"><thead><tr><th scope="col">模型</th><th scope="col">请求数</th><th scope="col">Tokens</th><th scope="col">实扣</th>
-        {selected && <><th scope="col">输入</th><th scope="col">输出</th><th scope="col">缓存写入</th><th scope="col">缓存读取</th></>}
-      </tr></thead><tbody>{rows.map((row) => <tr key={row.model}><th scope="row">{row.model}</th><td>{countLabel(row.requests)}</td><td>{countLabel(row.tokens)}</td>
-        <td>{row.costs.length ? row.costs.map(([unit, value]) => <div key={unit}>{costLabel(value, unit)}</div>) : "无数据"}</td>
-        {selected && <><td>{countLabel(row.inputTokens)}</td><td>{countLabel(row.outputTokens)}</td><td>{countLabel(row.cacheCreationTokens)}</td><td>{countLabel(row.cacheReadTokens)}</td></>}
-      </tr>)}</tbody></table>
-    </div> : <div className="empty">{current.length ? "没有模型调用记录" : "无模型明细"}</div>}
-  </section>;
 }
 
 export default function UsageAnalyticsPage() {
@@ -194,7 +160,8 @@ export default function UsageAnalyticsPage() {
               : selected ? `${selected} · 无数据` : "空白日期无数据"}</div>
           </div>
         </section>
-        <Models days={data.days} metric={metric} currency={currency} selected={selected} clear={() => setSelection(null)} />
+        <ModelEfficiency key={`${data.accountId}:${data.start}:${data.end}:${selected ?? "period"}`}
+          days={data.days} metric={metric} currency={currency} selected={selected} clear={() => setSelection(null)} />
       </div>
     </>}
     <p className="analytics-note">数据来源：Sub2API · 自然周从周一开始 · 不含 GLM Coding Plan 额度快照</p>

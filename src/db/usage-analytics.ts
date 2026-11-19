@@ -94,7 +94,7 @@ export function readAnalyticsDays(accountId: number, start: string, end: string)
     if (!day) {
       day = { date, requests: row.requests as number | null, tokens: row.total_tokens as number | null,
         actualCost: row.actual_cost as number | null, currency: row.currency as string | null, sampledAt: String(row.sampled_at),
-        modelsCurrent: row.models_sampled_at !== null, models: [] };
+        modelsCurrent: row.models_sampled_at !== null, modelsCheckedOn: row.models_checked_on as string | null, models: [] };
       days.set(date, day);
     }
     if (row.model !== null) day.models.push({ model: String(row.model), requests: row.model_requests as number | null,

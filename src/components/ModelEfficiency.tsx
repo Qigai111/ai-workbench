@@ -1,0 +1,105 @@
+import { useMemo } from "react";
+import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
+import type { AnalyticsDay, UsageMetric } from "@/lib/usage-analytics";
+import { summarizeModelEfficiency, tokenFields } from "@/lib/usage-efficiency";
+import styles from "./ModelEfficiency.module.css";
+
+const counts = new Intl.NumberFormat("zh-CN");
+const money = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 8 });
+const ratios = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 });
+const metricLabels = { tokens: "总 Tokens", requests: "请求数", actualCost: "实扣" };
+
+type Model = ReturnType<typeof summarizeModelEfficiency>["models"][number];
+
+function ratioLabel(value: number) {
+  return value > 0 && value < 0.000001 ? "< 0.000001" : ratios.format(value);
+}
+
+function sampleLabel(sample: Model["perRequest"], verifiedDays: number, zeroReason: string) {
+  const { pairedDays, missingDays, zeroDenominatorDays } = sample;
+  const labels = [`配对 ${pairedDays} / ${verifiedDays} 天`];
+  if (missingDays > 0) labels.push(`缺字段 ${missingDays} 天`);
+  if (zeroDenominatorDays > 0) labels.push(`${zeroReason} ${zeroDenominatorDays} 天`);
+  return labels.join(" · ");
+}
+
+function ModelRow({ model, verifiedDays, showBreakdown }: { model: Model; verifiedDays: number; showBreakdown: boolean }) {
+  const { perRequest, perMillion, unpairedCurrencyDays } = model;
+  return <li className={styles.row}>
+    <div className={styles.modelHeading}>
+      <h3>{model.model}</h3><span>已核对日期中有该模型记录 {model.reportedDays} 天</span>
+    </div>
+    <dl className={styles.metrics}>
+      <div><dt>请求数</dt><dd>{model.requests === null ? "无完整数据" : counts.format(model.requests)}</dd></div>
+      <div><dt>总 Tokens</dt><dd>{model.tokens === null ? "无完整数据" : counts.format(model.tokens)}</dd></div>
+      <div><dt>模型实扣</dt><dd>{model.costs.length ? model.costs.map(([currency, amount]) =>
+        <span key={currency}>{currency} {money.format(amount / SUB2API_MONEY_SCALE)}</span>) : "无数据"}</dd></div>
+      <div className={styles.ratio}>
+        <dt>每请求 Tokens</dt>
+        <dd>{perRequest.value === null ? "无有效配对" : ratioLabel(perRequest.value)}
+          <small>{sampleLabel(perRequest, verifiedDays, "零请求排除")}</small>
+        </dd>
+      </div>
+      <div className={styles.ratio}>
+        <dt>每百万 Tokens 观测实扣</dt>
+        <dd>{perMillion.length ? perMillion.map((sample) =>
+          <div className={styles.costSample} key={sample.currency}>
+            <span>{sample.currency} {sample.value === null
+              ? (sample.pairedDays ? "净实扣不大于零" : "无有效配对")
+              : ratioLabel(sample.value)}</span>
+            <small>{sampleLabel(sample, verifiedDays, "零 Tokens 排除")} · {sample.currency} 记录 {sample.reportedDays} 天
+              {sample.negativeDays > 0 && ` · 含负实扣 ${sample.negativeDays} 天`}</small>
+          </div>) : "无有效币种"}
+          {unpairedCurrencyDays > 0 && <small>币种缺失或不一致，排除 {unpairedCurrencyDays} 天</small>}
+        </dd>
+      </div>
+    </dl>
+    <details className={styles.breakdown} open={showBreakdown}>
+      <summary>查看 Tokens 分项<span className={styles.screenReader}> · {model.model}</span></summary>
+      <dl className={styles.fields}>
+        {model.tokenBreakdown.map(({ field, value, reported }) => <div key={field}>
+          <dt>{tokenFields[field]}</dt>
+          <dd>{value === null ? "无数据" : counts.format(value)}<small>字段已报告 {reported} / {model.reportedDays} 天</small></dd>
+        </div>)}
+      </dl>
+    </details>
+  </li>;
+}
+
+export function ModelEfficiency({ days, selected, metric, currency, clear }: {
+  days: AnalyticsDay[];
+  selected: string | null;
+  metric: UsageMetric;
+  currency: string;
+  clear: () => void;
+}) {
+  const { models, verifiedDays, attemptedDays, uncheckedDays } = useMemo(() =>
+    summarizeModelEfficiency(selected ? days.filter(({ date }) => date === selected) : days), [days, selected]);
+  const dayCount = verifiedDays + attemptedDays + uncheckedDays;
+  const sortValue = (model: Model) => metric === "actualCost"
+    ? model.costs.find(([unit]) => unit === currency)?.[1] ?? -Infinity
+    : model[metric] ?? -Infinity;
+  const rows = [...models].sort((a, b) => sortValue(b) - sortValue(a) || a.model.localeCompare(b.model));
+  const orderLabel = metric === "actualCost" && currency ? `${currency} 实扣` : metricLabels[metric];
+  const emptyText = !dayCount ? "该时段没有同步到日用量记录"
+    : !verifiedDays ? "该时段没有已核对的模型明细"
+    : "已核对的日期未报告模型用量";
+
+  return <section className="analytics-section" aria-labelledby="models-heading">
+    <div className="analytics-heading">
+      <div>
+        <h2 id="models-heading">{selected ? `${selected} 模型用量与效率` : "周期模型用量与效率"}</h2>
+        <p>模型明细已核对 {verifiedDays} / {dayCount} 个有记录日期
+          {attemptedDays > 0 && ` · 已尝试但未取得有效明细 ${attemptedDays} 天`}
+          {uncheckedDays > 0 && ` · 尚未核对 ${uncheckedDays} 天`}
+          {rows.length > 0 && ` · 按${orderLabel}排序`}</p>
+      </div>
+      {selected && <button className="button small" onClick={clear}>返回周期</button>}
+    </div>
+    {rows.length ? <>
+      <p className={styles.help}>配对天数以账户已核对的日期为参照。模型未出现在已核对日时，该日不计入该模型的样本。模型实扣由站点报告，可能与账户汇总存在差额。</p>
+      <ol className={styles.list} role="list">{rows.map((model) =>
+        <ModelRow key={model.model} model={model} verifiedDays={verifiedDays} showBreakdown={selected !== null} />)}</ol>
+    </> : <p className="empty">{emptyText}</p>}
+  </section>;
+}

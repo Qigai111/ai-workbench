@@ -120,7 +120,7 @@ describe("Sub2API sync and account routes", () => {
     expect((await syncAccount(id)).status).toBe("ok");
     expect(queries).toEqual(expect.arrayContaining([`90:${shiftUsageDate(today, -89)}:${today}`, `90:${old}:${old}`, `90:${today}:${today}`]));
     expect(readAnalyticsDays(id, old, today)).toEqual([
-      expect.objectContaining({ date: old, actualCost: 123, modelsCurrent: true, models: [expect.objectContaining({ model: "historic", actualCost: 123, cacheReadTokens: 4 })] }),
+      expect.objectContaining({ date: old, actualCost: 123, modelsCurrent: true, modelsCheckedOn: today, models: [expect.objectContaining({ model: "historic", actualCost: 123, cacheReadTokens: 4 })] }),
       expect.objectContaining({ date: today, actualCost: null, modelsCurrent: true, models: [expect.objectContaining({ model: "current", actualCost: null, outputTokens: 0, inputTokens: null })] }),
     ]);
     queries.length = 0;
@@ -128,7 +128,7 @@ describe("Sub2API sync and account routes", () => {
     matches = false;
     expect(await syncAccount(id)).toMatchObject({ status: "partial", message: expect.stringContaining("部分模型明细") });
     expect(queries).toEqual([`7:${shiftUsageDate(today, -6)}:${today}`, `90:${today}:${today}`]);
-    expect(readAnalyticsDays(id, old, today)).toMatchObject([{ date: old, modelsCurrent: true }, { date: today, requests: 3, modelsCurrent: false, models: [{ model: "current", requests: 2 }] }]);
+    expect(readAnalyticsDays(id, old, today)).toMatchObject([{ date: old, modelsCurrent: true }, { date: today, requests: 3, modelsCurrent: false, modelsCheckedOn: today, models: [{ model: "current", requests: 2 }] }]);
     expect(getAccount(id)?.sub2apiUsage?.status).toBe("ok");
     archiveAccount(id);
     const report = (id: number, date: string) => getAnalytics(new Request(`${origin}/api/usage-analytics?account=${id}&period=day&date=${date}`, { headers: { cookie } }));

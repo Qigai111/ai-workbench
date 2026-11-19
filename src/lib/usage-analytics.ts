@@ -21,6 +21,7 @@ export interface UsageDay extends Sub2ApiCounters {
 export interface AnalyticsDay extends UsageDay {
   sampledAt: string;
   modelsCurrent: boolean;
+  modelsCheckedOn: string | null;
   models: (UsageModel & { currency: string | null })[];
 }
 
