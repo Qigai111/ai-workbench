@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowUpRight, ChartColumnIncreasing, Layers3, WalletCards } from "lucide-react";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { usagePeriods, type UsagePeriod } from "@/lib/usage-analytics";
 import type { PeriodOverview, UsageOverview as UsageSummary } from "@/lib/usage-overview";
@@ -32,13 +32,15 @@ function Trend({ report }: { report: PeriodOverview }) {
   const value = values[point];
   const pointLabel = (index: number) => values[index] === null ? "无数据" : `${currency} ${amountLabel(values[index]!)}`;
   return <section className={styles.panel} aria-label="实扣趋势">
-    <div className={styles.sectionHead}><h2>{report.period === "day" ? "最近 7 天" : usagePeriods[report.period]}实扣趋势</h2>
+    <div className={styles.sectionHead}><h2><ChartColumnIncreasing size={17} aria-hidden="true" />{report.period === "day" ? "最近 7 天" : usagePeriods[report.period]}实扣趋势</h2>
       {currencies.length > 1 && <select className="analytics-input" aria-label="趋势币种" value={currency} onChange={(event) => { setChoice(event.target.value); setInspected(null); }}>
         {currencies.map((unit) => <option key={unit}>{unit}</option>)}
       </select>}
     </div>
     {peak === null ? <p className="empty">这段时间没有实扣记录</p> : <>
-      <p className={styles.caption} aria-live="polite">{point >= 0 && <>{shortDate(report.trend[point].date)} · {pointLabel(point)}{value === peak && " · 最高实扣"}</>}</p>
+      <p className={styles.readout} aria-live="polite">{point >= 0 && <><time dateTime={report.trend[point].date}>{shortDate(report.trend[point].date)}</time> <strong>{pointLabel(point)}</strong> {value === peak && <span>最高实扣</span>}</>}</p>
+      <div className={styles.chart} style={{ "--zero": `${100 * -low / scale}%` } as CSSProperties}>
+      <div className={styles.axis} aria-hidden="true"><span>{amountLabel(high)}</span><span>{amountLabel(low)}</span></div>
       <div className={styles.plot} style={{ gridTemplateColumns: `repeat(${values.length}, minmax(0, 1fr))` }}>
         {report.trend.map(({ date }, i) => {
           const amount = values[i];
@@ -53,13 +55,14 @@ function Trend({ report }: { report: PeriodOverview }) {
           </button>;
         })}
       </div>
+      </div>
     </>}
   </section>;
 }
 
-function CostRanking({ title, groups, partial = false }: { title: string; groups: PeriodOverview["accounts"]; partial?: boolean }) {
+function CostRanking({ title, groups, icon, partial = false }: { title: string; groups: PeriodOverview["accounts"]; icon: ReactNode; partial?: boolean }) {
   return <section className={styles.panel} aria-label={title}>
-    <div className={styles.sectionHead}><h2>{title}</h2><span>按实扣 · 前 3 名</span></div>
+    <div className={styles.sectionHead}><h2>{icon}{title}</h2><span>前 3 名</span></div>
     {groups.length ? groups.map(({ currency, rows }) => {
       const largest = Math.max(...rows.map(({ amount }) => Math.abs(amount)));
       return <ol className={styles.ranks} key={currency} aria-label={`${currency} ${title}`}>
@@ -111,8 +114,8 @@ export function UsageOverview({ usage, resources }: { usage: UsageSummary; resou
     </div>
     <aside className={styles.resources}>{resources}</aside>
     <div className={styles.rankings}>
-      <CostRanking title={`${usagePeriods[period]}账户排行`} groups={report.accounts} />
-      <CostRanking title={`${usagePeriods[period]}模型排行`} groups={report.models} partial={report.incompleteModels} />
+      <CostRanking title={`${usagePeriods[period]}账户排行`} groups={report.accounts} icon={<WalletCards size={17} aria-hidden="true" />} />
+      <CostRanking title={`${usagePeriods[period]}模型排行`} groups={report.models} icon={<Layers3 size={17} aria-hidden="true" />} partial={report.incompleteModels} />
     </div>
   </div>;
 }

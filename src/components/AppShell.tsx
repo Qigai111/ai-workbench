@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { WorkbenchBrand } from "@/components/WorkbenchBrand";
 import { Bot, ChartNoAxesColumnIncreasing, CheckSquare, LayoutDashboard, LogOut, Settings2 } from "lucide-react";
 
 const links = [
@@ -18,7 +19,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="app-shell">
       <header className="shell-header">
         <div className="shell-inner">
-          <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">A</span>AI Workbench</Link>
+          <Link className="brand-link" href="/"><WorkbenchBrand /></Link>
           <nav className="nav" aria-label="主导航">
             {links.map(({ href, label, icon: Icon }) => {
               const active = pathname === href;
