@@ -6,8 +6,8 @@ import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { apiRequest, ClientPage } from "@/components/ClientPage";
 import { ModelEfficiency } from "@/components/ModelEfficiency";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
-import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
+import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
 
 interface UsageResponse {
   accounts: AnalyticsAccount[];
@@ -19,13 +19,10 @@ interface UsageResponse {
 }
 
 const metrics = { tokens: "Tokens", requests: "请求数", actualCost: "实扣" } as const;
-const counts = new Intl.NumberFormat("zh-CN");
-const money = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 8 });
-const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
 const entries = <K extends string, V>(obj: Record<K, V>) => Object.entries(obj) as [K, V][];
 const dateLabel = (date: string) => date.slice(5).replace("-", "/");
-const countLabel = (value: number | null) => value === null ? "无数据" : counts.format(value);
-const costLabel = (value: number, currency: string) => `${currency} ${money.format(value / SUB2API_MONEY_SCALE)}`;
+const countLabel = (value: number | null) => value === null ? "无数据" : formatUsageCount(value);
+const costLabel = (value: number, currency: string) => `${currency} ${formatUsageCost(value)}`;
 
 function useUsageReport(url: string) {
   const active = useRef<AbortController | null>(null);
@@ -61,10 +58,7 @@ function UsageTrend({ dates, days, metric, currency, selected, onSelect }: {
   const max = Math.max(0, ...values.map((value) => value ?? 0));
   const min = Math.min(0, ...values.map((value) => value ?? 0));
   const span = max - min || 1;
-  const axis = (value: number) => {
-    const scaled = metric === "actualCost" ? value / SUB2API_MONEY_SCALE : value;
-    return scaled !== 0 && Math.abs(scaled) < 1 ? money.format(scaled) : compact.format(scaled);
-  };
+  const axis = metric === "actualCost" ? formatUsageCost : formatUsageCount;
   return <div className="analytics-chart" role="group" aria-label={`${metrics[metric]}每日趋势`}>
     <div className="analytics-axis" aria-hidden="true"><span>{axis(max)}</span><span>{axis(min)}</span></div>
     <div className="analytics-plot" style={{ "--day-count": dates.length, "--zero": `${100 * -min / span}%` } as CSSProperties}>

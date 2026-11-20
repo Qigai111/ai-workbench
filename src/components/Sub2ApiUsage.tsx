@@ -1,13 +1,13 @@
-import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import type { Sub2ApiUsage as Usage } from "@/lib/types";
+import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
 
 function money(value: number | null | undefined, currency: string | null | undefined): string {
   if (value == null || !currency) return "未知";
-  return `${currency} ${(value / SUB2API_MONEY_SCALE).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 8 })}`;
+  return `${currency} ${formatUsageCost(value)}`;
 }
 
 function count(value: number | null | undefined): string {
-  return value == null ? "未知" : value.toLocaleString("zh-CN");
+  return value == null ? "未知" : formatUsageCount(value);
 }
 
 export function Sub2ApiUsage({ usage, balanceOnly = false }: { usage: Usage | null; balanceOnly?: boolean }) {

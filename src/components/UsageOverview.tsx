@@ -6,21 +6,16 @@ import { ArrowUpRight, ChartColumnIncreasing, Layers3, WalletCards } from "lucid
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { usagePeriods, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
 import { coverageIssues, type UsageCoverage } from "@/lib/usage-coverage";
+import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
 import type { PeriodOverview, RankedAmount, UsageOverview as UsageSummary } from "@/lib/usage-overview";
 import styles from "./UsageOverview.module.css";
 
-const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 });
 const count = new Intl.NumberFormat("zh-CN");
-const money = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const preciseCost = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 8 });
 const shortDate = (date: string) => date.slice(5).replace("-", "/");
 const modelMetrics = { requests: "请求数", tokens: "Tokens", actualCost: "实扣" } satisfies Record<UsageMetric, string>;
 const modelMetricKeys = Object.keys(modelMetrics) as UsageMetric[];
 const issueKeys = Object.keys(coverageIssues) as (keyof typeof coverageIssues)[];
-
-function amountLabel(amount: number) {
-  const value = amount / SUB2API_MONEY_SCALE;
-  return value !== 0 && Math.abs(value) < 0.01 ? value.toFixed(8).replace(/0+$/, "") : money.format(value);
-}
 
 function Trend({ report }: { report: PeriodOverview }) {
   const currencies = [...new Set(report.trend.flatMap(({ costs }) => costs.map(([unit]) => unit)))].sort();
@@ -35,7 +30,7 @@ function Trend({ report }: { report: PeriodOverview }) {
   const scale = high - low || 1;
   const point = inspected ? report.trend.findIndex(({ date }) => date === inspected) : values.indexOf(peak);
   const value = values[point];
-  const pointLabel = (index: number) => values[index] === null ? "无数据" : `${currency} ${amountLabel(values[index]!)}`;
+  const pointLabel = (index: number) => values[index] === null ? "无数据" : `${currency} ${formatUsageCost(values[index]!)}`;
   return <section className={styles.panel} aria-label="实扣趋势">
     <div className={styles.sectionHead}><h2><ChartColumnIncreasing size={17} aria-hidden="true" />{report.period === "day" ? "最近 7 天" : usagePeriods[report.period]}实扣趋势</h2>
       {currencies.length > 1 && <select className="analytics-input" aria-label="趋势币种" value={currency} onChange={(event) => { setChoice(event.target.value); setInspected(null); }}>
@@ -45,7 +40,7 @@ function Trend({ report }: { report: PeriodOverview }) {
     {peak === null ? <p className="empty">这段时间没有实扣记录</p> : <>
       <p className={styles.readout} aria-live="polite">{point >= 0 && <><time dateTime={report.trend[point].date}>{shortDate(report.trend[point].date)}</time> <strong>{pointLabel(point)}</strong> {value === peak && <span>最高实扣</span>}</>}</p>
       <div className={styles.chart} style={{ "--zero": `${100 * -low / scale}%` } as CSSProperties}>
-      <div className={styles.axis} aria-hidden="true"><span>{amountLabel(high)}</span><span>{amountLabel(low)}</span></div>
+      <div className={styles.axis} aria-hidden="true"><span>{formatUsageCost(high)}</span><span>{formatUsageCost(low)}</span></div>
       <div className={styles.plot} style={{ gridTemplateColumns: `repeat(${values.length}, minmax(0, 1fr))` }}>
         {report.trend.map(({ date }, i) => {
           const amount = values[i];
@@ -65,11 +60,15 @@ function Trend({ report }: { report: PeriodOverview }) {
   </section>;
 }
 
-function RankList({ rows, label, format }: { rows: RankedAmount[]; label: string; format: (amount: number) => string }) {
+function RankList({ rows, label, currency }: { rows: RankedAmount[]; label: string; currency?: string }) {
   const largest = Math.max(...rows.map(({ amount }) => Math.abs(amount)));
   return <ol className={styles.ranks} aria-label={label}>
     {rows.map(({ key, name, amount }) => <li key={key}>
-      <div className={styles.rankRow}><span>{name}</span><strong>{format(amount)}</strong></div>
+      <div className={styles.rankRow}><span>{name}</span>
+        <strong title={currency ? `${currency} ${preciseCost.format(amount / SUB2API_MONEY_SCALE)}` : count.format(amount)}>
+          {currency ? `${currency} ${formatUsageCost(amount)}` : formatUsageCount(amount)}
+        </strong>
+      </div>
       <div className={styles.rankTrack} aria-hidden="true"><i style={{ width: `${largest ? Math.abs(amount) / largest * 100 : 0}%` }} /></div>
     </li>)}
   </ol>;
@@ -78,7 +77,7 @@ function RankList({ rows, label, format }: { rows: RankedAmount[]; label: string
 function CostRanking({ title, groups }: { title: string; groups: PeriodOverview["accounts"] }) {
   return <section className={styles.panel} aria-label={title}>
     <div className={styles.sectionHead}><h2><WalletCards size={17} aria-hidden="true" />{title}</h2><span>前 3 名</span></div>
-    {groups.length ? groups.map(({ currency, rows }) => <RankList key={currency} rows={rows} label={`${currency} ${title}`} format={(amount) => `${currency} ${amountLabel(amount)}`} />)
+    {groups.length ? groups.map(({ currency, rows }) => <RankList key={currency} rows={rows} label={`${currency} ${title}`} currency={currency} />)
       : <p className="empty">暂无已报告的实扣</p>}
   </section>;
 }
@@ -116,8 +115,7 @@ function ModelRanking({ report }: { report: PeriodOverview }) {
         {currencies.map((unit) => <option key={unit}>{unit}</option>)}
       </select>}
     </div>
-    {rows.length ? <RankList rows={rows} label={`${title} · ${modelMetrics[metric]}`}
-      format={metric === "actualCost" ? (amount) => `${currency} ${amountLabel(amount)}` : (amount) => count.format(amount)} />
+    {rows.length ? <RankList rows={rows} label={`${title} · ${modelMetrics[metric]}`} currency={metric === "actualCost" ? currency : undefined} />
       : <p className="empty">暂无已核对的模型{modelMetrics[metric]}</p>}
     <p className={styles.caption}>日记录 {coverage.reported}/{coverage.tracked} · 模型明细已核对 {coverage.verified}/{coverage.reported} · {modelMetrics[metric]}与日汇总一致 {reconciled}/{coverage.tracked} 个账户日</p>
     {reconciled < coverage.tracked && <p className={styles.caption}>排行仅汇总已核对明细中的已报告值，可能只覆盖部分用量或费用。</p>}
@@ -164,9 +162,9 @@ export function UsageOverview({ usage, resources }: { usage: UsageSummary; resou
             <button type="button" key={item.period} aria-pressed={period === item.period} onClick={() => setPeriod(item.period)}>{usagePeriods[item.period]}</button>)}
           </div>
         </div>
-        <div className={styles.amounts}>{report.costs.length ? report.costs.map(([unit, amount]) => <strong key={unit}><small>{unit}</small> {amountLabel(amount)}</strong>) : <strong>无数据</strong>}</div>
-        <dl className={styles.metrics}><div><dt>请求数</dt><dd>{report.requests === null ? "无数据" : report.requests.toLocaleString("zh-CN")}</dd></div>
-          <div><dt>Tokens</dt><dd title={report.tokens?.toLocaleString("zh-CN")}>{report.tokens === null ? "无数据" : compact.format(report.tokens)}</dd></div></dl>
+        <div className={styles.amounts}>{report.costs.length ? report.costs.map(([unit, amount]) => <strong key={unit}><small>{unit}</small> {formatUsageCost(amount)}</strong>) : <strong>无数据</strong>}</div>
+        <dl className={styles.metrics}><div><dt>请求数</dt><dd title={report.requests?.toLocaleString("zh-CN")}>{report.requests === null ? "无数据" : formatUsageCount(report.requests)}</dd></div>
+          <div><dt>Tokens</dt><dd title={report.tokens?.toLocaleString("zh-CN")}>{report.tokens === null ? "无数据" : formatUsageCount(report.tokens)}</dd></div></dl>
         <SpendLeaders report={report} />
         <p className={styles.caption}>{shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间 · {usage.accountCount} 个 Sub2API 账户{report.coverage.priced < report.coverage.tracked && " · 仅计已报告实扣"}</p>
       </section>

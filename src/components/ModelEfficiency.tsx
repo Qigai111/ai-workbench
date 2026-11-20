@@ -2,17 +2,19 @@ import { useMemo } from "react";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import type { AnalyticsDay, UsageMetric } from "@/lib/usage-analytics";
 import { summarizeModelEfficiency, tokenFields } from "@/lib/usage-efficiency";
+import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
 import styles from "./ModelEfficiency.module.css";
 
 const counts = new Intl.NumberFormat("zh-CN");
-const money = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 8 });
-const ratios = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 });
+const ratios = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+const preciseCost = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 8 });
 const metricLabels = { tokens: "总 Tokens", requests: "请求数", actualCost: "实扣" };
 
 type Model = ReturnType<typeof summarizeModelEfficiency>["models"][number];
 
 function ratioLabel(value: number) {
-  return value > 0 && value < 0.000001 ? "< 0.000001" : ratios.format(value);
+  if (value > 0 && value < 0.01) return "< 0.01";
+  return value >= 10_000 ? formatUsageCount(value) : ratios.format(value);
 }
 
 function sampleLabel(sample: Model["perRequest"], verifiedDays: number, zeroReason: string) {
@@ -30,10 +32,10 @@ function ModelRow({ model, verifiedDays, showBreakdown }: { model: Model; verifi
       <h3>{model.model}</h3><span>已核对日期中有该模型记录 {model.reportedDays} 天</span>
     </div>
     <dl className={styles.metrics}>
-      <div><dt>请求数</dt><dd>{model.requests === null ? "无完整数据" : counts.format(model.requests)}</dd></div>
-      <div><dt>总 Tokens</dt><dd>{model.tokens === null ? "无完整数据" : counts.format(model.tokens)}</dd></div>
+      <div><dt>请求数</dt><dd title={model.requests === null ? undefined : counts.format(model.requests)}>{model.requests === null ? "无完整数据" : formatUsageCount(model.requests)}</dd></div>
+      <div><dt>总 Tokens</dt><dd title={model.tokens === null ? undefined : counts.format(model.tokens)}>{model.tokens === null ? "无完整数据" : formatUsageCount(model.tokens)}</dd></div>
       <div><dt>模型实扣</dt><dd>{model.costs.length ? model.costs.map(([currency, amount]) =>
-        <span key={currency}>{currency} {money.format(amount / SUB2API_MONEY_SCALE)}</span>) : "无数据"}</dd></div>
+        <span key={currency} title={`${currency} ${preciseCost.format(amount / SUB2API_MONEY_SCALE)}`}>{currency} {formatUsageCost(amount)}</span>) : "无数据"}</dd></div>
       <div className={styles.ratio}>
         <dt>每请求 Tokens</dt>
         <dd>{perRequest.value === null ? "无有效配对" : ratioLabel(perRequest.value)}
@@ -59,7 +61,7 @@ function ModelRow({ model, verifiedDays, showBreakdown }: { model: Model; verifi
       <dl className={styles.fields}>
         {model.tokenBreakdown.map(({ field, value, reported }) => <div key={field}>
           <dt>{tokenFields[field]}</dt>
-          <dd>{value === null ? "无数据" : counts.format(value)}<small>字段已报告 {reported} / {model.reportedDays} 天</small></dd>
+          <dd title={value === null ? undefined : counts.format(value)}>{value === null ? "无数据" : formatUsageCount(value)}<small>字段已报告 {reported} / {model.reportedDays} 天</small></dd>
         </div>)}
       </dl>
     </details>
