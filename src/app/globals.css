@@ -253,9 +253,9 @@ select.analytics-input { max-width: min(100%, 260px); }
 .login-form { display: grid; gap: 17px; margin-top: 24px; }
 .login-form .primary { min-height: 44px; background: var(--forest); }
 .login-form .field input { border-radius: 8px; border-color: var(--line); background: #f9faf7; }
-.login-password { position: relative; }
-.login-password input { padding-right: 43px; }
-.login-password button { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); }
+.password-input { position: relative; }
+.field .password-input input { padding-inline-end: 48px; }
+.password-input .icon-button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }
 .login-card .login-invite { margin-top: 17px; }
 .overview-sections { margin-top: 23px; }
 .profile-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }

@@ -1,11 +1,10 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Eye, EyeOff } from "lucide-react";
 import { apiRequest } from "@/components/ClientPage";
+import { PasswordField } from "@/components/PasswordField";
 
 export function LoginForm() {
-  const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -26,10 +25,7 @@ export function LoginForm() {
 
   return <form className="login-form" action="/api/auth/login" method="post" onSubmit={submit}>
     <div className="field"><label htmlFor="login-username">用户名</label><input id="login-username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={40} /></div>
-    <div className="field"><label htmlFor="login-password">密码</label><div className="login-password">
-      <input id="login-password" name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required maxLength={256} />
-      <button type="button" className="icon-button" aria-label={showPassword ? "隐藏密码" : "显示密码"} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button>
-    </div></div>
+    <PasswordField id="login-password" name="password" label="密码" autoComplete="current-password" required />
     {error && <p className="notice" role="alert">{error}</p>}
     <button className="button primary" type="submit" disabled={pending}>{pending ? "正在登录…" : "登录"}</button>
   </form>;

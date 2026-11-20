@@ -5,6 +5,7 @@ import { LockKeyhole, Save, Settings2, ShieldCheck, UserRound } from "lucide-rea
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
+import { PasswordField } from "@/components/PasswordField";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 
 interface ProfileResponse {
@@ -47,10 +48,10 @@ function CredentialsForm({ username }: { username: string }) {
 
   return <form className="form" method="post" action="/api/auth/credentials" onSubmit={save}>
     <div className="field"><label htmlFor="login-name">登录名</label><input id="login-name" name="username" defaultValue={username} autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={40} /></div>
-    <div className="field"><label htmlFor="current-password">当前密码</label><input id="current-password" name="currentPassword" type="password" autoComplete="current-password" required maxLength={MAX_PASSWORD_LENGTH} /></div>
+    <PasswordField id="current-password" name="currentPassword" label="当前密码" autoComplete="current-password" required />
     <div className="form-row">
-      <div className="field"><label htmlFor="new-password">新密码</label><input id="new-password" name="newPassword" type="password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} maxLength={MAX_PASSWORD_LENGTH} aria-describedby="password-hint" /></div>
-      <div className="field"><label htmlFor="confirm-password">确认新密码</label><input id="confirm-password" name="confirmPassword" type="password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} maxLength={MAX_PASSWORD_LENGTH} /></div>
+      <PasswordField id="new-password" name="newPassword" label="新密码" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} describedBy="password-hint" />
+      <PasswordField id="confirm-password" name="confirmPassword" label="确认新密码" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} />
     </div>
     <p className="profile-hint" id="password-hint">新密码须为 {MIN_PASSWORD_LENGTH}–{MAX_PASSWORD_LENGTH} 个字符，只改登录名时留空。保存后需重新登录。</p>
     {error && <div className="notice" role="alert">{error}</div>}
