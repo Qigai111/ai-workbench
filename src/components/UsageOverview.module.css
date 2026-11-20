@@ -55,6 +55,14 @@
 .plot button:first-child time { justify-self: start; }
 .plot button:last-child time { justify-self: end; }
 .rankings { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.billingCoverage { grid-column: 1 / -1; }
+.rankControls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.coverageDetails { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 14px; overflow-wrap: anywhere; }
+.coverageDetails summary { cursor: pointer; }
+.coverageDetails ul { margin: 10px 0 0; padding: 0; list-style: none; }
+.coverageDetails li + li { margin-top: 10px; }
+.coverageDetails dl { display: grid; gap: 6px; margin: 4px 0 0; }
+.coverageDetails dd { color: var(--muted); margin: 0; }
 .ranks { margin: 12px 0 0; padding: 0; list-style: none; }
 .ranks li { position: relative; padding-left: 26px; counter-increment: rank; }
 .ranks { counter-reset: rank; }

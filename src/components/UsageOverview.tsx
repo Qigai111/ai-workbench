@@ -4,13 +4,18 @@ import Link from "next/link";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowUpRight, ChartColumnIncreasing, Layers3, WalletCards } from "lucide-react";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
-import { usagePeriods, type UsagePeriod } from "@/lib/usage-analytics";
-import type { PeriodOverview, UsageOverview as UsageSummary } from "@/lib/usage-overview";
+import { usagePeriods, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
+import { coverageIssues, type UsageCoverage } from "@/lib/usage-coverage";
+import type { PeriodOverview, RankedAmount, UsageOverview as UsageSummary } from "@/lib/usage-overview";
 import styles from "./UsageOverview.module.css";
 
 const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 });
+const count = new Intl.NumberFormat("zh-CN");
 const money = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const shortDate = (date: string) => date.slice(5).replace("-", "/");
+const modelMetrics = { requests: "请求数", tokens: "Tokens", actualCost: "实扣" } satisfies Record<UsageMetric, string>;
+const modelMetricKeys = Object.keys(modelMetrics) as UsageMetric[];
+const issueKeys = Object.keys(coverageIssues) as (keyof typeof coverageIssues)[];
 
 function amountLabel(amount: number) {
   const value = amount / SUB2API_MONEY_SCALE;
@@ -60,19 +65,74 @@ function Trend({ report }: { report: PeriodOverview }) {
   </section>;
 }
 
-function CostRanking({ title, groups, icon, partial = false }: { title: string; groups: PeriodOverview["accounts"]; icon: ReactNode; partial?: boolean }) {
+function RankList({ rows, label, format }: { rows: RankedAmount[]; label: string; format: (amount: number) => string }) {
+  const largest = Math.max(...rows.map(({ amount }) => Math.abs(amount)));
+  return <ol className={styles.ranks} aria-label={label}>
+    {rows.map(({ key, name, amount }) => <li key={key}>
+      <div className={styles.rankRow}><span>{name}</span><strong>{format(amount)}</strong></div>
+      <div className={styles.rankTrack} aria-hidden="true"><i style={{ width: `${largest ? Math.abs(amount) / largest * 100 : 0}%` }} /></div>
+    </li>)}
+  </ol>;
+}
+
+function CostRanking({ title, groups }: { title: string; groups: PeriodOverview["accounts"] }) {
   return <section className={styles.panel} aria-label={title}>
-    <div className={styles.sectionHead}><h2>{icon}{title}</h2><span>前 3 名</span></div>
-    {groups.length ? groups.map(({ currency, rows }) => {
-      const largest = Math.max(...rows.map(({ amount }) => Math.abs(amount)));
-      return <ol className={styles.ranks} key={currency} aria-label={`${currency} ${title}`}>
-        {rows.map(({ key, name, amount }) => <li key={key}>
-          <div className={styles.rankRow}><span>{name}</span><strong>{currency} {amountLabel(amount)}</strong></div>
-          <div className={styles.rankTrack} aria-hidden="true"><i style={{ width: `${largest ? Math.abs(amount) / largest * 100 : 0}%` }} /></div>
-        </li>)}
-      </ol>;
-    }) : <p className="empty">暂无已报告的实扣</p>}
-    {partial && <p className={styles.caption}>仅列出已核对的模型实扣</p>}
+    <div className={styles.sectionHead}><h2><WalletCards size={17} aria-hidden="true" />{title}</h2><span>前 3 名</span></div>
+    {groups.length ? groups.map(({ currency, rows }) => <RankList key={currency} rows={rows} label={`${currency} ${title}`} format={(amount) => `${currency} ${amountLabel(amount)}`} />)
+      : <p className="empty">暂无已报告的实扣</p>}
+  </section>;
+}
+
+function CoverageDetails({ coverage }: { coverage: UsageCoverage }) {
+  if (!coverage.gaps.length) return null;
+  return <details className={styles.coverageDetails}>
+    <summary>查看缺失和差额日期</summary>
+    <ul>{coverage.gaps.map(({ id, name, issues }) => <li key={id}>
+      <strong>{name}</strong>
+      <dl>{issueKeys.map((key) => {
+        const dates = issues[key];
+        return dates?.length ? <div key={key}><dt>{coverageIssues[key]}（{dates.length} 天）</dt>
+          <dd>{dates.map(shortDate).join("、")}</dd></div> : null;
+      })}</dl>
+    </li>)}</ul>
+  </details>;
+}
+
+function ModelRanking({ report }: { report: PeriodOverview }) {
+  const [metric, setMetric] = useState<UsageMetric>("actualCost");
+  const [currencyChoice, setCurrencyChoice] = useState("");
+  const { coverage, models, modelUsage } = report;
+  const currencies = models.map(({ currency }) => currency);
+  const currency = currencies.includes(currencyChoice) ? currencyChoice : currencies[0];
+  const rows = (metric === "actualCost" ? models.find((group) => group.currency === currency)?.rows : modelUsage[metric]) ?? [];
+  const title = `${usagePeriods[report.period]}模型排行`;
+  const reconciled = coverage.reconciled[metric];
+  return <section className={styles.panel} aria-label={title}>
+    <div className={styles.sectionHead}><h2><Layers3 size={17} aria-hidden="true" />{title}</h2><span>前 3 名</span></div>
+    <div className={styles.rankControls}>
+      <div className="filters" role="group" aria-label="模型排行指标">{modelMetricKeys.map((key) =>
+        <button key={key} type="button" className={`filter${metric === key ? " active" : ""}`} aria-pressed={metric === key} onClick={() => setMetric(key)}>{modelMetrics[key]}</button>)}</div>
+      {metric === "actualCost" && currencies.length > 1 && <select className="analytics-input" aria-label="模型实扣币种" value={currency} onChange={(event) => setCurrencyChoice(event.target.value)}>
+        {currencies.map((unit) => <option key={unit}>{unit}</option>)}
+      </select>}
+    </div>
+    {rows.length ? <RankList rows={rows} label={`${title} · ${modelMetrics[metric]}`}
+      format={metric === "actualCost" ? (amount) => `${currency} ${amountLabel(amount)}` : (amount) => count.format(amount)} />
+      : <p className="empty">暂无已核对的模型{modelMetrics[metric]}</p>}
+    <p className={styles.caption}>日记录 {coverage.reported}/{coverage.tracked} · 模型明细已核对 {coverage.verified}/{coverage.reported} · {modelMetrics[metric]}与日汇总一致 {reconciled}/{coverage.tracked} 个账户日</p>
+    {reconciled < coverage.tracked && <p className={styles.caption}>排行仅汇总已核对明细中的已报告值，可能只覆盖部分用量或费用。</p>}
+    <CoverageDetails coverage={coverage} />
+  </section>;
+}
+
+function PreviousMonthCoverage({ month }: { month: UsageSummary["previousMonth"] }) {
+  const { start, end, coverage } = month;
+  return <section className={`${styles.panel} ${styles.billingCoverage}`} aria-label="上月计费数据检查">
+    <div className={styles.sectionHead}><h2>上月计费数据检查</h2><span>{start} 至 {end}</span></div>
+    <p className={styles.caption}>{coverage.complete ? "上月 Sub2API 日用量和模型实扣已对齐。比较套餐还需确认价格、模型、功能和额度。"
+      : "上月 Sub2API 数据不足以比较计费方案。"}</p>
+    <p className={styles.caption}>当前 Sub2API 账户 · 有日记录 {coverage.reported}/{coverage.slots} · 有实扣 {coverage.priced}/{coverage.slots} · 模型实扣与日汇总一致 {coverage.reconciled.actualCost}/{coverage.slots} 个账户日</p>
+    <CoverageDetails coverage={coverage} />
   </section>;
 }
 
@@ -108,14 +168,15 @@ export function UsageOverview({ usage, resources }: { usage: UsageSummary; resou
         <dl className={styles.metrics}><div><dt>请求数</dt><dd>{report.requests === null ? "无数据" : report.requests.toLocaleString("zh-CN")}</dd></div>
           <div><dt>Tokens</dt><dd title={report.tokens?.toLocaleString("zh-CN")}>{report.tokens === null ? "无数据" : compact.format(report.tokens)}</dd></div></dl>
         <SpendLeaders report={report} />
-        <p className={styles.caption}>{shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间 · {usage.accountCount} 个 Sub2API 账户{report.reported < report.possible && " · 仅计已报告实扣"}</p>
+        <p className={styles.caption}>{shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间 · {usage.accountCount} 个 Sub2API 账户{report.coverage.priced < report.coverage.tracked && " · 仅计已报告实扣"}</p>
       </section>
       <Trend key={period} report={report} />
     </div>
     <aside className={styles.resources}>{resources}</aside>
     <div className={styles.rankings}>
-      <CostRanking title={`${usagePeriods[period]}账户排行`} groups={report.accounts} icon={<WalletCards size={17} aria-hidden="true" />} />
-      <CostRanking title={`${usagePeriods[period]}模型排行`} groups={report.models} icon={<Layers3 size={17} aria-hidden="true" />} partial={report.incompleteModels} />
+      <CostRanking title={`${usagePeriods[period]}账户排行`} groups={report.accounts} />
+      <ModelRanking report={report} />
     </div>
+    <PreviousMonthCoverage month={usage.previousMonth} />
   </div>;
 }

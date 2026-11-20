@@ -56,7 +56,10 @@ it("keeps existing data for the first login and isolates same-numbered records i
   const today = todayInTimezone(ANALYTICS_TIMEZONE);
   const outsidePeriod = shiftUsageDate(today, -50);
   const existing = createAccount({ name: "Owner relay", kind: "relay", adapter: "sub2api" });
-  saveUsageScan(existing.id, [{ date: today, requests: 3, tokens: 9, actualCost: 25, currency: "USD" }], today, new Date().toISOString());
+  saveUsageScan(existing.id, [
+    { date: today, requests: 3, tokens: 9, actualCost: 25, currency: "USD" },
+    { date: "2026-10-01", requests: 1, tokens: 2, actualCost: 15, currency: "USD" },
+  ], today, new Date().toISOString());
   const job = queueSyncRequest(existing.id);
   const ownerTask = createTask({ title: "Owner task", type: "deadline", dueDate: today, weekdays: [], priority: 1, notes: "" });
   expect(await setLogin("owner", password)).toBe(1);
@@ -103,6 +106,11 @@ it("keeps existing data for the first login and isolates same-numbered records i
   expect(guestReport.accounts.map((account: { name: string }) => account.name)).toEqual(["Guest relay", "Guest USD relay", "Guest CNY relay"]);
   expect(guestReport.tasks).toEqual([]);
   expect(guestReport.usage.accountCount).toBe(3);
+  expect(ownerReport.usage.previousMonth).toMatchObject({ start: "2026-10-01", end: "2026-10-31", coverage: {
+    slots: 31, reported: 1, priced: 1, verified: 0, complete: false,
+    gaps: [{ name: "Owner relay", issues: { unverifiedModels: ["2026-10-01"] } }],
+  } });
+  expect(guestReport.usage.previousMonth.coverage).toMatchObject({ slots: 93, reported: 1, priced: 0, complete: false });
   const ownerProfile = await profile(request("/api/profile", { cookie: ownerCookie }));
   expect(await ownerProfile.json()).toEqual({ profile: { username: "owner", teamAlias: "星河" }, workspace: { accounts: 1, subscriptions: 0, activeTasks: 1 } });
   const renamed = await editProfile(request("/api/profile", { method: "PATCH", cookie: ownerCookie, body: { teamAlias: "  New Star  " } }));
