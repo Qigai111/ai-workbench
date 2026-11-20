@@ -357,15 +357,16 @@ export function markDailyUsageStatus(accountId: number, status: string): void {
 
 function mapSubscription(row: Row): Subscription {
   return {
-    id: Number(row.id), accountId: row.account_id == null ? null : Number(row.account_id), name: String(row.name), priceMinor: Number(row.price_minor), currency: String(row.currency), billingCycle: String(row.billing_cycle), renewDate: row.renew_date == null ? null : String(row.renew_date), autoRenew: Boolean(row.auto_renew), manualUsed: String(row.manual_used), manualUpdatedAt: row.manual_updated_at == null ? null : String(row.manual_updated_at), notes: String(row.notes), archivedAt: row.archived_at == null ? null : String(row.archived_at), createdAt: String(row.created_at),
+    id: Number(row.id), accountId: row.account_id == null ? null : Number(row.account_id), name: String(row.name), priceMinor: row.price_minor == null ? null : Number(row.price_minor), pricingUpdatedAt: row.pricing_updated_at == null ? null : String(row.pricing_updated_at), currency: String(row.currency), billingCycle: String(row.billing_cycle), renewDate: row.renew_date == null ? null : String(row.renew_date), autoRenew: Boolean(row.auto_renew), manualUsed: String(row.manual_used), manualUpdatedAt: row.manual_updated_at == null ? null : String(row.manual_updated_at), notes: String(row.notes), archivedAt: row.archived_at == null ? null : String(row.archived_at), createdAt: String(row.created_at),
   };
 }
 
-export function listSubscriptions(): Subscription[] {
-  return (db().prepare("SELECT * FROM subscriptions WHERE archived_at IS NULL ORDER BY renew_date IS NULL, renew_date, id").all() as Row[]).map(mapSubscription);
+export function listSubscriptions(includeArchived = false): Subscription[] {
+  return (db().prepare("SELECT * FROM subscriptions WHERE archived_at IS NULL OR ? ORDER BY renew_date IS NULL, renew_date, id")
+    .all(Number(includeArchived)) as Row[]).map(mapSubscription);
 }
 
-export function createSubscription(input: Omit<Subscription, "id" | "createdAt" | "archivedAt" | "manualUpdatedAt">): Subscription {
+export function createSubscription(input: Omit<Subscription, "id" | "createdAt" | "archivedAt" | "manualUpdatedAt" | "pricingUpdatedAt">): Subscription {
   const result = db().prepare(`INSERT INTO subscriptions(account_id, name, price_minor, currency, billing_cycle, renew_date, auto_renew, manual_used, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(input.accountId, input.name.trim(), input.priceMinor, input.currency, input.billingCycle, input.renewDate, input.autoRenew ? 1 : 0, input.manualUsed, input.notes, nowIso());
   if (input.manualUsed.trim()) db().prepare("UPDATE subscriptions SET manual_updated_at = ? WHERE id = ?").run(nowIso(), Number(result.lastInsertRowid));
@@ -375,7 +376,7 @@ export function createSubscription(input: Omit<Subscription, "id" | "createdAt" 
 export interface SubscriptionInput {
   accountId?: number | null;
   name: string;
-  priceMinor: number;
+  priceMinor: number | null;
   currency: string;
   billingCycle: string;
   renewDate?: string | null;
@@ -388,13 +389,17 @@ export function updateSubscription(id: number, input: Partial<SubscriptionInput>
   const current = db().prepare("SELECT * FROM subscriptions WHERE id = ? AND archived_at IS NULL").get(id) as Row | undefined;
   if (!current) return null;
   const manualChanged = input.manualUsed !== undefined && input.manualUsed !== String(current.manual_used);
-  db().prepare(`UPDATE subscriptions SET account_id = ?, name = ?, price_minor = ?, currency = ?, billing_cycle = ?, renew_date = ?, auto_renew = ?, manual_used = ?, manual_updated_at = ?, notes = ? WHERE id = ?`)
-    .run(input.accountId === undefined ? current.account_id : input.accountId, input.name ?? current.name, input.priceMinor ?? current.price_minor, input.currency ?? current.currency, input.billingCycle ?? current.billing_cycle, input.renewDate === undefined ? current.renew_date : input.renewDate, input.autoRenew === undefined ? current.auto_renew : input.autoRenew ? 1 : 0, input.manualUsed ?? current.manual_used, manualChanged && touchManualUsage ? nowIso() : current.manual_updated_at, input.notes ?? current.notes, id);
+  const price = input.priceMinor === undefined ? current.price_minor : input.priceMinor;
+  const currency = input.currency ?? current.currency;
+  const cycle = input.billingCycle ?? current.billing_cycle;
+  const pricingChanged = price !== current.price_minor || currency !== current.currency || cycle !== current.billing_cycle;
+  db().prepare(`UPDATE subscriptions SET account_id = ?, name = ?, price_minor = ?, currency = ?, billing_cycle = ?, renew_date = ?, auto_renew = ?, manual_used = ?, manual_updated_at = ?, notes = ?, pricing_updated_at = ? WHERE id = ?`)
+    .run(input.accountId === undefined ? current.account_id : input.accountId, input.name ?? current.name, price, currency, cycle, input.renewDate === undefined ? current.renew_date : input.renewDate, input.autoRenew === undefined ? current.auto_renew : Number(input.autoRenew), input.manualUsed ?? current.manual_used, manualChanged && touchManualUsage ? nowIso() : current.manual_updated_at, input.notes ?? current.notes, pricingChanged ? nowIso() : current.pricing_updated_at, id);
   return mapSubscription(db().prepare("SELECT * FROM subscriptions WHERE id = ?").get(id) as Row);
 }
 
 export function archiveSubscription(id: number): void {
-  db().prepare("UPDATE subscriptions SET archived_at = ? WHERE id = ?").run(nowIso(), id);
+  db().prepare("UPDATE subscriptions SET archived_at = ? WHERE id = ? AND archived_at IS NULL").run(nowIso(), id);
 }
 
 export function saveManualAccountUsage(accountId: number, input: { consumedQuota: number | null; balanceQuota: number | null; remainingQuota: number | null }): void {

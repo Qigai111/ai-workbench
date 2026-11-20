@@ -1,20 +1,42 @@
-.panel { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--card-shadow); overflow: hidden; }
-.ranks { margin: 0; padding: 4px 20px 20px; list-style: none; counter-reset: rank; }
-.ranks li { position: relative; padding: 16px 4px 15px 42px; border-bottom: 1px solid var(--line); counter-increment: rank; }
-.ranks li:last-child { border-bottom: 0; }
-.ranks li::before { content: counter(rank, decimal-leading-zero); position: absolute; left: 2px; top: 17px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
-.row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 16px; font-size: 17px; overflow-wrap: anywhere; }
-.row span { font-variant-numeric: tabular-nums; }
-.track { height: 7px; margin-top: 10px; background: var(--panel-strong); border-radius: 4px; }
-.track i { display: block; height: 100%; background: var(--accent-bar); border-radius: inherit; }
-.detail, .note, .currency, .currencyInline { color: var(--muted); font-size: 14px; line-height: 1.55; }
-.detail { margin-top: 7px; }
-.note { margin-top: 13px; }
-.currency { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 14px; }
-.currencyInline { color: var(--muted); font-size: 14px; }
-@media (max-width: 640px) {
-  .ranks { padding-inline: 12px; }
-  .ranks li { padding-left: 34px; }
-  .row { font-size: 16px; }
-  .note { font-size: 13px; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.dateControls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.periodLabel, .sectionHeader p, .disclosure, .usageRanking small, .costTable td small { color: var(--muted); font-size: 14px; line-height: 1.55; }
+.periodLabel { margin-bottom: 16px; }
+.section { min-width: 0; border-block: 1px solid var(--line); background: var(--panel); }
+.section + .section { margin-top: 24px; }
+.sectionHeader { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 20px; padding: 17px 18px; border-bottom: 1px solid var(--line); }
+.sectionHeader h2 { font-size: 19px; }
+.sectionHeader p { margin-top: 4px; }
+.usageRanking { margin: 0; padding: 0; list-style: none; }
+.usageRanking li { display: grid; grid-template-columns: minmax(100px, .8fr) minmax(72px, auto) minmax(80px, 2fr) minmax(76px, auto); align-items: center; gap: 8px 16px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.name { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.rank { display: inline-block; min-width: 1.8em; color: var(--muted); font-size: .9em; font-weight: 500; font-variant-numeric: tabular-nums; }
+.rankingValue { grid-column: 2; grid-row: 1; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; text-align: end; }
+.meter { height: 7px; overflow: hidden; border-radius: 4px; background: var(--panel-strong); }
+.meter { grid-column: 3; grid-row: 1; }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent-bar); }
+.usageRanking small { grid-column: 4; grid-row: 1; text-align: end; }
+.costTableWrap { min-width: 0; overflow-x: auto; }
+.costTable { min-width: 620px; font-size: 14px; }
+.costTable th, .costTable td { padding: 14px 16px; vertical-align: top; white-space: normal; }
+.costTable thead th { font-size: 13px; white-space: nowrap; }
+.costTable th:first-child { position: sticky; left: 0; width: 22%; max-width: 140px; background: var(--panel); }
+.costTable tbody th { color: var(--text); font-size: 15px; font-weight: 600; text-transform: none; }
+.costTable td { min-width: 115px; font-variant-numeric: tabular-nums; }
+.costTable td strong { display: block; }
+.costTable td small { display: block; margin-top: 4px; font-variant-numeric: normal; }
+.scrollHint { display: none; }
+.currencySelect { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+.currencyLabel { color: var(--muted); font-size: 15px; }
+.disclosure { padding: 14px 18px; }
+@media (max-width: 700px) {
+  .usageRanking li { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 14px; }
+  .usageRanking .name { grid-column: 1; grid-row: 1; margin: 0; }
+  .rankingValue { grid-column: 2; grid-row: 1; }
+  .meter { grid-column: 1 / -1; grid-row: 2; }
+  .usageRanking small { grid-column: 1 / -1; grid-row: 3; text-align: start; }
+  .sectionHeader { padding-inline: 14px; }
+  .disclosure { padding-inline: 14px; }
+  .scrollHint { display: block; padding: 8px 14px; color: var(--muted); font-size: 13px; }
+  .costTable th, .costTable td { padding-inline: 12px; }
 }

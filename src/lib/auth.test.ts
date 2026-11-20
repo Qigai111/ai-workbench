@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST as signIn } from "@/app/api/auth/login/route";
 import { POST as signOut } from "@/app/api/auth/logout/route";
@@ -10,13 +11,14 @@ import { GET as usage } from "@/app/api/usage-analytics/route";
 import { GET as teamUsage } from "@/app/api/team-usage/route";
 import { PATCH as editTask } from "@/app/api/tasks/[id]/route";
 import { GET as syncRequest } from "@/app/api/sync-requests/[id]/route";
-import { closeDb } from "@/db/client";
-import { closeIdentity, setLogin } from "@/db/identity";
-import { createAccount, createTask, queueSyncRequest, updateSettings } from "@/db/repositories";
+import { closeDb, getDb } from "@/db/client";
+import { closeIdentity, sessionUser, setLogin, updateTeamAlias } from "@/db/identity";
+import { createAccount, createSubscription, createTask, listSubscriptions, queueSyncRequest, updateSettings, updateSubscription } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, shiftUsageDate, usageRange } from "@/lib/usage-analytics";
 import { inWorkspace } from "@/lib/workspace";
+import { GET as profile, PATCH as editProfile } from "@/app/api/profile/route";
 
 const origin = "http://127.0.0.1:3100";
 const password = "fixture-only-password";
@@ -30,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   closeIdentity();
   closeDb();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   rmSync(directory, { recursive: true, force: true });
 });
@@ -49,6 +52,7 @@ async function cookieFor(username: string) {
 }
 
 it("keeps existing data for the first login and isolates same-numbered records in separate workspaces", async () => {
+  vi.setSystemTime(new Date("2026-11-20T05:00:00Z"));
   const today = todayInTimezone(ANALYTICS_TIMEZONE);
   const outsidePeriod = shiftUsageDate(today, -50);
   const existing = createAccount({ name: "Owner relay", kind: "relay", adapter: "sub2api" });
@@ -61,7 +65,9 @@ it("keeps existing data for the first login and isolates same-numbered records i
   const noUsage = await setLogin("no-usage", password);
   expect(idle).toBeGreaterThan(guest);
   expect(noUsage).toBeGreaterThan(idle);
+  updateTeamAlias(1, "星河");
   inWorkspace(guest, () => {
+    updateTeamAlias(guest, "灯塔");
     const guestAccount = createAccount({ name: "Guest relay", kind: "relay", adapter: "sub2api" });
     expect(guestAccount.id).toBe(existing.id);
     saveUsageScan(guestAccount.id, [
@@ -72,6 +78,8 @@ it("keeps existing data for the first login and isolates same-numbered records i
     saveUsageScan(secondary.id, [{ date: today, requests: 1, tokens: 7, actualCost: 75, currency: "USD" }], today, new Date().toISOString());
     const additional = createAccount({ name: "Guest CNY relay", kind: "relay", adapter: "sub2api" });
     saveUsageScan(additional.id, [{ date: today, requests: null, tokens: 0, actualCost: 25, currency: "CNY" }], today, new Date().toISOString());
+    createSubscription({ accountId: null, name: "Plus", priceMinor: 2_000, currency: "USD", billingCycle: "monthly", renewDate: null, autoRenew: true, manualUsed: "", notes: "" });
+    createSubscription({ accountId: null, name: "API only", priceMinor: 999, currency: "CNY", billingCycle: "custom", renewDate: null, autoRenew: true, manualUsed: "", notes: "" });
     updateSettings({ syncIntervalMinutes: "15" });
   });
   inWorkspace(idle, () => {
@@ -95,29 +103,44 @@ it("keeps existing data for the first login and isolates same-numbered records i
   expect(guestReport.accounts.map((account: { name: string }) => account.name)).toEqual(["Guest relay", "Guest USD relay", "Guest CNY relay"]);
   expect(guestReport.tasks).toEqual([]);
   expect(guestReport.usage.accountCount).toBe(3);
+  const ownerProfile = await profile(request("/api/profile", { cookie: ownerCookie }));
+  expect(await ownerProfile.json()).toEqual({ profile: { username: "owner", teamAlias: "星河" }, workspace: { accounts: 1, subscriptions: 0, activeTasks: 1 } });
+  const renamed = await editProfile(request("/api/profile", { method: "PATCH", cookie: ownerCookie, body: { teamAlias: "  New Star  " } }));
+  expect(await renamed.json()).toEqual({ profile: { username: "owner", teamAlias: "New Star" } });
+  const duplicate = await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, body: { teamAlias: "new star" } }));
+  expect(duplicate.status).toBe(400);
+  expect(await duplicate.json()).toEqual({ error: "这个团队代号已经被使用" });
+  expect((await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, body: { teamAlias: "成员 ０３" } }))).status).toBe(400);
+  expect((await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, body: { teamAlias: " x".repeat(34) } }))).status).toBe(400);
+  const invalidOrigin = await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, origin: "https://example.com", body: { teamAlias: "bad origin" } }));
+  expect(invalidOrigin.status).toBe(400);
   expect((await teamUsage(request("/api/team-usage"))).status).toBe(401);
   const leaderboard = await teamUsage(request("/api/team-usage?period=month", { cookie: guestCookie }));
   expect(leaderboard.headers.get("cache-control")).toBe("private, no-store");
   const teamReport = await leaderboard.json();
   expect(teamReport).toMatchObject({ start: `${today.slice(0, 7)}-01`, end: today });
   expect(teamReport.users).toEqual([
-    { username: "owner", requests: 3, requestDays: 1, tokens: 9, tokenDays: 1, costs: [{ currency: "USD", amount: 25, days: 1 }] },
-    { username: "guest", requests: 5, requestDays: 1, tokens: 23, tokenDays: 1, costs: [{ currency: "CNY", amount: 275, days: 1 }, { currency: "USD", amount: 75, days: 1 }] },
-    { username: "idle", requests: 0, requestDays: 1, tokens: 0, tokenDays: 1, costs: [{ currency: "USD", amount: 0, days: 1 }] },
-    { username: "no-usage", requests: null, requestDays: 0, tokens: null, tokenDays: 0, costs: [] },
+    { label: "New Star", unpricedApiRows: 0, requests: 3, requestDays: 1, tokens: 9, tokenDays: 1, costs: [{ currency: "USD", apiCost: 25, apiDays: 1, apiMissingRows: 0, subscriptionDailyAverage: null, subscriptionCost: null, subscriptionCount: 0, unpricedSubscriptions: 0, knownTotal: 25, isPartial: true }] },
+    { label: "灯塔", unpricedApiRows: 0, requests: 5, requestDays: 1, tokens: 23, tokenDays: 1, costs: expect.arrayContaining([
+      expect.objectContaining({ currency: "CNY", apiCost: 275, apiDays: 1, subscriptionCost: null, unpricedSubscriptions: 1, knownTotal: 275, isPartial: true }),
+      expect.objectContaining({ currency: "USD", apiCost: 75, apiDays: 1, subscriptionDailyAverage: 66_666_667, subscriptionCost: 66_666_667, subscriptionCount: 1, knownTotal: 66_666_742, isPartial: true }),
+    ]) },
+    expect.objectContaining({ label: "成员 03", requests: 0, requestDays: 1, tokens: 0, tokenDays: 1, costs: [expect.objectContaining({ currency: "USD", apiCost: 0, knownTotal: 0 })] }),
+    expect.objectContaining({ label: "成员 04", requests: null, requestDays: 0, tokens: null, tokenDays: 0, costs: [] }),
   ]);
   expect(JSON.stringify(teamReport)).not.toContain("Guest relay");
   expect(JSON.stringify(teamReport)).not.toContain("Owner relay");
+  expect(JSON.stringify(teamReport)).not.toContain("guest");
+  expect(JSON.stringify(teamReport)).not.toContain("owner");
   const aggregate = await (await teamUsage(request("/api/team-usage?period=day", { cookie: ownerCookie }))).json();
-  expect(aggregate.users).toEqual([
-    { username: "owner", requests: 3, requestDays: 1, tokens: 9, tokenDays: 1, costs: [{ currency: "USD", amount: 25, days: 1 }] },
-    { username: "guest", requests: 5, requestDays: 1, tokens: 23, tokenDays: 1, costs: [{ currency: "CNY", amount: 275, days: 1 }, { currency: "USD", amount: 75, days: 1 }] },
-    { username: "idle", requests: 0, requestDays: 1, tokens: 0, tokenDays: 1, costs: [{ currency: "USD", amount: 0, days: 1 }] },
-    { username: "no-usage", requests: null, requestDays: 0, tokens: null, tokenDays: 0, costs: [] },
-  ]);
+  expect(aggregate).toMatchObject({ period: "day", periodDays: 1, start: today, end: today });
+  expect(aggregate.users[1].costs).toMatchObject([{ currency: "CNY", knownTotal: 275 }, { currency: "USD", knownTotal: 66_666_742 }]);
+  const historic = await (await teamUsage(request(`/api/team-usage?date=${outsidePeriod}`, { cookie: ownerCookie }))).json();
+  expect(historic.users[1].costs).toMatchObject([{ currency: "USD", apiCost: null, apiDays: 0, apiMissingRows: 1, knownTotal: null }]);
   const weekly = await (await teamUsage(request("/api/team-usage?period=week", { cookie: guestCookie }))).json();
   expect(weekly).toMatchObject({ period: "week", ...usageRange("week", today, today) });
-  expect(weekly.users[1]).toMatchObject({ username: "guest", requests: 5, tokens: 23 });
+  expect(weekly.users[1]).toMatchObject({ label: "灯塔", requests: 5, tokens: 23 });
+  expect((await teamUsage(request("/api/team-usage?date=2099-02-31", { cookie: ownerCookie }))).status).toBe(400);
   const fallback = await (await teamUsage(request("/api/team-usage?period=constructor", { cookie: ownerCookie }))).json();
   expect(fallback).toMatchObject({ error: "统计周期无效" });
   expect((await teamUsage(request("/api/team-usage?period=constructor", { cookie: ownerCookie }))).status).toBe(400);
@@ -139,6 +162,27 @@ it("rejects cross-origin login and logout, revokes sessions on logout and passwo
   const newer = await cookieFor("owner");
   await setLogin("owner", "fixture-new-password", true);
   expect((await overview(request("/api/overview", { cookie: newer }))).status).toBe(401);
+});
+
+it("preserves an existing session and distinguishes legacy unset prices from explicit zero after migration", async () => {
+  await setLogin("owner", password);
+  const token = (await cookieFor("owner")).split("=")[1];
+  closeIdentity();
+  const oldIdentity = new DatabaseSync(join(directory, "identity.db"));
+  oldIdentity.exec("DROP INDEX users_team_alias; ALTER TABLE users DROP COLUMN team_alias; DROP TABLE _identity_migrations;");
+  oldIdentity.close();
+  expect(sessionUser(token)).toEqual({ id: 1, username: "owner", teamAlias: "" });
+
+  const oldWorkspace = new DatabaseSync(join(directory, "workbench.db"));
+  const schema = readFileSync("src/db/migrations/001_init.sql", "utf8");
+  oldWorkspace.exec(schema);
+  oldWorkspace.exec(`INSERT INTO subscriptions(name, price_minor, created_at) VALUES
+    ('unconfirmed', 0, '2026-10-01T00:00:00Z'), ('confirmed', 2000, '2026-10-01T00:00:00Z');`);
+  oldWorkspace.close();
+  expect(listSubscriptions().map(({ priceMinor }) => priceMinor)).toEqual([null, 2000]);
+  expect(updateSubscription(1, { priceMinor: 0 })).toMatchObject({ priceMinor: 0, pricingUpdatedAt: expect.any(String) });
+  expect(updateSubscription(2, { priceMinor: null })).toMatchObject({ priceMinor: null });
+  expect(getDb().prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
 });
 
 it("limits repeated login failures before performing another password check", async () => {

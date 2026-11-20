@@ -48,7 +48,7 @@ export default function HomePage() {
         </details>}
         {dueSoon.length > 0 && <section className="renewals">
           <div className="section-heading"><h2>即将续费</h2><Link className="text-link" href="/ai">管理订阅 <ArrowUpRight size={14} /></Link></div>
-          {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.currency} {(item.priceMinor / 100).toFixed(2)}</span></div>)}
+          {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.priceMinor === null ? "价格未知" : `${item.currency} ${(item.priceMinor / 100).toFixed(2)}`}</span></div>)}
         </section>}
     </div>}
     {message && <button className="toast" onClick={() => setMessage("")}>{message}</button>}

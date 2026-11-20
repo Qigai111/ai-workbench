@@ -1,18 +1,76 @@
 "use client";
 
 import { useState } from "react";
-import { Archive, Copy, DatabaseBackup, ExternalLink, KeyRound, Save, ShieldCheck } from "lucide-react";
+import { LockKeyhole, Save, Settings2, ShieldCheck, UserRound } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
 
-interface SettingsResponse { settings: Record<string, string>; }
+interface ProfileResponse {
+  profile: { username: string; teamAlias: string };
+  workspace: { accounts: number; subscriptions: number; activeTasks: number };
+}
 
 export default function SettingsPage() {
-  const { data, loading, refresh } = useApi<SettingsResponse>("/api/settings", { settings: {} });
+  const router = useRouter();
+  const { data, setData, error } = useApi<ProfileResponse>("/api/profile", {
+    profile: { username: "", teamAlias: "" },
+    workspace: { accounts: 0, subscriptions: 0, activeTasks: 0 },
+  });
+  const [alias, setAlias] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [interval, setIntervalValue] = useState("");
-  const [copied, setCopied] = useState(false);
-  const save = async () => { try { await apiRequest("/api/settings", { method: "PATCH", body: JSON.stringify({ syncIntervalMinutes: interval || data.settings.syncIntervalMinutes || "10" }) }); await refresh(); setMessage("设置已保存"); } catch (error) { setMessage(error instanceof Error ? error.message : "保存失败"); } };
-  const backup = async () => { try { const result = await apiRequest<{ file: string }>("/api/backup", { method: "POST" }); setMessage(`备份完成：${result.file}`); } catch (error) { setMessage(error instanceof Error ? error.message : "备份失败"); } };
-  const copyCommand = async () => { await navigator.clipboard.writeText("npm run setup"); setCopied(true); window.setTimeout(() => setCopied(false), 1500); };
-  return <ClientPage><div className="topbar"><div><div className="eyebrow">System settings</div><h1>设置</h1><p className="topbar-copy">本地运行、数据备份和同步策略。</p></div></div><div className="page-grid"><section className="panel"><div className="panel-header"><div><h2>同步策略</h2><p>Worker 每 5 秒检查手动请求，按这里的周期自动同步中转站。</p></div><ShieldCheck size={20} color="var(--cyan)" /></div><div className="form"><div className="form-row"><div className="field"><label>工作台时区</label><input value={data.settings.timezone || "Asia/Shanghai"} readOnly /></div><div className="field"><label>自动同步间隔（分钟）</label><input type="number" min="1" max="1440" value={interval || data.settings.syncIntervalMinutes || "10"} onChange={(event) => setIntervalValue(event.target.value)} /></div></div><div className="notice">当前配置：{loading ? "读取中" : `${data.settings.timezone || "Asia/Shanghai"} · 每 ${data.settings.syncIntervalMinutes || "10"} 分钟`}。时区和密钥基础配置通过 `.env.local` 管理。</div><div className="form-actions"><button className="button primary" onClick={() => void save()}><Save size={14} />保存同步设置</button></div></div></section><section className="panel"><div className="panel-header"><div><h2>凭据保护</h2><p>中转站凭据只保存 AES-256-GCM 密文，浏览器永远不会读取完整 Key。</p></div><KeyRound size={20} color="var(--amber)" /></div><div className="form"><div className="notice"><strong>主密钥由环境变量管理。</strong><br />首次运行 <code>npm run setup</code> 会安全生成 `.env.local` 和本地密钥。更换机器时必须同时恢复 `.env.local`，否则数据库中的中转站凭据无法解密。</div><div className="form-actions"><button className="button" onClick={() => void copyCommand()}><Copy size={14} />{copied ? "已复制" : "复制生成命令"}</button><a className="button" href="/.env.example" target="_blank" rel="noreferrer"><ExternalLink size={14} />查看配置模板</a></div></div></section><section className="panel"><div className="panel-header"><div><h2>备份与数据</h2><p>SQLite 热备份保留最近 14 份，备份文件不纳入 Git。</p></div><Archive size={20} color="var(--green)" /></div><div className="form"><div className="form-actions" style={{ justifyContent: "flex-start" }}><button className="button primary" onClick={() => void backup()}><DatabaseBackup size={14} />立即备份数据库</button><span className="secondary">默认目录：`./backups/`</span></div></div></section></div>{message && <button className="toast" onClick={() => setMessage("")}>{message}</button>}</ClientPage>;
+  const [saving, setSaving] = useState(false);
+  const currentAlias = alias ?? data.profile.teamAlias;
+
+  const save = async () => {
+    setSaving(true);
+    setMessage("");
+    try {
+      const { profile } = await apiRequest<Pick<ProfileResponse, "profile">>("/api/profile", { method: "PATCH", body: JSON.stringify({ teamAlias: currentAlias }) });
+      setData((previous) => ({ ...previous, profile }));
+      setAlias(null);
+      router.refresh();
+      setMessage("个人资料已保存，团队榜会显示新的代号。");
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "保存个人资料失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <ClientPage>
+    <div className="topbar">
+      <div><div className="eyebrow">PROFILE & WORKSPACE</div><h1>个人设置</h1><p className="topbar-copy">调整团队身份，并查看当前工作区和登录保护。</p></div>
+    </div>
+    {error && <div className="notice page-error" role="alert">{error}</div>}
+    <div className="profile-layout">
+      <section className="panel" aria-labelledby="profile-heading">
+        <div className="panel-header"><div><h2 id="profile-heading">团队资料</h2><p>团队榜使用代号展示，不公开账户名称和登录用户名。</p></div><UserRound size={21} aria-hidden="true" /></div>
+        <form className="form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+          <div className="field"><label htmlFor="profile-alias">团队代号</label><input id="profile-alias" aria-describedby="profile-alias-hint" maxLength={32} disabled={saving || !data.profile.username} value={currentAlias} onChange={(event) => setAlias(event.target.value)} placeholder="例如：北极星" autoComplete="nickname" /><span className="profile-hint" id="profile-alias-hint">最多 32 个字符，团队内唯一。留空时显示为「成员 NN」。</span></div>
+          <div className="field"><label htmlFor="profile-username">登录用户名</label><input id="profile-username" value={data.profile.username} readOnly autoComplete="username" /></div>
+          <div className="form-actions"><button className="button primary" disabled={saving || (alias === null)}><Save size={15} aria-hidden="true" />{saving ? "保存中" : "保存团队代号"}</button></div>
+        </form>
+      </section>
+      <section className="panel" aria-labelledby="workspace-heading">
+        <div className="panel-header"><div><h2 id="workspace-heading">我的工作区</h2><p>只有你能管理此工作区的 AI 账户、订阅和任务。</p></div><ShieldCheck size={21} aria-hidden="true" /></div>
+        <dl className="workspace-stats">
+          <div><dt>AI 账户</dt><dd>{data.workspace.accounts}</dd></div>
+          <div><dt>已记录订阅</dt><dd>{data.workspace.subscriptions}</dd></div>
+          <div><dt>启用任务</dt><dd>{data.workspace.activeTasks}</dd></div>
+        </dl>
+      </section>
+      <section className="panel" aria-labelledby="security-heading">
+        <div className="panel-header"><div><h2 id="security-heading">登录与安全</h2><p>登录失败限制、密码重设和活跃会话管理。</p></div><LockKeyhole size={21} aria-hidden="true" /></div>
+        <div className="form">
+          <div className="profile-security-row"><span>当前账户</span><strong>{data.profile.username || "读取中"}</strong></div>
+          <div className="profile-security-row"><span>会话策略</span><strong>7 天，退出即撤销</strong></div>
+          <div className="notice">可在顶栏点击「切换账号」退出并登录其他用户。忘记密码时联系管理员重设；重设会立即撤销旧会话。</div>
+          <div className="notice">团队榜对其他成员展示你的团队代号及周期用量、花费汇总；不会显示你的账户名称、余额或凭据。</div>
+          <div className="form-actions"><Link className="button" href="/settings/system"><Settings2 size={15} aria-hidden="true" />高级与系统设置</Link><Link className="button" href="/ai">管理 AI 账户</Link></div>
+        </div>
+      </section>
+      {message && <button className="toast" role="status" onClick={() => setMessage("")}>{message}</button>}
+    </div>
+  </ClientPage>;
 }

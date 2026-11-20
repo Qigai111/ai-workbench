@@ -1,5 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { dataRoot } from "@/lib/paths";
 
@@ -37,7 +38,23 @@ function identity() {
     );
     CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires_at);
     CREATE TABLE IF NOT EXISTS login_limits (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS _identity_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
   `);
+  const migrationPath = join(process.cwd(), "src/db/identity-migrations");
+  for (const name of readdirSync(migrationPath).filter((item) => item.endsWith(".sql")).sort()) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!db.prepare("SELECT 1 FROM _identity_migrations WHERE name = ?").get(name)) {
+        db.exec(readFileSync(join(migrationPath, name), "utf8"));
+        db.prepare("INSERT INTO _identity_migrations(name, applied_at) VALUES (?, ?)").run(name, new Date().toISOString());
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      db.close();
+      throw error;
+    }
+  }
   identityDb = db;
   return db;
 }
@@ -55,9 +72,27 @@ export function workspaceIds(): number[] {
   return identity().prepare("SELECT id FROM users ORDER BY id").all().map(({ id }) => Number(id));
 }
 
-export function listWorkspaceUsers(): { id: number; username: string }[] {
-  return identity().prepare("SELECT id, username FROM users ORDER BY id").all()
-    .map(({ id, username }) => ({ id: Number(id), username: String(username) }));
+export function updateTeamAlias(userId: number, alias: string): string {
+  const clean = alias.trim();
+  if (clean.length > 32 || /[\p{Cc}\p{Bidi_Control}]/u.test(clean)) {
+    throw new Error("团队代号不能超过 32 个字符，也不能包含控制字符");
+  }
+  if (/^成员\s*\d+$/u.test(clean.normalize("NFKC"))) throw new Error("这个格式保留给匿名成员，请换一个代号");
+  try {
+    const updated = identity().prepare("UPDATE users SET team_alias = ? WHERE id = ?").run(clean, userId);
+    if (!updated.changes) throw new Error("找不到用户");
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("UNIQUE constraint failed: users.team_alias")) {
+      throw new Error("这个团队代号已经被使用");
+    }
+    throw error;
+  }
+  return clean;
+}
+
+export function listWorkspaceUsers(): { id: number; teamAlias: string }[] {
+  return identity().prepare("SELECT id, team_alias FROM users ORDER BY id").all()
+    .map(({ id, team_alias }) => ({ id: Number(id), teamAlias: String(team_alias) }));
 }
 
 export function findWorkspaceId(username: string): number | null {
@@ -100,9 +135,9 @@ const validToken = (token: string | undefined): token is string => typeof token 
 
 export function sessionUser(token: string | undefined) {
   if (!validToken(token)) return null;
-  const row = identity().prepare(`SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+  const row = identity().prepare(`SELECT u.id, u.username, u.team_alias FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > ?`).get(hashToken(token), Date.now());
-  return row ? { id: Number(row.id), username: String(row.username) } : null;
+  return row ? { id: Number(row.id), username: String(row.username), teamAlias: String(row.team_alias) } : null;
 }
 
 export function revokeSession(token: string | undefined) {

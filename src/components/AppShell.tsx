@@ -14,7 +14,7 @@ const links = [
   { href: "/settings", label: "设置", icon: Settings2 },
 ];
 
-export function AppShell({ children, username }: { children: React.ReactNode; username: string }) {
+export function AppShell({ children, username, teamAlias }: { children: React.ReactNode; username: string; teamAlias: string }) {
   const pathname = usePathname();
   return (
     <div className="app-shell">
@@ -27,7 +27,7 @@ export function AppShell({ children, username }: { children: React.ReactNode; us
               return <Link className="nav-link" aria-current={active ? "page" : undefined} href={href} key={href}><Icon size={16} aria-hidden="true" /><span>{label}</span></Link>;
             })}
           </nav>
-          <div className="shell-session"><span className="shell-username" title="当前登录用户">{username}</span>
+          <div className="shell-session"><span className="shell-identity" title={`登录名 @${username}`}><strong>{teamAlias || username}</strong>{teamAlias && <small>@{username}</small>}</span>
             <form action="/api/auth/logout" method="post"><button className="button shell-switch" type="submit" title="退出当前账号并切换登录用户" aria-label="退出并切换账号"><LogOut size={16} /><span>切换账号</span></button></form>
           </div>
         </div>

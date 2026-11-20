@@ -102,7 +102,8 @@ export interface Subscription {
   id: number;
   accountId: number | null;
   name: string;
-  priceMinor: number;
+  priceMinor: number | null;
+  pricingUpdatedAt: string | null;
   currency: string;
   billingCycle: string;
   renewDate: string | null;

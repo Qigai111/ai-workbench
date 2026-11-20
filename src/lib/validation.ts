@@ -40,7 +40,7 @@ export function assertCodexAccount(input: { kind?: string; credential?: string; 
 const subscriptionBase = z.object({
   accountId: z.number().int().positive().nullable().optional(),
   name: z.string().trim().min(1).max(100),
-  priceMinor: z.number().int().nonnegative(),
+  priceMinor: z.number().int().nonnegative().nullable(),
   currency: z.string().trim().min(1).max(8),
   billingCycle: z.enum(["monthly", "yearly", "custom"]),
   renewDate: calendarDate.nullable().optional(),
@@ -50,7 +50,7 @@ const subscriptionBase = z.object({
 });
 
 export const subscriptionSchema = subscriptionBase.extend({
-  priceMinor: subscriptionBase.shape.priceMinor.default(0),
+  priceMinor: subscriptionBase.shape.priceMinor.default(null),
   currency: subscriptionBase.shape.currency.default("USD"),
   billingCycle: subscriptionBase.shape.billingCycle.default("monthly"),
   autoRenew: subscriptionBase.shape.autoRenew.default(true),

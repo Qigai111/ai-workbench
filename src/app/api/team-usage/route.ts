@@ -1,24 +1,41 @@
 import { NextResponse } from "next/server";
 import { listWorkspaceUsers, sessionUser } from "@/db/identity";
 import { readTeamUsage } from "@/db/team-usage";
+import { listSubscriptions } from "@/db/repositories";
 import { requestToken } from "@/lib/auth";
 import { inWorkspace } from "@/lib/workspace";
-import { ANALYTICS_TIMEZONE, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
+import { ANALYTICS_TIMEZONE, usageDates, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
 import { todayInTimezone } from "@/lib/time";
+import { isCalendarDate } from "@/lib/validation";
+import type { TeamReport } from "@/lib/team-spend";
 
 export async function GET(request: Request) {
   const user = sessionUser(requestToken(request));
   if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 
-  const requested = new URL(request.url).searchParams.get("period");
-  const period = requested ?? "month";
+  const params = new URL(request.url).searchParams;
+  const period = params.get("period") ?? "day";
   if (!Object.hasOwn(usagePeriods, period)) {
     return NextResponse.json({ error: "统计周期无效" }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
   const today = todayInTimezone(ANALYTICS_TIMEZONE);
-  const { start, end } = usageRange(period as UsagePeriod, today, today);
-  const summaries = listWorkspaceUsers().map(({ id, username }) => inWorkspace(id, () => readTeamUsage(username, start, end)));
+  const date = params.get("date") ?? today;
+  if (!isCalendarDate(date) || date < "1000-01-01" || date > today) {
+    return NextResponse.json({ error: "统计日期无效" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+  }
+  const { start, end } = usageRange(period as UsagePeriod, date, today);
+  const periodDays = usageDates(start, end).length;
+  const users = listWorkspaceUsers().map(({ id, teamAlias }) => inWorkspace(id, () => ({
+    label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
+    ...readTeamUsage(start, end, periodDays, listSubscriptions(true)),
+  })));
 
-  return NextResponse.json({ today, timezone: ANALYTICS_TIMEZONE, period, start, end, users: summaries },
-    { headers: { "Cache-Control": "private, no-store" } });
+  const coverage = new Map<string, boolean>();
+  for (const { costs } of users) for (const cost of costs) {
+    coverage.set(cost.currency, cost.knownTotal !== null || (coverage.get(cost.currency) ?? false));
+  }
+  const currencies = [...coverage].sort(([a, pricedA], [b, pricedB]) => Number(pricedB) - Number(pricedA) || a.localeCompare(b))
+    .map(([currency]) => currency);
+  const report: TeamReport = { today, timezone: ANALYTICS_TIMEZONE, period: period as UsagePeriod, start, end, periodDays, currencies, users };
+  return NextResponse.json(report, { headers: { "Cache-Control": "private, no-store" } });
 }
