@@ -1,59 +1,145 @@
 # AI Workbench
 
-AI 用量、套餐额度、订阅和任务工作台。支持在本机或云服务器运行，数据保存在 SQLite。
+自托管的 AI 用量工作台。把中转站的**实际扣费、请求数、Tokens、钱包余额和套餐额度**放在同一个页面，按账户、模型和日期追踪历史。支持本机运行，也可以把网页和同步服务一起放在云服务器上。
+
+[界面预览](#界面预览) · [快速开始](#快速开始) · [接入账户](#接入账户) · [读懂用量分析](#读懂用量分析) · [服务器部署](#服务器部署) · [数据与备份](#数据与备份)
+
+## 界面预览
+
+以下截图均为应用实拍，账户名称、模型、余额、消费和套餐额度使用演示数据。
+
+### 首页总览
+
+切换今日、本周、本月，实扣、请求数、Tokens 和排行随周期更新。右侧显示当前钱包余额及套餐剩余额度，方便判断何时需要充值或等待重置。
+
+![AI 用量总览，展示本月实扣、每日趋势、账户与模型排行，以及钱包余额和 GLM 套餐额度](docs/screenshots/dashboard.png)
+
+### 用量分析
+
+选择账户和历史周期，在实扣、请求数和 Tokens 趋势间切换。点选某一天可以查看当天的模型明细，也可以展开整个周期的输入、输出和缓存读写统计。
+
+![用量分析页，展示账户筛选、历史趋势、每请求 Tokens、每百万 Tokens 观测实扣及 Tokens 分项](docs/screenshots/usage-analysis.png)
+
+<details>
+<summary>查看手机端总览</summary>
+
+<img src="docs/screenshots/mobile-dashboard.png" width="390" alt="手机端纵向布局，展示实扣、趋势、余额、套餐额度和排行">
+
+</details>
+
+## 主要功能
+
+| 功能 | 可以查看什么 |
+| --- | --- |
+| 实扣总览 | Sub2API 按周期实扣、请求数和 Tokens，花费最高的账户和模型，以及各账户的钱包余额 |
+| 历史与模型效率 | 按账户浏览历史日、周、月。查看单日模型明细、每请求 Tokens、每百万 Tokens 观测实扣和样本天数 |
+| 套餐额度 | GLM Coding Plan 的 5 小时、周和 MCP 窗口分别显示剩余量及重置时间。也支持 OpenCode Go 的 5 小时、周和月窗口 |
+| 订阅与任务 | 手动记录官方订阅价格、续费日和用量，管理截止日期与每周重复任务 |
+| 独立工作区 | 管理员从命令行创建登录账户。每个用户有独立的 SQLite 工作区，可由服务器上的 Worker 定时同步 |
 
 ## 快速开始
 
+准备 **Node.js 22.19 或更新版本**及 npm。克隆私有仓库需要有仓库访问权限的 GitHub 账户。以下命令适用于 Linux、macOS 或 WSL。
+
 ```bash
-npm install
-npm run setup                  # 安全生成 .env.local 和本地加密主密钥
-npm run user -- add owner      # 输入密码，创建首个登录账户
-npm run dev:all                # Web :3100 + Worker
+git clone https://github.com/glong888/ai-workbench.git
+cd ai-workbench
+npm ci
+npm run setup
+npm run user -- add owner
+npm run dev:all
 ```
 
-浏览器打开 <http://127.0.0.1:3100>。
+`setup` 会创建 `.env.local` 和用于加密账户凭据的主密钥。创建 `owner` 时，在终端输入自选密码，长度为 12–256 个字符。`dev:all` 同时启动 Web 和 Worker。打开 <http://127.0.0.1:3100/login> 登录，进入导航栏的「账户」添加第一个数据来源。
 
-## 登录与邀请
+## 接入账户
 
-首个账户继承 `data/workbench.db` 中的已有记录。管理员可在服务器上运行 `npm run user -- add <用户名>` 给新用户创建独立工作区。用 `npm run user -- reset <用户名>` 修改密码并注销该用户的旧会话。
+在「账户」→「添加账户」里选择适配器。保存自动同步账户后，Worker 会处理首次同步。你也可以点击账户卡片上的刷新按钮，在「明细与管理」中查看详情或测试连接。
 
-网页默认绑定 `127.0.0.1`。可以用 SSH 隧道访问。对外提供服务时，在受信任的 HTTPS 反向代理后运行，代理保留原始 `Host` 并覆盖 `X-Forwarded-Proto`。生产部署需要 Node.js 22.19 或更新版本。
+| 数据来源 | 需要填写 | 可查看的数据 |
+| --- | --- | --- |
+| Sub2API | 站点 HTTPS 根地址或 `/v1` 地址，以及该站发放的模型 API Key | 钱包余额、请求数、Tokens、实际扣费和模型历史，以站点报告字段为准 |
+| GLM Coding Plan | 已开通 Coding Plan 的智谱 API Key | 5 小时和周额度的剩余比例，以及 MCP 剩余次数与各窗口重置时间 |
+| OpenCode Go | 已开通 OpenCode Go 的 API Key | 5 小时、周和月额度及各窗口重置时间 |
+| New API / One API | 站点地址和账户级访问凭据 | 当前余额、今日消耗和站点支持的套餐信息 |
+| 手动账户 / 官方订阅 | 自行录入 | 额度记录或订阅价格、续费日期和手动用量 |
 
-## 日常运行
+Sub2API 同步只调用 `GET /v1/usage` 读取站点已有的用量记录。多把 Key 可能共用一个钱包，因此余额按账户分别展示。首次同步尝试补录站点仍可查询的最近 90 天日汇总，再逐日核对模型明细。回填可能分多轮完成，已保存的本地历史可继续查询，账户归档后也能查看已有记录。
+
+## 读懂用量分析
+
+历史趋势和模型效率使用 Sub2API 数据。GLM Coding Plan 和 OpenCode Go 的套餐用量在额度卡片中查看。
+
+- **实扣**来自站点报告的扣费金额，各币种分别汇总。模型实扣与账户日汇总可能有差额，套餐额度快照单独展示。
+- **每请求 Tokens**用有效样本的总 Tokens 除以总请求数，用来区分调用次数多和单次请求用量大。
+- **每百万 Tokens 观测实扣**用同币种有效样本的净实扣除以报告的总 Tokens，再乘以一百万。退款计入净额，净额大于零时展示这个比率。
+- **配对天数**指同一账户、同一模型中，相应字段均有报告、分母大于零且明细已核对的日期数。两个比率各自显示样本，方便判断结果是否有代表性。
+- **日期与缺失值**以北京时间统计，自然周从周一开始。缺失字段显示未知或无数据，站点报告为零时显示零。输入、输出和缓存读写按站点字段分别展示，总 Tokens 采用站点报告值。
+
+例如，某个模型在有效样本中报告了 100 次请求、200 万 Tokens 和 USD 10 净实扣，页面就会显示平均每请求 2 万 Tokens、每百万 Tokens 观测实扣 USD 5。
+
+## 服务器部署
+
+在服务器上完成「快速开始」中的依赖安装、初始化和账户创建。Linux 上可用 systemd 用户服务托管 Web、Worker 和每日备份，备份依赖 `sqlite3` 命令。先结束开发进程，再安装服务。
 
 ```bash
-npm run build
-npm run start
-npm run worker
-```
-
-也可以安装 systemd 用户服务：
-
-```bash
-chmod +x scripts/*.sh
 ./scripts/install-autostart.sh
+systemctl --user status ai-workbench-web.service ai-workbench-worker.service ai-workbench-backup.timer
 ```
 
-Worker 每 5 秒检查手动刷新请求，并按设置周期同步中转站。New API/One API 账户需要账户级访问凭据；站点地址、凭据、余额与消费数据都只在服务端处理。
+安装脚本会先构建应用，再启用三个服务。需要在服务器退出登录后继续运行，或在重启后自动启动时，由服务器管理员为运行账户启用 linger。
 
-Sub2API 网关（例如鑫旺 Neko API）选择 **AI 资源 → 添加账户 → Sub2API（模型 Key）**，填入 HTTPS 站点根地址或配置中的 `/v1` 地址，再填写该站发放的模型 API Key。Worker 只请求 `GET /v1/usage`，不发起模型推理。卡片显示钱包余额和站点今日实扣，「明细与管理」可查看 Key 的请求数、Token 和按日记录。首页总览基于北京时间的历史采样，按币种汇总各 Key 的实扣，钱包余额单独展示。接口没有返回的数据保持未知。
+```bash
+sudo loginctl enable-linger "$USER"
+```
 
-GLM Coding Plan V2 分开显示 5 小时和周额度的剩余比例，以及 MCP 剩余次数。每项重置时间以智谱接口返回为准。接口未返回的窗口不会推算，也不会与其他额度合并。
+Web 默认监听服务器的 `127.0.0.1:3100`。个人访问时，在自己的电脑上打开 SSH 隧道，把 `user@server` 换成服务器登录地址，再访问本机的 `3100` 端口。多人访问时，使用可信的 HTTPS 反向代理，保留原始 `Host` 并由代理设置 `X-Forwarded-Proto`。
 
-**AI 资源 → 用量分析**按 Sub2API 账户查询今日、本周、本月及历史周期。分析统一使用北京时间，周一为自然周首日；请求数、Tokens、实扣只统计站点实际报告的数据，实扣按币种分列。首次成功同步时尝试回填最近 90 天内站点仍可查询的日汇总，并逐日采集模型明细；较多日期可能分批完成，本地历史不随查询窗口滚动删除。账户归档后仍可查看已有历史。GLM Coding Plan 的额度快照不计入分析。
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:3100:127.0.0.1:3100 user@server
+```
 
-「模型用量与效率」展示每请求 Tokens、按币种计算的每百万 Tokens 观测实扣，以及输入、输出、缓存读写各项的报告值和覆盖天数。两个比率各自汇总同一批字段齐全、分母大于零且已核对的模型日记录，并显示配对天数。观测实扣包含有效样本中的正负实扣，净额大于零时展示比率。
+手动运行生产版时，先执行 `npm run build`，再分别在两个终端运行 `npm run start` 和 `npm run worker`。Worker 默认每 10 分钟同步各账户，每 5 秒检查手动刷新请求。可以在工作台的「设置」调整同步间隔。
+
+### 创建用户和重设密码
+
+管理员在服务器项目目录运行以下命令。首个账户继承默认的 `data/workbench.db`，后续用户各自拥有独立工作区。重设密码会注销该用户的旧会话。
+
+```bash
+npm run user -- add alice
+npm run user -- reset alice
+```
 
 ## 数据与备份
 
-- 首个账户的 SQLite 文件为 `data/workbench.db`，其他工作区位于 `data/workspaces/<编号>/workbench.db`。登录账户及会话保存在 `data/identity.db`。
-- 手动备份：`./scripts/backup.sh`
-- 恢复首个工作区：`./scripts/restore.sh /path/to/workbench.db`
-- 默认保留最近 14 份备份；安装自启时会启用每日 `Persistent=true` 备份 timer
+| 默认路径 | 内容 |
+| --- | --- |
+| `data/workbench.db` | 首个账户的工作区，包含账户、用量历史、订阅和任务 |
+| `data/workspaces/<编号>/workbench.db` | 其他用户的独立工作区 |
+| `data/identity.db` | 登录账户及会话 |
+| `backups/` | SQLite 备份 |
 
-备份数据库后必须同时保留 `.env.local` 中的 `AIW_MASTER_KEY`，否则加密保存的中转站凭据无法恢复。
+在项目目录运行 `./scripts/backup.sh` 可备份登录库和各工作区。脚本按库保留最近 14 份备份。`./scripts/restore.sh /绝对路径/workbench-backup.db` 用于恢复默认路径下的首个工作区。迁移或恢复时应一并安全保存 `.env.local` 中的 `AIW_MASTER_KEY`，数据库中的 API 凭据需要原主密钥才能解密。
 
-## 检查
+默认由 `.gitignore` 排除 `.env.local`、`data/` 和 `backups/`。
+
+## 常见问题
+
+### 保存账户后一直显示等待同步
+
+确认 Worker 已启动。systemd 部署可用 `journalctl --user -u ai-workbench-worker.service -n 50` 查看最近日志。
+
+### 有账户实扣，但部分日期没有模型明细
+
+站点日汇总和模型明细分别采集。模型明细需要逐日核对，回填中或站点未报告的日期会显示相应状态。
+
+### 看不到某个套餐窗口或钱包余额
+
+检查适配器、凭据类型及站点是否提供对应字段。套餐剩余额度和钱包余额取自站点报告，未报告的字段显示未知。
+
+## 开发与检查
+
+项目使用 Next.js、React、TypeScript 和 SQLite。Web 提供登录与分析页面，Worker 独立处理数据同步。
 
 ```bash
 npm run type-check
