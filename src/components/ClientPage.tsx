@@ -1,10 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AppShell } from "@/components/AppShell";
 
 export function ClientPage({ children }: { children: React.ReactNode }) {
-  return <AppShell>{children}</AppShell>;
+  return children;
 }
 
 export function useApi<T>(url: string, initial: T) {

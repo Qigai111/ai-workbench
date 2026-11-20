@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
+import { AppShell } from "@/components/AppShell";
 
 export default async function WorkbenchLayout({ children }: { children: React.ReactNode }) {
-  if (!await currentUser()) redirect("/login");
-  return children;
+  const user = await currentUser();
+  if (!user) redirect("/login");
+  return <AppShell username={user.username}>{children}</AppShell>;
 }

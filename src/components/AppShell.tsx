@@ -3,17 +3,18 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { WorkbenchBrand } from "@/components/WorkbenchBrand";
-import { Bot, ChartNoAxesColumnIncreasing, CheckSquare, LayoutDashboard, LogOut, Settings2 } from "lucide-react";
+import { Bot, ChartNoAxesColumnIncreasing, CheckSquare, LayoutDashboard, LogOut, Settings2, UsersRound } from "lucide-react";
 
 const links = [
   { href: "/", label: "总览", icon: LayoutDashboard },
   { href: "/ai/usage", label: "用量分析", icon: ChartNoAxesColumnIncreasing },
+  { href: "/team", label: "团队排行", icon: UsersRound },
   { href: "/ai", label: "账户", icon: Bot },
   { href: "/tasks", label: "任务", icon: CheckSquare },
   { href: "/settings", label: "设置", icon: Settings2 },
 ];
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({ children, username }: { children: React.ReactNode; username: string }) {
   const pathname = usePathname();
   return (
     <div className="app-shell">
@@ -26,7 +27,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               return <Link className="nav-link" aria-current={active ? "page" : undefined} href={href} key={href}><Icon size={16} aria-hidden="true" /><span>{label}</span></Link>;
             })}
           </nav>
-          <form className="shell-logout" action="/api/auth/logout" method="post"><button className="icon-button" type="submit" title="退出登录" aria-label="退出登录"><LogOut size={16} /></button></form>
+          <div className="shell-session"><span className="shell-username" title="当前登录用户">{username}</span>
+            <form action="/api/auth/logout" method="post"><button className="button shell-switch" type="submit" title="退出当前账号并切换登录用户" aria-label="退出并切换账号"><LogOut size={16} /><span>切换账号</span></button></form>
+          </div>
         </div>
       </header>
       <main className="main">{children}</main>

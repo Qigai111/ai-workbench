@@ -1,0 +1,20 @@
+.panel { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--card-shadow); overflow: hidden; }
+.ranks { margin: 0; padding: 4px 20px 20px; list-style: none; counter-reset: rank; }
+.ranks li { position: relative; padding: 16px 4px 15px 42px; border-bottom: 1px solid var(--line); counter-increment: rank; }
+.ranks li:last-child { border-bottom: 0; }
+.ranks li::before { content: counter(rank, decimal-leading-zero); position: absolute; left: 2px; top: 17px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 16px; font-size: 17px; overflow-wrap: anywhere; }
+.row span { font-variant-numeric: tabular-nums; }
+.track { height: 7px; margin-top: 10px; background: var(--panel-strong); border-radius: 4px; }
+.track i { display: block; height: 100%; background: var(--accent-bar); border-radius: inherit; }
+.detail, .note, .currency, .currencyInline { color: var(--muted); font-size: 14px; line-height: 1.55; }
+.detail { margin-top: 7px; }
+.note { margin-top: 13px; }
+.currency { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 14px; }
+.currencyInline { color: var(--muted); font-size: 14px; }
+@media (max-width: 640px) {
+  .ranks { padding-inline: 12px; }
+  .ranks li { padding-left: 34px; }
+  .row { font-size: 16px; }
+  .note { font-size: 13px; }
+}

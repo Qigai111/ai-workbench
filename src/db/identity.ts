@@ -55,6 +55,11 @@ export function workspaceIds(): number[] {
   return identity().prepare("SELECT id FROM users ORDER BY id").all().map(({ id }) => Number(id));
 }
 
+export function listWorkspaceUsers(): { id: number; username: string }[] {
+  return identity().prepare("SELECT id, username FROM users ORDER BY id").all()
+    .map(({ id, username }) => ({ id: Number(id), username: String(username) }));
+}
+
 export function findWorkspaceId(username: string): number | null {
   const user = identity().prepare("SELECT id FROM users WHERE username = ?").get(normalizeUsername(username));
   return user ? Number(user.id) : null;
