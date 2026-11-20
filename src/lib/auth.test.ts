@@ -197,11 +197,11 @@ it("renames a login in place, preserves its workspace and alias, and revokes onl
   expect(await (await profile(request("/api/profile", { cookie: newCookie }))).json()).toMatchObject({ workspace: { accounts: 1 } });
 }, 15_000);
 
-it("allows rename without a new password and password change without a rename", async () => {
+it("allows rename without a new password and accepts a six-character replacement without a rename", async () => {
   await setLogin("owner", password);
   const update = (cookie: string, body: object) => editCredentials(request(credentialsPath, { method: "POST", cookie, body }));
   expect((await update(await cookieFor("owner"), { username: "xml", currentPassword: password })).status).toBe(200);
-  const newPassword = "fixture-password-only-update";
+  const newPassword = "t6Xr@9";
   expect((await update(await cookieFor("xml"), { username: "xml", currentPassword: password, newPassword })).status).toBe(200);
   await cookieFor("xml", newPassword);
 }, 15_000);
@@ -214,13 +214,24 @@ it("rejects unauthenticated, cross-origin, invalid, and conflicting credential c
   const update = (options: Parameters<typeof request>[1] = {}) => editCredentials(request(credentialsPath, { method: "POST", cookie, body, ...options }));
   expect((await update({ cookie: "" })).status).toBe(401);
   expect((await update({ origin: "https://example.com" })).status).toBe(403);
-  expect((await update({ body: { ...body, newPassword: "too short" } })).status).toBe(400);
+  const short = await update({ body: { ...body, newPassword: "t6Xr@" } });
+  expect(short.status).toBe(400);
+  expect(await short.json()).toEqual({ error: "新密码须为 6–256 个字符" });
   expect((await update({ body: { ...body, username: "x" } })).status).toBe(400);
   expect((await update({ body: { ...body, extra: "x".repeat(4096) } })).status).toBe(400);
   expect((await update({ body: { ...body, currentPassword: "wrong password" } })).status).toBe(403);
   expect((await update({ body: { ...body, username: " GUEST " } })).status).toBe(409);
   expect(sessionUser(cookie.split("=")[1])).toMatchObject({ id: 1, username: "owner" });
 });
+
+it("enforces the same six-character minimum for account creation and server-side reset", async () => {
+  await expect(setLogin("owner", "t6Xr@")).rejects.toThrow("密码须为 6–256 个字符");
+  await setLogin("owner", "t6Xr@9");
+  await cookieFor("owner", "t6Xr@9");
+  await expect(setLogin("owner", "v7Yp#", true)).rejects.toThrow("密码须为 6–256 个字符");
+  await setLogin("owner", "v7Yp#3", true);
+  await cookieFor("owner", "v7Yp#3");
+}, 15_000);
 
 it("shares password attempt limits between sign-in and credential changes", async () => {
   await setLogin("owner", password);

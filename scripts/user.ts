@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { closeIdentity, setLogin } from "@/db/identity";
+import { MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 
 const [action, username] = process.argv.slice(2);
 
@@ -13,7 +14,8 @@ function readPassword() {
       process.stdin.on("end", () => resolve(input.replace(/\r?\n$/, "")));
     });
   }
-  const read = spawnSync("bash", ["-c", 'read -r -s -p "密码（至少 12 个字符）: " p; printf "\\n" >&2; printf %s "$p"'], { stdio: ["inherit", "pipe", "inherit"], encoding: "utf8" });
+  const read = spawnSync("bash", ["-c", `IFS= read -r -s -p "密码（至少 ${MIN_PASSWORD_LENGTH} 个字符）: " p && printf %s "$p"`, "read-password"], { stdio: ["inherit", "pipe", "inherit"], encoding: "utf8" });
+  process.stderr.write("\n");
   if (read.status !== 0) throw new Error("无法读取密码");
   return read.stdout;
 }

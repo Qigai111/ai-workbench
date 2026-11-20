@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { dataRoot } from "@/lib/paths";
+import { isNewPasswordLengthValid, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 
 const dummySalt = randomBytes(16);
 const dummyHash = randomBytes(64);
@@ -103,7 +104,7 @@ export function findWorkspaceId(username: string): number | null {
 export async function setLogin(username: string, password: string, reset = false) {
   username = normalizeUsername(username);
   if (!usernamePattern.test(username)) throw new Error("用户名须为 3–40 位字母、数字、点、短横线或下划线，并以字母或数字开头");
-  if (password.length < 12 || password.length > 256) throw new Error("密码须为 12–256 个字符");
+  if (!isNewPasswordLengthValid(password)) throw new Error(`密码须为 ${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} 个字符`);
   const salt = randomBytes(16);
   const hash = await passwordDigest(password, salt);
   const db = identity();
@@ -165,7 +166,7 @@ export async function changeCredentials(token: string | undefined, input: { user
   const username = normalizeUsername(input.username);
   const { currentPassword, newPassword } = input;
   if (!usernamePattern.test(username)) return "username";
-  if (!currentPassword.length || currentPassword.length > 256 || (newPassword !== undefined && (newPassword.length < 12 || newPassword.length > 256))) return "password";
+  if (!currentPassword.length || currentPassword.length > MAX_PASSWORD_LENGTH || (newPassword !== undefined && !isNewPasswordLengthValid(newPassword))) return "password";
   const session = sessionUser(token);
   if (!session) return "session";
   if (username === session.username && newPassword === undefined) return "unchanged";
@@ -206,7 +207,7 @@ export async function changeCredentials(token: string | undefined, input: { user
 
 export async function login(username: string, password: string) {
   username = normalizeUsername(username);
-  if (!usernamePattern.test(username) || !password.length || password.length > 256) return { status: "invalid" } as const;
+  if (!usernamePattern.test(username) || !password.length || password.length > MAX_PASSWORD_LENGTH) return { status: "invalid" } as const;
   const db = identity();
   const now = Date.now();
   const user = db.prepare("SELECT id, salt, password_hash FROM users WHERE username = ?").get(username);

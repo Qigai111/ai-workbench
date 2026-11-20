@@ -5,6 +5,7 @@ import { LockKeyhole, Save, Settings2, ShieldCheck, UserRound } from "lucide-rea
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 
 interface ProfileResponse {
   profile: { username: string; teamAlias: string };
@@ -46,12 +47,12 @@ function CredentialsForm({ username }: { username: string }) {
 
   return <form className="form" method="post" action="/api/auth/credentials" onSubmit={save}>
     <div className="field"><label htmlFor="login-name">登录名</label><input id="login-name" name="username" defaultValue={username} autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={40} /></div>
-    <div className="field"><label htmlFor="current-password">当前密码</label><input id="current-password" name="currentPassword" type="password" autoComplete="current-password" required maxLength={256} /></div>
+    <div className="field"><label htmlFor="current-password">当前密码</label><input id="current-password" name="currentPassword" type="password" autoComplete="current-password" required maxLength={MAX_PASSWORD_LENGTH} /></div>
     <div className="form-row">
-      <div className="field"><label htmlFor="new-password">新密码</label><input id="new-password" name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={256} aria-describedby="password-hint" /></div>
-      <div className="field"><label htmlFor="confirm-password">确认新密码</label><input id="confirm-password" name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={256} /></div>
+      <div className="field"><label htmlFor="new-password">新密码</label><input id="new-password" name="newPassword" type="password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} maxLength={MAX_PASSWORD_LENGTH} aria-describedby="password-hint" /></div>
+      <div className="field"><label htmlFor="confirm-password">确认新密码</label><input id="confirm-password" name="confirmPassword" type="password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} maxLength={MAX_PASSWORD_LENGTH} /></div>
     </div>
-    <p className="profile-hint" id="password-hint">新密码须为 12–256 个字符，只改登录名时留空。保存后需重新登录。</p>
+    <p className="profile-hint" id="password-hint">新密码须为 {MIN_PASSWORD_LENGTH}–{MAX_PASSWORD_LENGTH} 个字符，只改登录名时留空。保存后需重新登录。</p>
     {error && <div className="notice" role="alert">{error}</div>}
     <div className="form-actions"><button className="button primary" disabled={saving}><Save size={15} aria-hidden="true" />{saving ? "保存中" : "保存登录信息"}</button></div>
   </form>;

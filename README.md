@@ -51,7 +51,7 @@ npm run user -- add owner
 npm run dev:all
 ```
 
-`setup` 会创建 `.env.local` 和用于加密账户凭据的主密钥。创建 `owner` 时，在终端输入自选密码，长度为 12–256 个字符。`dev:all` 同时启动 Web 和 Worker。打开 <http://127.0.0.1:3100/login> 登录，进入导航栏的「账户」添加第一个数据来源。
+`setup` 会创建 `.env.local` 和用于加密账户凭据的主密钥。创建 `owner` 时，在终端输入自选密码，长度为 6–256 个字符。`dev:all` 同时启动 Web 和 Worker。打开 <http://127.0.0.1:3100/login> 登录，进入导航栏的「账户」添加第一个数据来源。
 
 ## 接入账户
 
