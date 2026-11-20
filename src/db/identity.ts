@@ -55,6 +55,11 @@ export function workspaceIds(): number[] {
   return identity().prepare("SELECT id FROM users ORDER BY id").all().map(({ id }) => Number(id));
 }
 
+export function findWorkspaceId(username: string): number | null {
+  const user = identity().prepare("SELECT id FROM users WHERE username = ?").get(normalizeUsername(username));
+  return user ? Number(user.id) : null;
+}
+
 export async function setLogin(username: string, password: string, reset = false) {
   username = normalizeUsername(username);
   if (!usernamePattern.test(username)) throw new Error("用户名须为 3–40 位字母、数字、点、短横线或下划线，并以字母或数字开头");

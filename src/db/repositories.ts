@@ -3,7 +3,7 @@ import { getDb } from "@/db/client";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { localDayStartUnix, nowIso, todayInTimezone } from "@/lib/time";
 import { weekdayForDate, weeklyOccurrences } from "@/lib/tasks/recurrence";
-import type { Account, DailyUsage, GlmCodingSnapshot, GlmCodingUsage, Sub2ApiSnapshot, Sub2ApiUsage, Subscription, SyncRun, Task, TaskItem, TaskType } from "@/lib/types";
+import type { Account, CodexSnapshot, CodexUsage, DailyUsage, GlmCodingSnapshot, GlmCodingUsage, Sub2ApiSnapshot, Sub2ApiUsage, Subscription, SyncRun, Task, TaskItem, TaskType } from "@/lib/types";
 
 type SqlValue = string | number | bigint | Uint8Array | null;
 type Row = Record<string, SqlValue>;
@@ -69,6 +69,11 @@ function mapAccount(row: Row): Account {
       status: row.glm_status as GlmCodingUsage["status"],
       sampledAt: row.glm_sampled_at == null ? null : String(row.glm_sampled_at),
     },
+    codexUsage: row.codex_status == null ? null : {
+      snapshot: typeof row.codex_snapshot === "string" ? JSON.parse(row.codex_snapshot) as CodexSnapshot : null,
+      status: row.codex_status as CodexUsage["status"],
+      sampledAt: row.codex_sampled_at == null ? null : String(row.codex_sampled_at),
+    },
   };
 }
 
@@ -82,12 +87,14 @@ export function listAccounts(): Account[] {
            u.rolling_percent, u.rolling_reset_at, u.weekly_percent, u.weekly_reset_at, u.plan_tier,
            u.source, u.status, u.updated_at,
            s.status AS sub2api_status, s.snapshot_json AS sub2api_snapshot, s.sampled_at AS sub2api_sampled_at,
-           g.status AS glm_status, g.snapshot_json AS glm_snapshot, g.sampled_at AS glm_sampled_at
+           g.status AS glm_status, g.snapshot_json AS glm_snapshot, g.sampled_at AS glm_sampled_at,
+           x.status AS codex_status, x.snapshot_json AS codex_snapshot, x.sampled_at AS codex_sampled_at
     FROM accounts a
     LEFT JOIN credentials c ON c.id = (SELECT id FROM credentials WHERE account_id = a.id ORDER BY id DESC LIMIT 1)
-    LEFT JOIN usage_daily u ON u.account_id = a.id AND u.usage_date = ? AND a.adapter NOT IN ('sub2api', 'glmcoding')
+    LEFT JOIN usage_daily u ON u.account_id = a.id AND u.usage_date = ? AND a.adapter NOT IN ('sub2api', 'glmcoding', 'codex')
     LEFT JOIN sub2api_usage s ON s.account_id = a.id AND a.adapter = 'sub2api'
     LEFT JOIN glm_coding_usage g ON g.account_id = a.id AND a.adapter = 'glmcoding'
+    LEFT JOIN codex_usage x ON x.account_id = a.id AND a.adapter = 'codex'
     WHERE a.archived_at IS NULL
     ORDER BY a.kind, a.id
   `).all(today) as Row[];
@@ -249,6 +256,24 @@ export function markGlmCodingUsageError(accountId: number): void {
   `).run(accountId);
 }
 
+export function saveCodexUsage(accountId: number, snapshot: CodexSnapshot, status: "ok" | "partial", sampledAt: string): void {
+  db().prepare(`
+    INSERT INTO codex_usage(account_id, snapshot_json, status, sampled_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(account_id) DO UPDATE SET snapshot_json = excluded.snapshot_json, status = excluded.status, sampled_at = excluded.sampled_at
+  `).run(accountId, JSON.stringify(snapshot), status, sampledAt);
+}
+
+export function markCodexUsageError(accountId: number): void {
+  db().prepare(`
+    INSERT INTO codex_usage(account_id, status) VALUES (?, 'error')
+    ON CONFLICT(account_id) DO UPDATE SET status = 'error'
+  `).run(accountId);
+}
+
+export function clearCodexUsage(accountId: number): void {
+  db().prepare("DELETE FROM codex_usage WHERE account_id = ?").run(accountId);
+}
+
 export function dailyUsageBaseline(accountId: number, date: string): { balanceQuota: number | null; usedQuota: number | null } | null {
   const start = new Date(localDayStartUnix(date) * 1000).toISOString();
   const row = db().prepare("SELECT balance_quota, used_quota FROM usage_samples WHERE account_id = ? AND sampled_at < ? ORDER BY sampled_at DESC, id DESC LIMIT 1").get(accountId, start) as Row | undefined;
@@ -377,6 +402,7 @@ export function saveManualAccountUsage(accountId: number, input: { consumedQuota
   if (!account) throw new Error("账户不存在");
   if (account.adapter === "sub2api") throw new Error("Sub2API 用量由站点同步，不支持手填 quota");
   if (account.adapter === "glmcoding") throw new Error("GLM 套餐额度由智谱同步，不支持手填 quota");
+  if (account.adapter === "codex") throw new Error("ChatGPT · Codex 额度由 OpenAI 同步");
   const date = todayInTimezone();
   upsertDailyUsage({
     accountId,

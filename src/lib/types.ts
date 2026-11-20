@@ -1,5 +1,6 @@
 export type AccountKind = "relay" | "official";
-export type AdapterName = "newapi" | "oneapi" | "manual" | "opencodego" | "glmcoding" | "sub2api";
+export const adapterNames = ["newapi", "oneapi", "manual", "opencodego", "glmcoding", "sub2api", "codex"] as const;
+export type AdapterName = typeof adapterNames[number];
 export type CredentialKind = "account_token" | "model_key";
 export type TaskType = "deadline" | "weekly";
 
@@ -21,6 +22,25 @@ export interface Account {
   usage: DailyUsage | null;
   sub2apiUsage: Sub2ApiUsage | null;
   glmCodingUsage: GlmCodingUsage | null;
+  codexUsage: CodexUsage | null;
+}
+
+export interface CodexQuotaWindow {
+  usedPercent: number | null;
+  durationMinutes: number | null;
+  resetAt: string | null;
+}
+
+export interface CodexSnapshot {
+  tier: string | null;
+  limits: { id: string; name: string | null; primary: CodexQuotaWindow | null; secondary: CodexQuotaWindow | null }[];
+  credits: { balance: string | null; unlimited: boolean | null } | null;
+}
+
+export interface CodexUsage {
+  snapshot: CodexSnapshot | null;
+  status: "ok" | "partial" | "error";
+  sampledAt: string | null;
 }
 
 export interface GlmQuotaWindow {

@@ -33,7 +33,7 @@
 | --- | --- |
 | 实扣总览 | Sub2API 按周期实扣、请求数和 Tokens，花费最高的账户和模型，以及各账户的钱包余额 |
 | 历史与模型效率 | 按账户浏览历史日、周、月。查看单日模型明细、每请求 Tokens、每百万 Tokens 观测实扣和样本天数 |
-| 套餐额度 | GLM Coding Plan 的 5 小时、周和 MCP 窗口分别显示剩余量及重置时间。也支持 OpenCode Go 的 5 小时、周和月窗口 |
+| 套餐额度 | ChatGPT · Codex、GLM Coding Plan 和 OpenCode Go 的额度与重置时间，以及 ChatGPT 用量积分余额 |
 | 订阅与任务 | 手动记录官方订阅价格、续费日和用量，管理截止日期与每周重复任务 |
 | 独立工作区 | 管理员从命令行创建登录账户。每个用户有独立的 SQLite 工作区，可由服务器上的 Worker 定时同步 |
 
@@ -59,6 +59,7 @@ npm run dev:all
 | 数据来源 | 需要填写 | 可查看的数据 |
 | --- | --- | --- |
 | Sub2API | 站点 HTTPS 根地址或 `/v1` 地址，以及该站发放的模型 API Key | 钱包余额、请求数、Tokens、实际扣费和模型历史，以站点报告字段为准 |
+| ChatGPT · Codex | 显示名称，随后在服务器上用 Codex CLI 完成设备授权 | ChatGPT 套餐类型、Codex 各窗口的剩余比例与重置时间、官方返回的用量积分余额 |
 | GLM Coding Plan | 已开通 Coding Plan 的智谱 API Key | 5 小时和周额度的剩余比例，以及 MCP 剩余次数与各窗口重置时间 |
 | OpenCode Go | 已开通 OpenCode Go 的 API Key | 5 小时、周和月额度及各窗口重置时间 |
 | New API / One API | 站点地址和账户级访问凭据 | 当前余额、今日消耗和站点支持的套餐信息 |
@@ -66,9 +67,20 @@ npm run dev:all
 
 Sub2API 同步只调用 `GET /v1/usage` 读取站点已有的用量记录。多把 Key 可能共用一个钱包，因此余额按账户分别展示。首次同步尝试补录站点仍可查询的最近 90 天日汇总，再逐日核对模型明细。回填可能分多轮完成，已保存的本地历史可继续查询，账户归档后也能查看已有记录。
 
+### ChatGPT · Codex
+
+1. 在运行 Worker 的机器上[安装官方 Codex CLI](https://developers.openai.com/codex/cli)，确认运行工作台的系统用户可以执行 `codex --version`。如果 systemd 的 `PATH` 找不到它，在 `.env.local` 设置 `AIW_CODEX_BIN` 为可执行文件的绝对路径，并重启 Worker。
+2. 打开「账户 → 添加账户」，选择 **ChatGPT · Codex**，填写显示名称。保存后展开「明细与管理」，查看带账户编号的授权命令。
+3. 用运行 Worker 的系统用户，在服务器项目目录执行命令。例如工作台用户 `owner`、账户编号 `4` 使用 `npm run codex -- login owner 4`。按终端提示，在浏览器登录自己的 ChatGPT 账户并确认设备授权。必要时先在 ChatGPT 安全设置启用设备代码登录。
+4. Worker 会读取 Codex App Server 的账户和额度接口。刷新工作台后可以在首页和账户页看到结果。查询只读取用量快照，不运行 Codex 任务。同步失败时会注明上次成功时间。
+
+每个账户的授权由 Codex 保存在该工作区的 `codex/<账户编号>/` 私有目录，位于默认忽略的 `data/` 下。迁移工作台后可以重新授权。用 `npm run codex -- logout owner 4` 退出该账户的授权并清除额度快照，已归档的账户也支持退出授权。
+
+用量积分余额按官方返回值显示，缺失时标记为未知。账户详情也提供 ChatGPT 钱包和 OpenAI API 账单入口，这两项余额目前在各自的官方页面查看。订阅价格和续费日期可在「官方订阅」中维护。
+
 ## 读懂用量分析
 
-历史趋势和模型效率使用 Sub2API 数据。GLM Coding Plan 和 OpenCode Go 的套餐用量在额度卡片中查看。
+历史趋势和模型效率使用 Sub2API 数据。ChatGPT · Codex、GLM Coding Plan 和 OpenCode Go 的套餐用量在额度卡片中查看。
 
 - **实扣**来自站点报告的扣费金额，各币种分别汇总。模型实扣与账户日汇总可能有差额，套餐额度快照单独展示。
 - **每请求 Tokens**用有效样本的总 Tokens 除以总请求数，用来区分调用次数多和单次请求用量大。

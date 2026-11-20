@@ -144,6 +144,8 @@ h3 { font-size: 15px; }
 .sub2api-history { font-size: 12px; margin-top: 12px; color: var(--muted); }
 .sub2api-history th, .sub2api-history td { padding: 7px 8px; }
 .resource-windows { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr)); gap: 11px 16px; }
+.codex-quota-group + .codex-quota-group { margin-top: 14px; }
+.codex-quota-group > .resource-sub + .resource-windows { margin-top: 6px; }
 .plan-row { display: flex; flex-direction: column; gap: 5px; }
 .plan-row-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 6px; }
 .plan-label { font-size: 11px; color: var(--muted); }

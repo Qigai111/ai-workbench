@@ -1,4 +1,5 @@
-import { getAccount, getCredential, beginSyncRun, finishSyncRun, acquireSyncLock, releaseSyncLock, upsertDailyUsage, addUsageSample, dailyUsageBaseline, updateCapabilities, markDailyUsageStatus, saveSub2ApiUsage, markSub2ApiUsageError, saveGlmCodingUsage, markGlmCodingUsageError } from "@/db/repositories";
+import { getAccount, getCredential, beginSyncRun, finishSyncRun, acquireSyncLock, releaseSyncLock, upsertDailyUsage, addUsageSample, dailyUsageBaseline, updateCapabilities, markDailyUsageStatus, saveSub2ApiUsage, markSub2ApiUsageError, saveGlmCodingUsage, markGlmCodingUsageError, saveCodexUsage, markCodexUsageError } from "@/db/repositories";
+import { readCodexUsage } from "@/lib/adapters/codex";
 import { getAdapter } from "@/lib/adapters/registry";
 import { adapterError } from "@/lib/adapters/newapi";
 import { todayInTimezone, nowIso } from "@/lib/time";
@@ -20,6 +21,14 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
     if (!current || current.kind !== "relay") return { status: "error", message: "找不到中转站账户" };
     account = current;
     runId = beginSyncRun(accountId, trigger);
+    if (account.adapter === "codex") {
+      const snapshot = await readCodexUsage(accountId);
+      const capabilities = { account: true, plan: snapshot.limits.length > 0, credits: snapshot.credits !== null };
+      const status = capabilities.plan || capabilities.credits ? "ok" : "partial";
+      saveCodexUsage(accountId, snapshot, status, nowIso());
+      finishSyncRun(runId, status, null, capabilities);
+      return { status, message: status === "ok" ? "Codex 用量已同步" : "已连接 Codex，账户未返回额度或积分余额" };
+    }
     const credential = getCredential(accountId);
     if (!credential) throw new Error("未配置账户访问凭据");
     secret = credential.secret;
@@ -94,6 +103,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
     const message = (secret ? rawMessage.replaceAll(secret, "[已隐藏]") : rawMessage).replace(/(?:sk-|Bearer\s*)[A-Za-z0-9._-]{8,}/gi, "[已隐藏]");
     if (account.adapter === "sub2api") markSub2ApiUsageError(accountId);
     else if (account.adapter === "glmcoding") markGlmCodingUsageError(accountId);
+    else if (account.adapter === "codex") markCodexUsageError(accountId);
     else markDailyUsageStatus(accountId, "error");
     if (runId !== null) finishSyncRun(runId, "error", message, account.capabilities);
     return { status: "error", message };

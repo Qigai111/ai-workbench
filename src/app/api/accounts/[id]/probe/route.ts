@@ -13,6 +13,7 @@ export const POST = withWorkspace(async (request, { params }: { params: Promise<
     try {
       const account = getAccount(id);
       if (!account) return NextResponse.json({ error: "账户不存在" }, { status: 404 });
+      if (account.adapter === "codex") throw new Error("请刷新用量以检查 Codex 授权与额度");
       const credential = getCredential(id);
       if (!credential) throw new Error("未配置账户访问凭据");
       const result = await getAdapter(account.adapter).probe(account, credential.secret);

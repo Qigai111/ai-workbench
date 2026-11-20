@@ -2,6 +2,7 @@ import { listAccounts, pendingSyncRequests, claimSyncRequest, finishSyncRequest,
 import { syncAccount } from "@/lib/sync/runner";
 import { workspaceIds } from "@/db/identity";
 import { inWorkspace, workspaceId } from "@/lib/workspace";
+import { hasCodexLogin } from "@/lib/adapters/codex";
 
 const nextSyncAt = new Map<string, number>();
 const failures = new Map<string, number>();
@@ -29,6 +30,7 @@ async function processAutomaticSync(): Promise<void> {
   const interval = getSyncIntervalMinutes() * 60_000;
   for (const account of listAccounts()) {
     if (account.kind !== "relay" || account.adapter === "manual") continue;
+    if (account.adapter === "codex" && !hasCodexLogin(account.id)) continue;
     const key = syncKey(account.id);
     if (Date.now() < (nextSyncAt.get(key) || 0)) continue;
     const outcome = await syncAccount(account.id, "worker");

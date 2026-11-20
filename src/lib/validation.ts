@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { adapterNames } from "@/lib/types";
 
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const date = new Date(`${value}T00:00:00Z`);
@@ -14,7 +15,7 @@ const clockTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const accountBase = z.object({
   name: z.string().trim().min(1).max(100),
   kind: z.enum(["relay", "official"]),
-  adapter: z.enum(["newapi", "oneapi", "manual", "opencodego", "glmcoding", "sub2api"]),
+  adapter: z.enum(adapterNames),
   baseUrl: z.string().trim().max(500).nullable().optional(),
   currency: z.string().trim().min(1).max(8),
   siteTimezone: z.string().trim().min(1).max(80),
@@ -29,6 +30,12 @@ export const accountSchema = accountBase.extend({
 });
 
 export const accountPatchSchema = accountBase.partial();
+
+export function assertCodexAccount(input: { kind?: string; credential?: string; baseUrl?: string | null }): void {
+  if ((input.kind && input.kind !== "relay") || input.credential || input.baseUrl) {
+    throw new Error("ChatGPT · Codex 通过服务器上的官方 Codex CLI 授权，请清空站点地址和访问凭据");
+  }
+}
 
 const subscriptionBase = z.object({
   accountId: z.number().int().positive().nullable().optional(),

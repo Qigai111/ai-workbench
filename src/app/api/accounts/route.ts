@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { withWorkspace } from "@/lib/auth";
-import { accountSchema, assertSameOrigin, safeUrl, sub2apiBaseUrl } from "@/lib/validation";
+import { accountSchema, assertCodexAccount, assertSameOrigin, safeUrl, sub2apiBaseUrl } from "@/lib/validation";
 import { createAccount, listAccounts, queueSyncRequest } from "@/db/repositories";
 import { isSub2ApiKey } from "@/lib/sub2api";
 
@@ -12,6 +12,10 @@ export const POST = withWorkspace(async (request) => {
   try {
     assertSameOrigin(request);
     const body = accountSchema.parse(await request.json());
+    if (body.adapter === "codex") {
+      assertCodexAccount(body);
+      return NextResponse.json({ account: createAccount({ name: body.name, kind: "relay", adapter: "codex" }) }, { status: 201 });
+    }
     const isPlanWindow = body.adapter === "opencodego" || body.adapter === "glmcoding";
     const isSub2Api = body.adapter === "sub2api";
     if (isSub2Api && (body.kind !== "relay" || !body.credential || !isSub2ApiKey(body.credential))) throw new Error("Sub2API 中转站需要有效的模型 API Key");
