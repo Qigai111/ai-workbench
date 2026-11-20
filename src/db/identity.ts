@@ -144,6 +144,66 @@ export function revokeSession(token: string | undefined) {
   if (validToken(token)) identity().prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
 }
 
+function takeAuthAttempt(db: DatabaseSync, bucket: string) {
+  const now = Date.now();
+  const take = db.prepare(`INSERT INTO login_limits(bucket, count, expires_at) VALUES (?, 1, ?)
+    ON CONFLICT(bucket) DO UPDATE SET count = login_limits.count + 1
+    WHERE login_limits.count < ? RETURNING count`);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("DELETE FROM login_limits WHERE expires_at <= ?").run(now);
+    const allowed = Boolean(take.get("global", now + 60_000, 60) && take.get(bucket, now + 15 * 60_000, bucket === "unknown" ? 30 : 8));
+    db.exec("COMMIT");
+    return allowed;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export async function changeCredentials(token: string | undefined, input: { username: string; currentPassword: string; newPassword?: string }) {
+  const username = normalizeUsername(input.username);
+  const { currentPassword, newPassword } = input;
+  if (!usernamePattern.test(username)) return "username";
+  if (!currentPassword.length || currentPassword.length > 256 || (newPassword !== undefined && (newPassword.length < 12 || newPassword.length > 256))) return "password";
+  const session = sessionUser(token);
+  if (!session) return "session";
+  if (username === session.username && newPassword === undefined) return "unchanged";
+
+  const db = identity();
+  const user = db.prepare("SELECT salt, password_hash FROM users WHERE id = ? AND username = ?").get(session.id, session.username);
+  if (!user) return "session";
+  if (!takeAuthAttempt(db, `user:${session.username}`)) return "limited";
+  const actual = await passwordDigest(currentPassword, Buffer.from(String(user.salt), "hex"));
+  if (!timingSafeEqual(actual, Buffer.from(String(user.password_hash), "hex"))) return "invalid";
+
+  // A fresh hash also invalidates any in-flight sign-in using the previous credentials.
+  const salt = randomBytes(16);
+  const digest = await passwordDigest(newPassword ?? currentPassword, salt);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const active = sessionUser(token);
+    const latest = db.prepare("SELECT password_hash FROM users WHERE id = ?").get(session.id);
+    if (active?.id !== session.id || active.username !== session.username || latest?.password_hash !== user.password_hash) {
+      db.exec("ROLLBACK");
+      return "session";
+    }
+    if (db.prepare("SELECT 1 FROM users WHERE username = ? AND id != ?").get(username, session.id)) {
+      db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(`user:${session.username}`);
+      db.exec("COMMIT");
+      return "duplicate";
+    }
+    db.prepare("UPDATE users SET username = ?, salt = ?, password_hash = ? WHERE id = ?").run(username, salt.toString("hex"), digest.toString("hex"), session.id);
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(session.id);
+    db.prepare("DELETE FROM login_limits WHERE bucket IN (?, ?)").run(`user:${session.username}`, `user:${username}`);
+    db.exec("COMMIT");
+    return "ok";
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export async function login(username: string, password: string) {
   username = normalizeUsername(username);
   if (!usernamePattern.test(username) || !password.length || password.length > 256) return { status: "invalid" } as const;
@@ -151,20 +211,7 @@ export async function login(username: string, password: string) {
   const now = Date.now();
   const user = db.prepare("SELECT id, salt, password_hash FROM users WHERE username = ?").get(username);
   const bucket = user ? `user:${username}` : "unknown";
-  const take = db.prepare(`INSERT INTO login_limits(bucket, count, expires_at) VALUES (?, 1, ?)
-    ON CONFLICT(bucket) DO UPDATE SET count = login_limits.count + 1
-    WHERE login_limits.count < ? RETURNING count`);
-  db.exec("BEGIN IMMEDIATE");
-  let allowed: boolean;
-  try {
-    db.prepare("DELETE FROM login_limits WHERE expires_at <= ?").run(now);
-    allowed = Boolean(take.get("global", now + 60_000, 60) && take.get(bucket, now + 15 * 60_000, user ? 8 : 30));
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-  if (!allowed) return { status: "limited" } as const;
+  if (!takeAuthAttempt(db, bucket)) return { status: "limited" } as const;
 
   const salt = user ? Buffer.from(String(user.salt), "hex") : dummySalt;
   const expected = user ? Buffer.from(String(user.password_hash), "hex") : dummyHash;

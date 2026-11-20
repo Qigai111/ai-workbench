@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST as signIn } from "@/app/api/auth/login/route";
 import { POST as signOut } from "@/app/api/auth/logout/route";
+import { POST as editCredentials } from "@/app/api/auth/credentials/route";
 import { GET as overview } from "@/app/api/overview/route";
 import { GET as usage } from "@/app/api/usage-analytics/route";
 import { GET as teamUsage } from "@/app/api/team-usage/route";
@@ -42,8 +43,8 @@ function request(path: string, options: { method?: string; cookie?: string; body
     cookie: options.cookie ?? "", "content-type": "application/json" }, body: options.body ? JSON.stringify(options.body) : undefined });
 }
 
-async function cookieFor(username: string) {
-  const response = await signIn(request("/api/auth/login", { method: "POST", body: { username, password } }));
+async function cookieFor(username: string, loginPassword = password) {
+  const response = await signIn(request("/api/auth/login", { method: "POST", body: { username, password: loginPassword } }));
   expect(response.status).toBe(200);
   const header = response.headers.get("set-cookie")!;
   expect(header).toContain("HttpOnly");
@@ -170,6 +171,65 @@ it("rejects cross-origin login and logout, revokes sessions on logout and passwo
   const newer = await cookieFor("owner");
   await setLogin("owner", "fixture-new-password", true);
   expect((await overview(request("/api/overview", { cookie: newer }))).status).toBe(401);
+});
+
+const credentialsPath = "/api/auth/credentials";
+
+it("renames a login in place, preserves its workspace and alias, and revokes only its old sessions", async () => {
+  await setLogin("owner", password);
+  await setLogin("guest", password);
+  createAccount({ name: "Existing AI account", kind: "relay", adapter: "sub2api" });
+  updateTeamAlias(1, "灯塔");
+  const [cookie, otherSession, guestCookie] = await Promise.all([cookieFor("owner"), cookieFor("owner"), cookieFor("guest")]);
+  const newPassword = "fixture-replacement-password";
+  const response = await editCredentials(request(credentialsPath, { method: "POST", cookie,
+    body: { username: "  XML  ", currentPassword: password, newPassword } }));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+  for (const stale of [cookie, otherSession]) expect((await profile(request("/api/profile", { cookie: stale }))).status).toBe(401);
+  expect((await profile(request("/api/profile", { cookie: guestCookie }))).status).toBe(200);
+  for (const username of ["owner", "xml"]) {
+    expect((await signIn(request("/api/auth/login", { method: "POST", body: { username, password } }))).status).toBe(401);
+  }
+  const newCookie = await cookieFor("xml", newPassword);
+  expect(sessionUser(newCookie.split("=")[1])).toEqual({ id: 1, username: "xml", teamAlias: "灯塔" });
+  expect(await (await profile(request("/api/profile", { cookie: newCookie }))).json()).toMatchObject({ workspace: { accounts: 1 } });
+}, 15_000);
+
+it("allows rename without a new password and password change without a rename", async () => {
+  await setLogin("owner", password);
+  const update = (cookie: string, body: object) => editCredentials(request(credentialsPath, { method: "POST", cookie, body }));
+  expect((await update(await cookieFor("owner"), { username: "xml", currentPassword: password })).status).toBe(200);
+  const newPassword = "fixture-password-only-update";
+  expect((await update(await cookieFor("xml"), { username: "xml", currentPassword: password, newPassword })).status).toBe(200);
+  await cookieFor("xml", newPassword);
+}, 15_000);
+
+it("rejects unauthenticated, cross-origin, invalid, and conflicting credential changes", async () => {
+  await setLogin("owner", password);
+  await setLogin("guest", password);
+  const cookie = await cookieFor("owner");
+  const body = { username: "xml", currentPassword: password };
+  const update = (options: Parameters<typeof request>[1] = {}) => editCredentials(request(credentialsPath, { method: "POST", cookie, body, ...options }));
+  expect((await update({ cookie: "" })).status).toBe(401);
+  expect((await update({ origin: "https://example.com" })).status).toBe(403);
+  expect((await update({ body: { ...body, newPassword: "too short" } })).status).toBe(400);
+  expect((await update({ body: { ...body, username: "x" } })).status).toBe(400);
+  expect((await update({ body: { ...body, extra: "x".repeat(4096) } })).status).toBe(400);
+  expect((await update({ body: { ...body, currentPassword: "wrong password" } })).status).toBe(403);
+  expect((await update({ body: { ...body, username: " GUEST " } })).status).toBe(409);
+  expect(sessionUser(cookie.split("=")[1])).toMatchObject({ id: 1, username: "owner" });
+});
+
+it("shares password attempt limits between sign-in and credential changes", async () => {
+  await setLogin("owner", password);
+  const cookie = await cookieFor("owner");
+  const body = { username: "owner", password: "incorrect-fixture-password" };
+  const attempts = await Promise.all(Array.from({ length: 8 }, () => signIn(request("/api/auth/login", { method: "POST", body }))));
+  expect(attempts.every((response) => response.status === 401)).toBe(true);
+  expect((await editCredentials(request(credentialsPath, { method: "POST", cookie,
+    body: { username: "xml", currentPassword: password } }))).status).toBe(429);
 });
 
 it("preserves an existing session and distinguishes legacy unset prices from explicit zero after migration", async () => {

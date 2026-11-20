@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { login, sessionSeconds } from "@/db/identity";
 import { checkAuthOrigin, sessionCookie } from "@/lib/auth";
+import { readAuthBody } from "@/lib/auth-body";
 
 export async function POST(request: Request) {
   const headers = { "Cache-Control": "no-store" };
@@ -8,24 +9,10 @@ export async function POST(request: Request) {
   try { origin = checkAuthOrigin(request); } catch {
     return NextResponse.json({ error: "登录请求来源无效" }, { status: 403, headers });
   }
-  const reader = request.body?.getReader();
-  if (!reader) return NextResponse.json({ error: "请输入用户名和密码" }, { status: 400, headers });
   let username: unknown;
   let password: unknown;
   try {
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > 4096) {
-        void reader.cancel().catch(() => {});
-        throw new Error("登录请求过大");
-      }
-      chunks.push(value);
-    }
-    ({ username, password } = JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    ({ username, password } = await readAuthBody(request) as { username?: unknown; password?: unknown });
   } catch {
     return NextResponse.json({ error: "登录请求格式有误" }, { status: 400, headers });
   }
