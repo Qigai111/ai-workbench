@@ -10,7 +10,7 @@ import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy"
 
 interface ProfileResponse {
   profile: { username: string; teamAlias: string };
-  workspace: { accounts: number; subscriptions: number; activeTasks: number };
+  workspace: { accounts: number; subscriptions: number };
 }
 
 function CredentialsForm({ username }: { username: string }) {
@@ -63,7 +63,7 @@ export default function SettingsPage() {
   const router = useRouter();
   const { data, setData, error } = useApi<ProfileResponse>("/api/profile", {
     profile: { username: "", teamAlias: "" },
-    workspace: { accounts: 0, subscriptions: 0, activeTasks: 0 },
+    workspace: { accounts: 0, subscriptions: 0 },
   });
   const [alias, setAlias] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -100,11 +100,10 @@ export default function SettingsPage() {
         </form>
       </section>
       <section className="panel" aria-labelledby="workspace-heading">
-        <div className="panel-header"><div><h2 id="workspace-heading">我的工作区</h2><p>只有你能管理此工作区的 AI 账户、订阅和任务。</p></div><ShieldCheck size={21} aria-hidden="true" /></div>
+        <div className="panel-header"><div><h2 id="workspace-heading">我的工作区</h2><p>只有你能管理此工作区的 AI 账户、订阅和预算。</p></div><ShieldCheck size={21} aria-hidden="true" /></div>
         <dl className="workspace-stats">
           <div><dt>AI 账户</dt><dd>{data.workspace.accounts}</dd></div>
           <div><dt>已记录订阅</dt><dd>{data.workspace.subscriptions}</dd></div>
-          <div><dt>启用任务</dt><dd>{data.workspace.activeTasks}</dd></div>
         </dl>
       </section>
       <section className="panel" aria-labelledby="security-heading">

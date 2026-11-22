@@ -12,14 +12,12 @@ export const GET = withWorkspace((request) => {
   if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
   const totals = getDb().prepare(`SELECT
     (SELECT COUNT(*) FROM accounts WHERE archived_at IS NULL) AS accounts,
-    (SELECT COUNT(*) FROM subscriptions WHERE archived_at IS NULL) AS subscriptions,
-    (SELECT COUNT(*) FROM tasks WHERE archived_at IS NULL AND paused = 0) AS active_tasks`).get()!;
+    (SELECT COUNT(*) FROM subscriptions WHERE archived_at IS NULL) AS subscriptions`).get()!;
   return NextResponse.json({
     profile: { username: user.username, teamAlias: user.teamAlias },
     workspace: {
       accounts: Number(totals.accounts),
       subscriptions: Number(totals.subscriptions),
-      activeTasks: Number(totals.active_tasks),
     },
   });
 });

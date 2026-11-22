@@ -2,7 +2,6 @@ export type AccountKind = "relay" | "official";
 export const adapterNames = ["newapi", "oneapi", "manual", "opencodego", "glmcoding", "sub2api", "codex"] as const;
 export type AdapterName = typeof adapterNames[number];
 export type CredentialKind = "account_token" | "model_key";
-export type TaskType = "deadline" | "weekly";
 
 export interface Account {
   id: number;
@@ -101,6 +100,7 @@ export interface DailyUsage {
 export interface Subscription {
   id: number;
   accountId: number | null;
+  includedAccountId?: number | null;
   name: string;
   priceMinor: number | null;
   pricingUpdatedAt: string | null;
@@ -113,25 +113,6 @@ export interface Subscription {
   notes: string;
   archivedAt: string | null;
   createdAt: string;
-}
-
-export interface Task {
-  id: number;
-  title: string;
-  type: TaskType;
-  dueDate: string | null;
-  dueTime: string | null;
-  weekdays: number[];
-  priority: number;
-  notes: string;
-  paused: boolean;
-  archivedAt: string | null;
-  createdAt: string;
-}
-
-export interface TaskItem extends Task {
-  occurrenceDate: string;
-  occurrenceStatus: "pending" | "done" | "skipped";
 }
 
 export interface SyncRun {

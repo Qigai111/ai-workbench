@@ -2,8 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { getDb } from "@/db/client";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { localDayStartUnix, nowIso, todayInTimezone } from "@/lib/time";
-import { weekdayForDate, weeklyOccurrences } from "@/lib/tasks/recurrence";
-import type { Account, CodexSnapshot, CodexUsage, DailyUsage, GlmCodingSnapshot, GlmCodingUsage, Sub2ApiSnapshot, Sub2ApiUsage, Subscription, SyncRun, Task, TaskItem, TaskType } from "@/lib/types";
+import type { Account, CodexSnapshot, CodexUsage, DailyUsage, GlmCodingSnapshot, GlmCodingUsage, Sub2ApiSnapshot, Sub2ApiUsage, Subscription, SyncRun } from "@/lib/types";
 
 type SqlValue = string | number | bigint | Uint8Array | null;
 type Row = Record<string, SqlValue>;
@@ -357,6 +356,7 @@ export function markDailyUsageStatus(accountId: number, status: string): void {
 
 function mapSubscription(row: Row): Subscription {
   return {
+    includedAccountId: row.included_account_id == null ? null : Number(row.included_account_id),
     id: Number(row.id), accountId: row.account_id == null ? null : Number(row.account_id), name: String(row.name), priceMinor: row.price_minor == null ? null : Number(row.price_minor), pricingUpdatedAt: row.pricing_updated_at == null ? null : String(row.pricing_updated_at), currency: String(row.currency), billingCycle: String(row.billing_cycle), renewDate: row.renew_date == null ? null : String(row.renew_date), autoRenew: Boolean(row.auto_renew), manualUsed: String(row.manual_used), manualUpdatedAt: row.manual_updated_at == null ? null : String(row.manual_updated_at), notes: String(row.notes), archivedAt: row.archived_at == null ? null : String(row.archived_at), createdAt: String(row.created_at),
   };
 }
@@ -367,14 +367,16 @@ export function listSubscriptions(includeArchived = false): Subscription[] {
 }
 
 export function createSubscription(input: Omit<Subscription, "id" | "createdAt" | "archivedAt" | "manualUpdatedAt" | "pricingUpdatedAt">): Subscription {
-  const result = db().prepare(`INSERT INTO subscriptions(account_id, name, price_minor, currency, billing_cycle, renew_date, auto_renew, manual_used, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(input.accountId, input.name.trim(), input.priceMinor, input.currency, input.billingCycle, input.renewDate, input.autoRenew ? 1 : 0, input.manualUsed, input.notes, nowIso());
+  checkSubscriptionAccount(input.includedAccountId);
+  const result = db().prepare(`INSERT INTO subscriptions(account_id, name, price_minor, currency, billing_cycle, renew_date, auto_renew, manual_used, notes, created_at, included_account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(input.accountId, input.name.trim(), input.priceMinor, input.currency, input.billingCycle, input.renewDate, input.autoRenew ? 1 : 0, input.manualUsed, input.notes, nowIso(), input.includedAccountId ?? null);
   if (input.manualUsed.trim()) db().prepare("UPDATE subscriptions SET manual_updated_at = ? WHERE id = ?").run(nowIso(), Number(result.lastInsertRowid));
   return mapSubscription(db().prepare("SELECT * FROM subscriptions WHERE id = ?").get(Number(result.lastInsertRowid)) as Row);
 }
 
 export interface SubscriptionInput {
   accountId?: number | null;
+  includedAccountId?: number | null;
   name: string;
   priceMinor: number | null;
   currency: string;
@@ -385,16 +387,23 @@ export interface SubscriptionInput {
   notes: string;
 }
 
+function checkSubscriptionAccount(id: number | null | undefined) {
+  if (id != null && !db().prepare("SELECT 1 FROM accounts WHERE id = ? AND adapter = 'sub2api' AND archived_at IS NULL").get(id)) {
+    throw new Error("套餐内额度只能关联当前工作区的有效 Sub2API 账户");
+  }
+}
+
 export function updateSubscription(id: number, input: Partial<SubscriptionInput>, touchManualUsage = true): Subscription | null {
   const current = db().prepare("SELECT * FROM subscriptions WHERE id = ? AND archived_at IS NULL").get(id) as Row | undefined;
   if (!current) return null;
+  if (input.includedAccountId !== current.included_account_id) checkSubscriptionAccount(input.includedAccountId);
   const manualChanged = input.manualUsed !== undefined && input.manualUsed !== String(current.manual_used);
   const price = input.priceMinor === undefined ? current.price_minor : input.priceMinor;
   const currency = input.currency ?? current.currency;
   const cycle = input.billingCycle ?? current.billing_cycle;
   const pricingChanged = price !== current.price_minor || currency !== current.currency || cycle !== current.billing_cycle;
-  db().prepare(`UPDATE subscriptions SET account_id = ?, name = ?, price_minor = ?, currency = ?, billing_cycle = ?, renew_date = ?, auto_renew = ?, manual_used = ?, manual_updated_at = ?, notes = ?, pricing_updated_at = ? WHERE id = ?`)
-    .run(input.accountId === undefined ? current.account_id : input.accountId, input.name ?? current.name, price, currency, cycle, input.renewDate === undefined ? current.renew_date : input.renewDate, input.autoRenew === undefined ? current.auto_renew : Number(input.autoRenew), input.manualUsed ?? current.manual_used, manualChanged && touchManualUsage ? nowIso() : current.manual_updated_at, input.notes ?? current.notes, pricingChanged ? nowIso() : current.pricing_updated_at, id);
+  db().prepare(`UPDATE subscriptions SET account_id = ?, name = ?, price_minor = ?, currency = ?, billing_cycle = ?, renew_date = ?, auto_renew = ?, manual_used = ?, manual_updated_at = ?, notes = ?, pricing_updated_at = ?, included_account_id = ?, terms_updated_at = ? WHERE id = ?`)
+    .run(input.accountId === undefined ? current.account_id : input.accountId, input.name ?? current.name, price, currency, cycle, input.renewDate === undefined ? current.renew_date : input.renewDate, input.autoRenew === undefined ? current.auto_renew : Number(input.autoRenew), input.manualUsed ?? current.manual_used, manualChanged && touchManualUsage ? nowIso() : current.manual_updated_at, input.notes ?? current.notes, pricingChanged ? nowIso() : current.pricing_updated_at, input.includedAccountId === undefined ? current.included_account_id : input.includedAccountId, nowIso(), id);
   return mapSubscription(db().prepare("SELECT * FROM subscriptions WHERE id = ?").get(id) as Row);
 }
 
@@ -424,105 +433,6 @@ export function saveManualAccountUsage(accountId: number, input: { consumedQuota
     source: "manual",
     status: "ok",
   });
-}
-
-function mapTask(row: Row): Task {
-  let weekdays: number[] = [];
-  try { weekdays = JSON.parse(String(row.weekdays_json)) as number[]; } catch { weekdays = []; }
-  return {
-    id: Number(row.id), title: String(row.title), type: row.type as TaskType, dueDate: row.due_date == null ? null : String(row.due_date), dueTime: row.due_time == null ? null : String(row.due_time), weekdays, priority: Number(row.priority), notes: String(row.notes), paused: Boolean(row.paused), archivedAt: row.archived_at == null ? null : String(row.archived_at), createdAt: String(row.created_at),
-  };
-}
-
-export interface TaskInput {
-  title: string;
-  type: TaskType;
-  dueDate?: string | null;
-  dueTime?: string | null;
-  weekdays?: number[];
-  priority?: number;
-  notes?: string;
-}
-
-export function listTasks(): Task[] {
-  return (db().prepare("SELECT * FROM tasks WHERE archived_at IS NULL ORDER BY CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date, priority, id").all() as Row[]).map(mapTask);
-}
-
-export function createTask(input: TaskInput): Task {
-  const result = db().prepare(`INSERT INTO tasks(title, type, due_date, due_time, weekdays_json, priority, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(input.title.trim(), input.type, input.dueDate || null, input.dueTime || null, JSON.stringify(input.weekdays || []), input.priority || 2, input.notes || "", nowIso());
-  return mapTask(db().prepare("SELECT * FROM tasks WHERE id = ?").get(Number(result.lastInsertRowid)) as Row);
-}
-
-export function updateTask(id: number, input: Partial<TaskInput> & { paused?: boolean }): Task | null {
-  const current = db().prepare("SELECT * FROM tasks WHERE id = ? AND archived_at IS NULL").get(id) as Row | undefined;
-  if (!current) return null;
-  const nextType = input.type || current.type as TaskType;
-  const nextDueDate = input.dueDate === undefined ? current.due_date : input.dueDate;
-  const oldWeekdays = JSON.parse(String(current.weekdays_json)) as number[];
-  const nextWeekdays = input.weekdays ?? oldWeekdays;
-  const connection = db();
-  connection.exec("BEGIN IMMEDIATE");
-  try {
-    if (nextType !== current.type) connection.prepare("DELETE FROM task_occurrences WHERE task_id = ?").run(id);
-    else if (current.type === "deadline" && nextDueDate !== current.due_date) connection.prepare("DELETE FROM task_occurrences WHERE task_id = ? AND occurrence_date = ?").run(id, current.due_date);
-    else if (current.type === "weekly" && JSON.stringify([...nextWeekdays].sort()) !== JSON.stringify([...oldWeekdays].sort())) connection.prepare("DELETE FROM task_occurrences WHERE task_id = ? AND occurrence_date >= ?").run(id, todayInTimezone());
-    connection.prepare(`UPDATE tasks SET title = ?, type = ?, due_date = ?, due_time = ?, weekdays_json = ?, priority = ?, notes = ?, paused = ? WHERE id = ?`)
-      .run(input.title?.trim() || current.title, nextType, nextDueDate, input.dueTime === undefined ? current.due_time : input.dueTime, JSON.stringify(input.weekdays === undefined ? oldWeekdays : input.weekdays), input.priority ?? current.priority, input.notes ?? current.notes, input.paused === undefined ? current.paused : input.paused ? 1 : 0, id);
-    connection.exec("COMMIT");
-  } catch (error) {
-    connection.exec("ROLLBACK");
-    throw error;
-  }
-  return mapTask(db().prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Row);
-}
-
-export function getTask(id: number): Task | null {
-  const row = db().prepare("SELECT * FROM tasks WHERE id = ? AND archived_at IS NULL").get(id) as Row | undefined;
-  return row ? mapTask(row) : null;
-}
-
-export function archiveTask(id: number): void {
-  db().prepare("UPDATE tasks SET archived_at = ? WHERE id = ?").run(nowIso(), id);
-}
-
-export function listTaskItems(from: string, to: string): TaskItem[] {
-  const tasks = listTasks();
-  const occurrenceRows = db().prepare(`
-    SELECT o.task_id, o.occurrence_date, o.status
-    FROM task_occurrences o
-    LEFT JOIN tasks t ON t.id = o.task_id
-    WHERE o.occurrence_date BETWEEN ? AND ?
-       OR (t.type = 'deadline' AND o.occurrence_date = t.due_date AND t.due_date < ? AND t.due_date <= ?)
-  `).all(from, to, from, to) as Row[];
-  const occurrenceMap = new Map(occurrenceRows.map((row) => [`${row.task_id}:${row.occurrence_date}`, String(row.status) as "done" | "skipped"]));
-  const result: TaskItem[] = [];
-  for (const task of tasks) {
-    if (task.paused) continue;
-    const dates = task.type === "deadline"
-      ? task.dueDate && task.dueDate <= to && (task.dueDate >= from || !occurrenceMap.has(`${task.id}:${task.dueDate}`)) ? [task.dueDate] : []
-      : weeklyOccurrences(task.weekdays, from, to);
-    for (const date of dates) {
-      const status = occurrenceMap.get(`${task.id}:${date}`);
-      result.push({ ...task, occurrenceDate: date, occurrenceStatus: status || "pending" });
-    }
-  }
-  return result.sort((a, b) => a.occurrenceDate.localeCompare(b.occurrenceDate) || a.priority - b.priority || a.id - b.id);
-}
-
-export function setTaskOccurrence(taskId: number, date: string, status: "done" | "skipped" | "pending"): void {
-  const task = getTask(taskId);
-  if (!task) throw new Error("任务不存在");
-  const weekday = weekdayForDate(date);
-  if (task.type === "deadline" && date !== task.dueDate) throw new Error("截止日任务日期不匹配");
-  if (task.type === "weekly" && !task.weekdays.includes(weekday)) throw new Error("该日期不属于任务的重复日");
-  if (status === "skipped" && task.type !== "weekly") throw new Error("只有每周任务可以跳过单次安排");
-  if (status === "pending") {
-    db().prepare("DELETE FROM task_occurrences WHERE task_id = ? AND occurrence_date = ?").run(taskId, date);
-    return;
-  }
-  db().prepare(`INSERT INTO task_occurrences(task_id, occurrence_date, status, done_at) VALUES (?, ?, ?, ?) ON CONFLICT(task_id, occurrence_date) DO UPDATE SET status = excluded.status, done_at = excluded.done_at`)
-    .run(taskId, date, status, nowIso());
 }
 
 export function recentUsageDays(accountId: number, limit = 7): DailyUsage[] {

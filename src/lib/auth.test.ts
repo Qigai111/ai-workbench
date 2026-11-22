@@ -8,13 +8,14 @@ import { POST as signIn } from "@/app/api/auth/login/route";
 import { POST as signOut } from "@/app/api/auth/logout/route";
 import { POST as editCredentials } from "@/app/api/auth/credentials/route";
 import { GET as overview } from "@/app/api/overview/route";
+import { GET as finance, POST as editFinance } from "@/app/api/finance/route";
+import { GET as library, POST as editLibrary } from "@/app/api/library/route";
 import { GET as usage } from "@/app/api/usage-analytics/route";
 import { GET as teamUsage } from "@/app/api/team-usage/route";
-import { PATCH as editTask } from "@/app/api/tasks/[id]/route";
 import { GET as syncRequest } from "@/app/api/sync-requests/[id]/route";
 import { closeDb, getDb } from "@/db/client";
 import { closeIdentity, sessionUser, setLogin, updateTeamAlias } from "@/db/identity";
-import { createAccount, createSubscription, createTask, listSubscriptions, queueSyncRequest, updateSettings, updateSubscription } from "@/db/repositories";
+import { createAccount, createSubscription, listSubscriptions, queueSyncRequest, updateSettings, updateSubscription } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, shiftUsageDate, usageRange } from "@/lib/usage-analytics";
@@ -62,7 +63,7 @@ it("keeps existing data for the first login and isolates same-numbered records i
     { date: "2026-10-01", requests: 1, tokens: 2, actualCost: 15, currency: "USD" },
   ], today, new Date().toISOString());
   const job = queueSyncRequest(existing.id);
-  const ownerTask = createTask({ title: "Owner task", type: "deadline", dueDate: today, weekdays: [], priority: 1, notes: "" });
+  getDb().prepare("INSERT INTO tasks (title, type, due_date, created_at) VALUES ('Legacy task', 'deadline', ?, ?)").run(today, new Date().toISOString());
   expect(await setLogin("owner", password)).toBe(1);
   const guest = await setLogin("guest", password);
   const idle = await setLogin("idle", password);
@@ -105,7 +106,8 @@ it("keeps existing data for the first login and isolates same-numbered records i
   expect(ownerReport.accounts.map((account: { name: string }) => account.name)).toEqual(["Owner relay"]);
   expect(ownerReport.usage.periods[0]).toMatchObject({ costs: [["USD", 25]], requests: 3, tokens: 9 });
   expect(guestReport.accounts.map((account: { name: string }) => account.name)).toEqual(["Guest relay", "Guest USD relay", "Guest CNY relay"]);
-  expect(guestReport.tasks).toEqual([]);
+  expect(ownerReport).not.toHaveProperty("tasks");
+  expect(getDb().prepare("SELECT title FROM tasks").get()?.title).toBe("Legacy task");
   expect(guestReport.usage.accountCount).toBe(3);
   expect(ownerReport.usage.previousMonth).toMatchObject({ start: "2026-10-01", end: "2026-10-31", coverage: {
     slots: 31, reported: 1, priced: 1, verified: 0, complete: false,
@@ -113,7 +115,7 @@ it("keeps existing data for the first login and isolates same-numbered records i
   } });
   expect(guestReport.usage.previousMonth.coverage).toMatchObject({ slots: 93, reported: 1, priced: 0, complete: false });
   const ownerProfile = await profile(request("/api/profile", { cookie: ownerCookie }));
-  expect(await ownerProfile.json()).toEqual({ profile: { username: "owner", teamAlias: "星河" }, workspace: { accounts: 1, subscriptions: 0, activeTasks: 1 } });
+  expect(await ownerProfile.json()).toEqual({ profile: { username: "owner", teamAlias: "星河" }, workspace: { accounts: 1, subscriptions: 0 } });
   const renamed = await editProfile(request("/api/profile", { method: "PATCH", cookie: ownerCookie, body: { teamAlias: "  New Star  " } }));
   expect(await renamed.json()).toEqual({ profile: { username: "owner", teamAlias: "New Star" } });
   const duplicate = await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, body: { teamAlias: "new star" } }));
@@ -157,8 +159,6 @@ it("keeps existing data for the first login and isolates same-numbered records i
   expect(privateUsage.status).toBe(200);
   expect((await privateUsage.json()).days).toMatchObject([{ requests: 4, tokens: 16, actualCost: 250, currency: "CNY" }]);
   expect((await syncRequest(request(`/api/sync-requests/${job}`, { cookie: guestCookie }), { params: Promise.resolve({ id: String(job) }) })).status).toBe(404);
-  expect((await editTask(request(`/api/tasks/${ownerTask.id}`, { method: "PATCH", cookie: guestCookie, body: { title: "Different" } }),
-    { params: Promise.resolve({ id: String(ownerTask.id) }) })).status).toBe(404);
 });
 
 it("rejects cross-origin login and logout, revokes sessions on logout and password reset", async () => {
@@ -172,6 +172,46 @@ it("rejects cross-origin login and logout, revokes sessions on logout and passwo
   await setLogin("owner", "fixture-new-password", true);
   expect((await overview(request("/api/overview", { cookie: newer }))).status).toBe(401);
 });
+
+it("keeps payments and budgets private and only shares deliberately published entries", async () => {
+  vi.setSystemTime(new Date("2026-11-22T12:00:00Z"));
+  await setLogin("owner", password);
+  await setLogin("guest", password);
+  const [owner, guest] = await Promise.all([cookieFor("owner"), cookieFor("guest")]);
+  const write = (route: typeof editFinance, path: string, cookie: string, body: object, origin?: string) => route(request(path, { method: "POST", cookie, body, origin }));
+  const cash = { action: "cash", paidOn: "2026-11-05", title: "Private payment", kind: "topup", currency: "USD", amountMinor: 1600 };
+  expect((await finance(request("/api/finance"))).status).toBe(401);
+  expect((await write(editFinance, "/api/finance", owner, cash, "https://example.com")).status).toBe(403);
+  expect((await write(editFinance, "/api/finance", owner, cash)).status).toBe(200);
+  expect((await write(editFinance, "/api/finance", owner, { action: "budget", month: "2026-11", currency: "usd", limitMinor: 2000 })).status).toBe(200);
+  expect(await (await finance(request("/api/finance", { cookie: owner }))).json()).toMatchObject({ cash: [{ title: cash.title }], currencies: [{ budgetMinor: 2000 }] });
+  expect(await (await finance(request("/api/finance", { cookie: guest }))).json()).toMatchObject({ cash: [], currencies: [] });
+  expect((await write(editFinance, "/api/finance", guest, { action: "removeCash", id: 1 })).status).toBe(404);
+  expect((await finance(request("/api/finance?month=2026-13", { cookie: guest }))).status).toBe(400);
+
+  const resource = { action: "save", kind: "skill", title: "Documentation helper", body: "# Skill", url: "https://example.com/source", tags: "Docs", tool: "Codex", version: "1", license: "MIT" };
+  const team = "/api/library?scope=team";
+  const mine = "/api/library?scope=mine";
+  const entries = async (path: string, cookie: string) => (await (await library(request(path, { cookie }))).json()).entries;
+  const post = (cookie: string, body: object, origin?: string) => write(editLibrary, "/api/library", cookie, body, origin);
+  expect((await library(request(team))).status).toBe(401);
+  expect((await post(owner, { ...resource, url: "javascript:void(0)" })).status).toBe(400);
+  expect((await post(owner, { ...resource, url: "https://secret@example.com/source" })).status).toBe(400);
+  expect((await post(owner, resource)).status).toBe(200);
+  expect(await entries(team, guest)).toEqual([]);
+  expect(await entries(mine, guest)).toEqual([]);
+  const [saved] = await entries(mine, owner);
+  expect(saved).toMatchObject({ title: resource.title, publishedAt: null, editable: true });
+  expect((await post(owner, { action: "publish", id: saved.id }, "https://example.com")).status).toBe(403);
+  expect((await post(owner, { action: "publish", id: saved.id })).status).toBe(200);
+  expect(await entries(team, guest)).toMatchObject([{ title: resource.title, author: "成员 01", editable: false, license: "MIT" }]);
+  expect(await entries(`${team}&mode=information`, guest)).toEqual([]);
+  expect((await post(guest, { ...resource, id: saved.id, title: "Incorrect author" })).status).toBe(404);
+  expect((await post(guest, { action: "delete", id: saved.id })).status).toBe(404);
+  expect((await post(owner, { action: "withdraw", id: saved.id })).status).toBe(200);
+  expect(await entries(team, guest)).toEqual([]);
+  expect(await entries(mine, owner)).toMatchObject([{ publishedAt: null }]);
+}, 15_000);
 
 const credentialsPath = "/api/auth/credentials";
 

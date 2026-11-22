@@ -3,14 +3,17 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { WorkbenchBrand } from "@/components/WorkbenchBrand";
-import { Bot, ChartNoAxesColumnIncreasing, CheckSquare, LayoutDashboard, LogOut, Settings2, UsersRound } from "lucide-react";
+import { BookOpen, Bot, ChartNoAxesColumnIncreasing, CreditCard, LayoutDashboard, LogOut, Newspaper, Settings2, UsersRound, Wallet } from "lucide-react";
 
 const links = [
   { href: "/", label: "总览", icon: LayoutDashboard },
+  { href: "/finance", label: "月账单", icon: Wallet },
+  { href: "/subscriptions", label: "订阅", icon: CreditCard },
   { href: "/ai/usage", label: "用量分析", icon: ChartNoAxesColumnIncreasing },
   { href: "/team", label: "团队排行", icon: UsersRound },
   { href: "/ai", label: "账户", icon: Bot },
-  { href: "/tasks", label: "任务", icon: CheckSquare },
+  { href: "/resources", label: "资源库", icon: BookOpen },
+  { href: "/information", label: "信息", icon: Newspaper },
   { href: "/settings", label: "设置", icon: Settings2 },
 ];
 

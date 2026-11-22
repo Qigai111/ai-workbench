@@ -51,14 +51,14 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
         </span>
       </>;
       return <li key={member.label}>
-        {cost || member.unpricedApiRows > 0 ? <details className={styles.costDetails}>
+        {cost || member.unpricedApiRows > 0 || member.unknownPlanCurrency ? <details className={styles.costDetails}>
           <summary className={styles.row}>{row}<ChevronDown size={16} aria-hidden="true" /><span className={styles.srOnly}>费用明细</span></summary>
           <dl className={styles.breakdown}>
             <div><dt>API 实扣</dt><dd>{amount(cost?.apiCost)}{cost && cost.apiDays > 0 && <small>{cost.apiDays}/{periodDays} 天有实扣</small>}
               {!!cost?.apiMissingRows && <small>{cost.apiMissingRows} 条记录缺少金额</small>}
               {member.unpricedApiRows > 0 && <small>{member.unpricedApiRows} 条记录缺少币种</small>}</dd></div>
             <div><dt>套餐日均</dt><dd>{amount(cost?.subscriptionDailyAverage)}</dd></div>
-            <div><dt>套餐分摊</dt><dd>{amount(cost?.subscriptionCost)}{!!cost?.unpricedSubscriptions && <small>{cost.unpricedSubscriptions} 项有未知费用</small>}</dd></div>
+            <div><dt>套餐分摊</dt><dd>{amount(cost?.subscriptionCost)}{!!cost?.unpricedSubscriptions && <small>{cost.unpricedSubscriptions} 项有未知费用</small>}{!!member.unknownPlanCurrency && <small>{member.unknownPlanCurrency} 项缺少币种或历史价格</small>}</dd></div>
           </dl>
         </details> : <div className={styles.row}>{row}</div>}
       </li>;
@@ -82,6 +82,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
 
   const label = date ? ({ day: "当日", week: "当周", month: "当月" } as const)[period] : usagePeriods[period];
   const unknownCurrency = data.users.reduce((total, user) => total + user.unpricedApiRows, 0);
+  const unknownPlanCurrency = data.users.reduce((total, user) => total + (user.unknownPlanCurrency ?? 0), 0);
   return <>
     {error && <div className="notice page-error" role="alert">刷新失败，正在显示上次同步的排行。</div>}
     <p className={styles.periodLabel}>{data.start}{data.start !== data.end && ` 至 ${data.end}`} · 北京时间 · {data.users.length} 位成员</p>
@@ -92,6 +93,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
       </div>
       {currency ? <CostRanking users={data.users} currency={currency} periodDays={data.periodDays} /> : <p className="empty">本周期暂无带币种的花费记录</p>}
       {!currency && unknownCurrency > 0 && <p className={styles.disclosure}>{unknownCurrency} 条 API 记录缺少币种。</p>}
+      {!currency && unknownPlanCurrency > 0 && <p className={styles.disclosure}>{unknownPlanCurrency} 项套餐缺少币种或历史价格。</p>}
       {currency && <details className={styles.disclosure}><summary>费用口径</summary>
         <p>已记录花费为 API 实扣与套餐分摊之和。月费和年费按自然月、自然年天数均摊，套餐日均取统计期最后一天的分摊额。</p>
       </details>}

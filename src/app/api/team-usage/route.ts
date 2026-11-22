@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { listWorkspaceUsers, sessionUser } from "@/db/identity";
 import { readTeamUsage } from "@/db/team-usage";
-import { listSubscriptions } from "@/db/repositories";
 import { requestToken } from "@/lib/auth";
 import { inWorkspace } from "@/lib/workspace";
 import { ANALYTICS_TIMEZONE, usageDates, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
@@ -27,7 +26,7 @@ export async function GET(request: Request) {
   const periodDays = usageDates(start, end).length;
   const users = listWorkspaceUsers().map(({ id, teamAlias }) => inWorkspace(id, () => ({
     label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
-    ...readTeamUsage(start, end, periodDays, listSubscriptions(true)),
+    ...readTeamUsage(start, end, periodDays),
   })));
 
   const coverage = new Map<string, boolean>();

@@ -87,7 +87,7 @@ export function ResourceCard({ account, onRefresh, refreshing = false, balanceOn
   const statusLabel = status === "error" ? "同步失败" : status === "stale" ? "数据不完整" : usage?.source === "manual" ? "手动录入" : usage?.source === "estimate" ? "估算" : syncStatus ? "更新于" : "等待同步";
   const sampledAt = hasSnapshot ? snapshotUsage?.sampledAt : usage?.updatedAt;
   const tier = isCodex ? codex?.snapshot?.tier : isGlm ? glm?.snapshot?.tier : usage?.planTier;
-  return <article className={`resource-card${balanceOnly && isSub2Api ? " resource-wallet-compact" : ""}`} aria-label={account.name}>
+  return <article id={`account-${account.id}`} className={`resource-card${balanceOnly && isSub2Api ? " resource-wallet-compact" : ""}`} aria-label={account.name}>
     <div className="resource-top">
       <div><h3 className="resource-name">{account.name}</h3><div className="resource-sub">{adapterLabels[account.adapter]}{tier ? ` · ${tier}` : ""}</div></div>
       {account.adapter !== "manual" && <button type="button" className="icon-button" onClick={() => onRefresh(account)} title={refreshing ? "正在刷新" : "刷新用量"} aria-label={`刷新 ${account.name} 用量`} disabled={refreshing} aria-busy={refreshing}>{refreshing ? <LoaderCircle size={15} className="sync-spinner" /> : <RefreshCw size={15} />}</button>}

@@ -27,6 +27,7 @@ interface TeamSpend {
 
 export interface TeamUsageSummary {
   unpricedApiRows: number;
+  unknownPlanCurrency?: number;
   requests: number | null;
   requestDays: number;
   tokens: number | null;
@@ -49,7 +50,7 @@ export interface TeamReport {
   users: TeamMember[];
 }
 
-function dailyCharge(cycle: "monthly" | "yearly", scaledPrice: number, date: string): number {
+export function dailyCharge(cycle: "monthly" | "yearly", scaledPrice: number, date: string): number {
   const [year, month, day] = date.split("-").map(Number);
   const yearStart = Date.UTC(year, 0, 1);
   const days = cycle === "monthly" ? new Date(Date.UTC(year, month, 0)).getUTCDate()
@@ -77,7 +78,7 @@ export function accrueSubscriptionCosts(subscriptions: Subscription[], start: st
     const group = groups.get(currency) ?? { currency, amount: null, subscriptionCount: 0, unpricedSubscriptions: 0 };
     groups.set(currency, group);
     const scaledPrice = priceMinor === null ? NaN : priceMinor * (TEAM_SPEND_SCALE / 100);
-    if ((billingCycle !== "monthly" && billingCycle !== "yearly") || !Number.isSafeInteger(scaledPrice)
+    if (!/^[A-Z]{3}$/.test(currency) || (billingCycle !== "monthly" && billingCycle !== "yearly") || !Number.isSafeInteger(scaledPrice)
       || !Number.isSafeInteger(priceMinor) || scaledPrice < 0 || (!autoRenew && !renewDate)) {
       group.unpricedSubscriptions++;
       continue;

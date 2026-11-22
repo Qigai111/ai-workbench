@@ -1,17 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowUpRight, ChevronDown, Plus } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
-import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
+import { ClientPage, useApi } from "@/components/ClientPage";
 import { ResourceCard } from "@/components/ResourceCard";
-import { TaskList } from "@/components/TaskList";
+import { FinanceSummary } from "@/components/FinanceSummary";
+import { billingMoney, minorToCost, type MonthBill } from "@/lib/finance";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { UsageOverview } from "@/components/UsageOverview";
 import type { UsageOverview as UsageSummary } from "@/lib/usage-overview";
-import type { Account, Subscription, TaskItem } from "@/lib/types";
+import type { Account, Subscription } from "@/lib/types";
 
-interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; tasks: TaskItem[]; usage: UsageSummary | null; }
+interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; bill: MonthBill | null; usage: UsageSummary | null; }
 
 function daysUntil(date: string | null, today: string): number | null {
   if (!date) return null;
@@ -19,38 +20,26 @@ function daysUntil(date: string | null, today: string): number | null {
 }
 
 export default function HomePage() {
-  const { data, error, refresh } = useApi<Overview>("/api/overview", { today: "", timezone: "Asia/Shanghai", accounts: [], subscriptions: [], tasks: [], usage: null });
+  const { data, error, refresh } = useApi<Overview>("/api/overview", { today: "", timezone: "Asia/Shanghai", accounts: [], subscriptions: [], bill: null, usage: null });
   const [message, setMessage] = useState("");
   const { refreshAccount, refreshing } = useAccountRefresh(refresh, setMessage);
-  const todayTasks = data.tasks.filter((task) => task.occurrenceDate <= data.today);
-  const upcomingTasks = data.tasks.filter((task) => task.occurrenceDate > data.today);
-  const dueSoon = data.subscriptions.filter((item) => { const days = daysUntil(item.renewDate, data.today); return days !== null && days <= 14 && days >= 0; });
-  const finish = async (task: TaskItem, status: "done" | "skipped" | "pending") => {
-    try { await apiRequest(`/api/tasks/${task.id}/occurrence`, { method: "POST", body: JSON.stringify({ date: task.occurrenceDate, status }) }); await refresh(); } catch (reason) { setMessage(reason instanceof Error ? reason.message : "更新失败"); }
-  };
+  const dueSoon = data.subscriptions.filter((item) => { const days = daysUntil(item.renewDate, data.bill?.today ?? data.today); return days !== null && days <= 14 && days >= 0; });
   const dateText = useMemo(() => data.today ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "full", timeZone: data.timezone }).format(new Date(`${data.today}T12:00:00Z`)) : "正在读取日期", [data.today, data.timezone]);
   const resources = <section aria-label="当前余额与额度">
     <div className="section-heading"><h2>当前余额与额度</h2><Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></div>
     {data.accounts.length ? <div className="resource-grid">{data.accounts.map((account) => <ResourceCard key={account.id} account={account} balanceOnly onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} />)}</div> : <p className="empty">暂无账户</p>}
   </section>;
   return <ClientPage>
-    <div className="topbar"><div><h1>AI 用量总览</h1><p className="topbar-copy">{dateText}</p></div><Link className="text-link" href="/ai/usage">查看历史明细 <ArrowUpRight size={14} /></Link></div>
+    <div className="topbar"><div><h1>AI 工作台</h1><p className="topbar-copy">{dateText}</p></div><Link className="text-link" href="/ai/usage">查看用量明细 <ArrowUpRight size={14} /></Link></div>
     {error && <div className="notice page-error" role="alert">{error}</div>}
-    {data.usage ? <UsageOverview usage={data.usage} resources={resources} /> : !error && <div className="empty" role="status">正在读取用量…</div>}
-    {(todayTasks.length > 0 || upcomingTasks.length > 0 || dueSoon.length > 0) && <div className="section-stack overview-sections">
-        {todayTasks.length > 0 && <section>
-          <div className="section-heading"><h2>今日安排</h2><Link className="text-link" href="/tasks">管理任务 <Plus size={14} /></Link></div>
-          <TaskList tasks={todayTasks} today={data.today} onStatus={finish} />
-        </section>}
-        {upcomingTasks.length > 0 && <details className="overview-details">
-          <summary>未来 7 天 <span className="disclosure-end">{upcomingTasks.filter((task) => task.occurrenceStatus === "pending").length} 项待办 <ChevronDown size={14} aria-hidden="true" /></span></summary>
-          <TaskList tasks={upcomingTasks} today={data.today} onStatus={finish} />
-        </details>}
-        {dueSoon.length > 0 && <section className="renewals">
-          <div className="section-heading"><h2>即将续费</h2><Link className="text-link" href="/ai">管理订阅 <ArrowUpRight size={14} /></Link></div>
-          {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.priceMinor === null ? "价格未知" : `${item.currency} ${(item.priceMinor / 100).toFixed(2)}`}</span></div>)}
-        </section>}
-    </div>}
+    <div className="page-grid">
+      {data.bill && <FinanceSummary bill={data.bill} home />}
+      {dueSoon.length > 0 && <section className="renewals">
+        <div className="section-heading"><h2>即将续费 / 到期</h2><Link className="text-link" href="/subscriptions">管理订阅 <ArrowUpRight size={14} /></Link></div>
+        {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.priceMinor === null || !item.currency ? "价格未知" : billingMoney(minorToCost(item.priceMinor), item.currency)}</span></div>)}
+      </section>}
+      {data.usage ? <UsageOverview usage={data.usage} resources={resources} /> : !error && <div className="empty" role="status">正在读取总览…</div>}
+    </div>
     {message && <button className="toast" onClick={() => setMessage("")}>{message}</button>}
   </ClientPage>;
 }

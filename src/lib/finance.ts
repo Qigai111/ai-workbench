@@ -1,0 +1,55 @@
+import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
+
+export const cashKinds = { subscription: "订阅扣款", topup: "钱包充值", refund: "退款", other: "其他付款" } as const;
+export type CashKind = keyof typeof cashKinds;
+export const MAX_MINOR = 100_000_000;
+export const minorToCost = (amount: number) => amount * (SUB2API_MONEY_SCALE / 100);
+export function currencyCode(value: string | null | undefined) {
+  const code = value?.trim().toUpperCase();
+  return code && /^[A-Z]{3}$/.test(code) ? code : null;
+}
+
+const money = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export function billingMoney(amount: number | null, currency: string): string {
+  if (amount === null) return "未知";
+  const value = amount / SUB2API_MONEY_SCALE;
+  return `${currency} ${value > 0 && value < 0.01 ? "< 0.01" : value < 0 && value > -0.01 ? "> -0.01" : money.format(value)}`;
+}
+
+export function parseMinor(value: string): number {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error("金额最多保留两位小数");
+  const [whole, decimal = ""] = value.split(".");
+  const amount = Number(whole) * 100 + Number(decimal.padEnd(2, "0"));
+  if (!Number.isSafeInteger(amount) || amount > MAX_MINOR) throw new Error("金额超出范围");
+  return amount;
+}
+
+export interface CashEntry { id: number; paidOn: string; title: string; kind: CashKind; currency: string; amountMinor: number; }
+export interface Budget { currency: string; limitMinor: number; }
+export interface CostRow { key: string; title: string; kind: "api" | "subscription"; currency: string | null; amount: number | null; gap: string; dates: string[]; }
+export interface BillCurrency {
+  currency: string; api: number | null; subscriptions: number | null; cost: number | null; cash: number | null;
+  budgetMinor: number | null; remaining: number | null; state: "unset" | "unknown" | "ok" | "near" | "limit" | "over";
+  partial: boolean;
+}
+export interface MonthBill {
+  month: string; today: string; start: string; end: string; rows: CostRow[]; currencies: BillCurrency[]; cash: CashEntry[];
+}
+
+export function summarizeBill(rows: CostRow[], cash: CashEntry[], budgets: Budget[]): BillCurrency[] {
+  const codes = new Set([...rows.flatMap(({ currency }) => currency ? [currency] : []), ...cash.map((entry) => entry.currency), ...budgets.map((budget) => budget.currency)]);
+  const sum = (values: number[]) => values.length ? values.reduce((a, b) => a + b, 0) : null;
+  return [...codes].sort().map((currency) => {
+    const current = rows.filter((row) => row.currency === currency);
+    const partial = rows.some((row) => (row.currency === currency || row.currency === null) && row.gap !== "");
+    const amountFor = (kind: CostRow["kind"]) => sum(current.flatMap((row) => row.kind === kind && row.amount !== null ? [row.amount] : []));
+    const api = amountFor("api"), subscriptions = amountFor("subscription");
+    const cost = sum([api, subscriptions].filter((value) => value !== null));
+    const paid = sum(cash.filter((entry) => entry.currency === currency).map((entry) => minorToCost(entry.amountMinor) * (entry.kind === "refund" ? -1 : 1)));
+    const budgetMinor = budgets.find((budget) => budget.currency === currency)?.limitMinor ?? null;
+    const limit = budgetMinor === null ? null : minorToCost(budgetMinor);
+    const remaining = limit === null || cost === null || partial ? null : limit - cost;
+    const state = limit === null ? "unset" : cost === null ? "unknown" : cost > limit ? "over" : partial ? "unknown" : cost === limit ? "limit" : cost >= limit * 0.8 ? "near" : "ok";
+    return { currency, api, subscriptions, cost, cash: paid, budgetMinor, remaining, state, partial };
+  });
+}

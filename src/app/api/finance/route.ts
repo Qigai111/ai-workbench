@@ -1,0 +1,42 @@
+import { z } from "zod";
+import { readMonthBill, removeCashEntry, saveCashEntry, setMonthlyBudget } from "@/db/finance";
+import { withWorkspace } from "@/lib/auth";
+import { readAuthBody } from "@/lib/auth-body";
+import { MAX_MINOR } from "@/lib/finance";
+import { todayInTimezone } from "@/lib/time";
+import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
+import { assertSameOrigin, isCalendarDate } from "@/lib/validation";
+
+const id = z.number().int().positive();
+const code = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/);
+const amount = z.number().int().positive().max(MAX_MINOR);
+const monthSchema = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/);
+const command = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("budget"), month: monthSchema, currency: code, limitMinor: amount.nullable() }),
+  z.strictObject({ action: z.literal("removeCash"), id }),
+  z.strictObject({ action: z.literal("cash"), id: id.optional(), paidOn: z.string().refine(isCalendarDate),
+    title: z.string().trim().min(1).max(100), kind: z.enum(["subscription", "topup", "refund", "other"]), currency: code, amountMinor: amount }),
+]);
+const today = () => todayInTimezone(ANALYTICS_TIMEZONE);
+
+export const GET = withWorkspace((request) => {
+  const date = today();
+  const month = new URL(request.url).searchParams.get("month") ?? date.slice(0, 7);
+  if (!monthSchema.safeParse(month).success || month > date.slice(0, 7)) return Response.json({ error: "月份无效" }, { status: 400 });
+  return Response.json(readMonthBill(month, date));
+});
+
+export const POST = withWorkspace(async (request) => {
+  try { assertSameOrigin(request); } catch { return Response.json({ error: "请求来源无效" }, { status: 403 }); }
+  const input = command.safeParse(await readAuthBody(request).catch(() => null));
+  if (!input.success) return Response.json({ error: "请检查日期、币种和金额" }, { status: 400 });
+  const data = input.data;
+  if (data.action === "budget") {
+    if (data.month > today().slice(0, 7)) return Response.json({ error: "请选择当前或历史月份" }, { status: 400 });
+    setMonthlyBudget(data.month, data.currency, data.limitMinor);
+  } else if (data.action === "cash") {
+    if (data.paidOn < "1000-01-01" || data.paidOn > today()) return Response.json({ error: "请填写实际付款日期" }, { status: 400 });
+    if (!saveCashEntry(data, data.id)) return Response.json({ error: "付款记录不存在" }, { status: 404 });
+  } else if (!removeCashEntry(data.id)) return Response.json({ error: "付款记录不存在" }, { status: 404 });
+  return Response.json({ ok: true });
+});

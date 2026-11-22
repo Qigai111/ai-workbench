@@ -1,4 +1,4 @@
-export async function readAuthBody(request: Request): Promise<unknown> {
+export async function readAuthBody(request: Request, maxBytes = 4096): Promise<unknown> {
   const reader = request.body?.getReader();
   if (!reader) throw new Error("缺少请求内容");
   const chunks: Uint8Array[] = [];
@@ -8,7 +8,7 @@ export async function readAuthBody(request: Request): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 4096) {
+      if (size > maxBytes) {
         void reader.cancel().catch(() => {});
         throw new Error("请求过大");
       }

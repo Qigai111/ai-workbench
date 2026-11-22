@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { adapterNames } from "@/lib/types";
+import { MAX_MINOR } from "@/lib/finance";
 
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const date = new Date(`${value}T00:00:00Z`);
@@ -9,8 +10,6 @@ const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
 export function isCalendarDate(value: string): boolean {
   return calendarDate.safeParse(value).success;
 }
-
-const clockTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 
 const accountBase = z.object({
   name: z.string().trim().min(1).max(100),
@@ -39,9 +38,10 @@ export function assertCodexAccount(input: { kind?: string; credential?: string; 
 
 const subscriptionBase = z.object({
   accountId: z.number().int().positive().nullable().optional(),
+  includedAccountId: z.number().int().positive().nullable().optional(),
   name: z.string().trim().min(1).max(100),
-  priceMinor: z.number().int().nonnegative().nullable(),
-  currency: z.string().trim().min(1).max(8),
+  priceMinor: z.number().int().nonnegative().max(MAX_MINOR).nullable(),
+  currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/).or(z.literal("")),
   billingCycle: z.enum(["monthly", "yearly", "custom"]),
   renewDate: calendarDate.nullable().optional(),
   autoRenew: z.boolean(),
@@ -51,32 +51,14 @@ const subscriptionBase = z.object({
 
 export const subscriptionSchema = subscriptionBase.extend({
   priceMinor: subscriptionBase.shape.priceMinor.default(null),
-  currency: subscriptionBase.shape.currency.default("USD"),
-  billingCycle: subscriptionBase.shape.billingCycle.default("monthly"),
+  currency: subscriptionBase.shape.currency.default(""),
+  billingCycle: subscriptionBase.shape.billingCycle.default("custom"),
   autoRenew: subscriptionBase.shape.autoRenew.default(true),
   manualUsed: subscriptionBase.shape.manualUsed.default(""),
   notes: subscriptionBase.shape.notes.default(""),
 });
 
 export const subscriptionPatchSchema = subscriptionBase.partial();
-
-const taskBase = z.object({
-  title: z.string().trim().min(1).max(200),
-  type: z.enum(["deadline", "weekly"]),
-  dueDate: calendarDate.nullable().optional(),
-  dueTime: clockTime.nullable().optional(),
-  weekdays: z.array(z.number().int().min(1).max(7)).max(7),
-  priority: z.number().int().min(1).max(3),
-  notes: z.string().max(2000),
-});
-
-export const taskSchema = taskBase.extend({
-  weekdays: taskBase.shape.weekdays.default([]),
-  priority: taskBase.shape.priority.default(2),
-  notes: taskBase.shape.notes.default(""),
-});
-
-export const taskPatchSchema = taskBase.partial();
 
 export function safeUrl(value: string | null | undefined): string | null {
   if (!value) return null;
