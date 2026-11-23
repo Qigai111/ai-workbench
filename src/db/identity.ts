@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { dataRoot } from "@/lib/paths";
 import { isNewPasswordLengthValid, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
+import { quotaReportSchema, type ConnectorMode, type ConnectorState, type QuotaReport } from "@/lib/codex-connector";
 
 const dummySalt = randomBytes(16);
 const dummyHash = randomBytes(64);
@@ -114,6 +115,7 @@ export async function setLogin(username: string, password: string, reset = false
       const result = db.prepare("UPDATE users SET salt = ?, password_hash = ? WHERE username = ?").run(salt.toString("hex"), hash.toString("hex"), username);
       if (!result.changes) throw new Error("找不到用户");
       db.prepare("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
+      db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(`user:${username}`);
     } else {
       if (db.prepare("SELECT 1 FROM users WHERE username = ?").get(username)) throw new Error("用户名已存在");
@@ -130,6 +132,44 @@ export async function setLogin(username: string, password: string, reset = false
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
+}
+
+export function readCodexConnectors(userId: number): ConnectorState[] {
+  const rows = identity().prepare("SELECT mode, expires_at, report_json FROM codex_connectors WHERE user_id = ?").all(userId);
+  return (["mock", "local"] as const).map((mode) => {
+    const row = rows.find((item) => item.mode === mode);
+    return {
+      mode,
+      expiresAt: typeof row?.expires_at === "number" ? new Date(row.expires_at).toISOString() : null,
+      report: typeof row?.report_json === "string" ? quotaReportSchema.parse(JSON.parse(row.report_json)) : null,
+    };
+  });
+}
+
+export function issueCodexConnector(userId: number, mode: ConnectorMode) {
+  const token = `aiw_quota_${randomBytes(32).toString("base64url")}`;
+  const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  identity().prepare(`INSERT INTO codex_connectors (user_id, mode, token_hash, expires_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, mode) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at`)
+    .run(userId, mode, hashToken(token), expiresAt);
+  return { token, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+export function revokeCodexConnector(userId: number, mode: ConnectorMode) {
+  identity().prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ? AND mode = ?").run(userId, mode);
+}
+
+export function recordCodexReport(token: string, report: QuotaReport, now: number) {
+  const db = identity();
+  const hash = hashToken(token);
+  const updated = db.prepare(`UPDATE codex_connectors SET event_id = ?, sampled_at = ?, report_json = ?
+    WHERE token_hash = ? AND expires_at > ? AND mode = ?
+    AND (sampled_at IS NULL OR (sampled_at < ? AND event_id <> ?))`)
+    .run(report.eventId, report.sampledAt, JSON.stringify(report), hash, now, report.mode, report.sampledAt, report.eventId);
+  if (updated.changes) return "stored";
+  const active = db.prepare("SELECT 1 FROM codex_connectors WHERE token_hash = ? AND expires_at > ? AND mode = ?")
+    .get(hash, now, report.mode);
+  return active ? "ignored" : "unauthorized";
 }
 
 const validToken = (token: string | undefined): token is string => typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token);
@@ -196,6 +236,7 @@ export async function changeCredentials(token: string | undefined, input: { user
     }
     db.prepare("UPDATE users SET username = ?, salt = ?, password_hash = ? WHERE id = ?").run(username, salt.toString("hex"), digest.toString("hex"), session.id);
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(session.id);
+    db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("DELETE FROM login_limits WHERE bucket IN (?, ?)").run(`user:${session.username}`, `user:${username}`);
     db.exec("COMMIT");
     return "ok";

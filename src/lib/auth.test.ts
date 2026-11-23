@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,8 @@ import { GET as library, POST as editLibrary } from "@/app/api/library/route";
 import { GET as usage } from "@/app/api/usage-analytics/route";
 import { GET as teamUsage } from "@/app/api/team-usage/route";
 import { GET as syncRequest } from "@/app/api/sync-requests/[id]/route";
+import { GET as connectorState, POST as manageConnector } from "@/app/api/codex-connector/route";
+import { POST as postQuota } from "@/app/api/codex-connector/snapshots/route";
 import { closeDb, getDb } from "@/db/client";
 import { closeIdentity, sessionUser, setLogin, updateTeamAlias } from "@/db/identity";
 import { createAccount, createSubscription, listSubscriptions, queueSyncRequest, updateSettings, updateSubscription } from "@/db/repositories";
@@ -21,6 +23,7 @@ import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, shiftUsageDate, usageRange } from "@/lib/usage-analytics";
 import { inWorkspace } from "@/lib/workspace";
 import { GET as profile, PATCH as editProfile } from "@/app/api/profile/route";
+import { freshnessMs, quotaIsStale, reportPath, type QuotaReport } from "@/lib/codex-connector";
 
 const origin = "http://127.0.0.1:3100";
 const password = "fixture-only-password";
@@ -288,7 +291,7 @@ it("preserves an existing session and distinguishes legacy unset prices from exp
   const token = (await cookieFor("owner")).split("=")[1];
   closeIdentity();
   const oldIdentity = new DatabaseSync(join(directory, "identity.db"));
-  oldIdentity.exec("DROP INDEX users_team_alias; ALTER TABLE users DROP COLUMN team_alias; DROP TABLE _identity_migrations;");
+  oldIdentity.exec("DROP TABLE codex_connectors; DROP INDEX users_team_alias; ALTER TABLE users DROP COLUMN team_alias; DROP TABLE _identity_migrations;");
   oldIdentity.close();
   expect(sessionUser(token)).toEqual({ id: 1, username: "owner", teamAlias: "" });
 
@@ -311,4 +314,59 @@ it("limits repeated login failures before performing another password check", as
   }))));
   expect(attempts.map((response) => response.status).sort()).toEqual([...Array(8).fill(401), 429]);
   expect(attempts.every((response) => !response.headers.has("set-cookie"))).toBe(true);
+});
+
+it("isolates Codex snapshots by member and mode and rejects revoked, expired and rotated report tokens", async () => {
+  vi.setSystemTime(new Date("2026-11-23T12:00:00Z"));
+  vi.stubEnv("AIW_CODEX_CONNECTOR_ENABLED", "false");
+  await setLogin("owner", password);
+  await setLogin("guest", password);
+  const [owner, guest] = await Promise.all([cookieFor("owner"), cookieFor("guest")]);
+  const path = "/api/codex-connector";
+  const manage = (cookie: string, body: object, callerOrigin?: string) => manageConnector(request(path, { method: "POST", cookie, body, origin: callerOrigin }));
+  const read = (cookie: string) => connectorState(request(path, { cookie }));
+  const report: QuotaReport = { version: 1, mode: "mock", eventId: randomUUID(), sampledAt: new Date().toISOString(),
+    quota: { plan: "plus", limits: [{ id: "codex", primary: { usedPercent: 24, durationMinutes: 300, resetAt: null }, secondary: null }], credits: null },
+  };
+  const upload = (token: string, body: object, cookie = "") => postQuota(new Request(origin + reportPath, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", cookie }, body: JSON.stringify(body),
+  }));
+  const mint = { action: "issue", mode: "mock" };
+  expect((await read("")).status).toBe(401);
+  expect((await manage(owner, mint)).status).toBe(403);
+  expect((await upload("unused", report)).status).toBe(404);
+  vi.stubEnv("AIW_CODEX_CONNECTOR_ENABLED", "true");
+  expect((await manage(owner, mint, "https://fixture.test")).status).toBe(403);
+  expect((await manage(guest, { ...mint, userId: 1 })).status).toBe(400);
+  const provision = await manage(owner, mint);
+  expect(provision.status).toBe(201);
+  expect(provision.headers.get("cache-control")).toBe("private, no-store");
+  const { token } = await provision.json();
+  expect((await upload("", report, owner)).status).toBe(401);
+  expect((await upload(token, { ...report, mode: "local" })).status).toBe(401);
+  expect((await upload(token, { ...report, quota: { ...report.quota, email: "fixture@example.test" } })).status).toBe(400);
+  expect((await upload(token, { ...report, sampledAt: new Date(Date.now() + 600_000).toISOString() })).status).toBe(400);
+  expect((await upload(token, report, guest)).status).toBe(201);
+  expect((await upload(token, report)).status).toBe(200);
+  expect((await upload(token, { ...report, eventId: randomUUID(), sampledAt: new Date(Date.now() - 1000).toISOString() })).status).toBe(200);
+  expect(await (await read(guest)).json()).toMatchObject({ connectors: [{ report: null }, { report: null }] });
+  const ownerState = await read(owner);
+  expect(await ownerState.clone().json()).toMatchObject({ connectors: [{ report }, { report: null }] });
+  expect(await ownerState.text()).not.toContain(token);
+  const rotated = (await (await manage(owner, mint)).json()).token;
+  expect((await upload(token, report)).status).toBe(401);
+  expect((await manage(guest, { action: "revoke", mode: "mock" })).status).toBe(200);
+  expect((await upload(rotated, report)).status).toBe(200);
+  expect((await manage(owner, { action: "revoke", mode: "mock" })).status).toBe(200);
+  expect((await upload(rotated, report)).status).toBe(401);
+  expect(await (await read(owner)).json()).toMatchObject({ connectors: [{ expiresAt: null, report }, { report: null }] });
+
+  const resetToken = (await (await manage(owner, mint)).json()).token;
+  await setLogin("owner", "fixture-reset-password", true);
+  expect((await upload(resetToken, report)).status).toBe(401);
+  const expiring = (await (await manage(await cookieFor("owner", "fixture-reset-password"), mint)).json()).token;
+  vi.setSystemTime(Date.now() + 31 * freshnessMs);
+  expect((await upload(expiring, { ...report, sampledAt: new Date().toISOString() })).status).toBe(401);
+  expect(quotaIsStale(report.sampledAt, Date.parse(report.sampledAt) + freshnessMs)).toBe(true);
+  expect(quotaIsStale(report.sampledAt, Date.parse(report.sampledAt) + 60_000, report.sampledAt)).toBe(true);
 });

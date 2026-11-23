@@ -75,9 +75,10 @@ export default function AiPage() {
   const relayAccounts = accounts.data.accounts.filter((account) => account.kind === "relay");
   const addAccount = () => { setEditingAccount(null); setAccountForm(initialAccount); setModal(true); };
   return <ClientPage>
-    <div className="topbar"><h1>AI 账户</h1><div className="topbar-actions">
+    <div className="topbar"><h1>AI 账户</h1><div className="topbar-actions account-topbar-actions">
       <Link className="button" href="/ai/usage"><ChartNoAxesColumnIncreasing size={15} aria-hidden="true" />用量分析</Link>
       <Link className="button" href="/subscriptions">订阅</Link>
+      <Link className="button" href="/ai/codex-connector">Codex 本机同步</Link>
       <button className="icon-button" onClick={() => void accounts.refresh()} aria-label="刷新列表" title="刷新列表"><RefreshCw size={16} /></button>
       <button className="button primary" onClick={addAccount}><Plus size={15} />添加账户</button>
     </div></div>

@@ -10,6 +10,7 @@
     "worker": "node --env-file-if-exists=.env.local --import=tsx worker/index.ts",
     "user": "node --env-file-if-exists=.env.local --import=tsx scripts/user.ts",
     "codex": "node --env-file-if-exists=.env.local --import=tsx scripts/codex.ts",
+    "codex-connector": "node --import=tsx scripts/codex-connector.ts",
     "dev:all": "bash scripts/dev.sh",
     "type-check": "tsc --noEmit",
     "lint": "eslint .",
@@ -28,6 +29,7 @@
     "zod": "^4.1.12"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^24.10.0",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",

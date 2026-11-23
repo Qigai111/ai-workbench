@@ -72,6 +72,8 @@ Sub2API 同步只调用 `GET /v1/usage` 读取站点已有的用量记录。多�
 
 ### ChatGPT · Codex
 
+成员自己的 Plus 可以试用本机 MCP 同步，额度快照仅本人可见。安装、模拟上报和桌面排程的步骤见 [Codex 本机额度同步试点](docs/codex-connector.md)。
+
 1. 在运行 Worker 的机器上[安装官方 Codex CLI](https://developers.openai.com/codex/cli)，确认运行工作台的系统用户可以执行 `codex --version`。如果 systemd 的 `PATH` 找不到它，在 `.env.local` 设置 `AIW_CODEX_BIN` 为可执行文件的绝对路径，并重启 Worker。
 2. 打开「账户 → 添加账户」，选择 **ChatGPT · Codex**，填写显示名称。保存后展开「明细与管理」，查看带账户编号的授权命令。
 3. 用运行 Worker 的系统用户，在服务器项目目录执行命令。例如工作台用户 `owner`、账户编号 `4` 使用 `npm run codex -- login owner 4`。按终端提示，在浏览器登录自己的 ChatGPT 账户并确认设备授权。必要时先在 ChatGPT 安全设置启用设备代码登录。
