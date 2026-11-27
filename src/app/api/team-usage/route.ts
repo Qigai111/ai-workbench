@@ -26,7 +26,7 @@ export async function GET(request: Request) {
   const periodDays = usageDates(start, end).length;
   const users = listWorkspaceUsers().map(({ id, teamAlias }) => inWorkspace(id, () => ({
     label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
-    ...readTeamUsage(start, end, periodDays),
+    ...readTeamUsage(start, end),
   })));
 
   const coverage = new Map<string, boolean>();

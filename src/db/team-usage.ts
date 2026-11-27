@@ -19,7 +19,7 @@ function groupPlans(rows: CostRow[]) {
   return groups;
 }
 
-export function readTeamUsage(start: string, end: string, periodDays: number): TeamUsageSummary {
+export function readTeamUsage(start: string, end: string): TeamUsageSummary {
   const database = getDb();
   const totals = database.prepare(`
     SELECT SUM(requests) AS requests,
@@ -33,6 +33,11 @@ export function readTeamUsage(start: string, end: string, periodDays: number): T
   let unpricedApiRows = 0;
   let partialRequests = false, partialTokens = false;
   const reportedDays = new Map<number, Set<string>>();
+  const dates = usageDates(start, end);
+  const accounts = database.prepare(`SELECT id, date(created_at, '+8 hours') AS created_on, date(archived_at, '+8 hours') AS archived_on FROM accounts
+    WHERE adapter = 'sub2api' AND date(created_at, '+8 hours') <= ?
+      AND (archived_at IS NULL OR date(archived_at, '+8 hours') >= ?)`)
+    .all(end, start);
   const apiByCurrency = new Map<string, { amount: number | null; days: Set<string>; missing: number }>();
   for (const row of database.prepare(`SELECT account_id, usage_date, currency, actual_cost, requests, total_tokens FROM usage_daily_sub2api
     WHERE usage_date BETWEEN ? AND ?`).iterate(start, end)) {
@@ -57,16 +62,11 @@ export function readTeamUsage(start: string, end: string, periodDays: number): T
     }
     apiByCurrency.set(currency, group);
   }
-  const dates = usageDates(start, end);
-  const accounts = database.prepare(`SELECT id, date(archived_at, '+8 hours') AS archived_on FROM accounts
-    WHERE adapter = 'sub2api' AND date(created_at, '+8 hours') <= ?
-      AND (archived_at IS NULL OR date(archived_at, '+8 hours') >= ?)`)
-    .all(end, start);
   let missingApiDay = false;
   for (const account of accounts) {
     const id = Number(account.id);
     for (const date of dates) {
-      if (account.archived_on && date > String(account.archived_on)) continue;
+      if (date < String(account.created_on) || (account.archived_on && date > String(account.archived_on))) continue;
       if (reportedDays.get(id)?.has(date)) continue;
       partialRequests = true;
       partialTokens = true;
@@ -94,8 +94,8 @@ export function readTeamUsage(start: string, end: string, periodDays: number): T
   });
   return {
     unpricedApiRows,
-    partialRequests: partialRequests || Number(totals.request_days) < periodDays,
-    partialTokens: partialTokens || Number(totals.token_days) < periodDays,
+    partialRequests,
+    partialTokens,
     ...(unknownPlanCurrency ? { unknownPlanCurrency } : {}),
     requests: totals.requests == null ? null : Number(totals.requests),
     requestDays: Number(totals.request_days),

@@ -80,7 +80,7 @@ it("reports a bundled API account's usage while counting only its confirmed subs
   const day = "2026-11-01";
   createSubscription({ ...plan, includedAccountId: account.id });
   saveUsageScan(account.id, [{ date: day, requests: 3, tokens: 100, currency: "USD", actualCost: cost(150) }], day, new Date().toISOString());
-  expect(readTeamUsage(day, day, 1)).toMatchObject({ requests: 3, tokens: 100,
+  expect(readTeamUsage(day, day)).toMatchObject({ requests: 3, tokens: 100,
     costs: [{ currency: "USD", apiCost: null, knownTotal: cost(100), isPartial: false }] });
 });
 
@@ -89,6 +89,15 @@ it("marks team totals partial when one account has no daily row", () => {
   createAccount({ name: "Missing", kind: "relay", adapter: "sub2api" });
   const day = "2026-11-01";
   saveUsageScan(active.id, [{ date: day, requests: 0, tokens: 0, actualCost: 0, currency: "USD" }], day, new Date().toISOString());
-  expect(readTeamUsage(day, day, 1)).toMatchObject({ requests: 0, tokens: 0, partialRequests: true, partialTokens: true,
+  expect(readTeamUsage(day, day)).toMatchObject({ requests: 0, tokens: 0, partialRequests: true, partialTokens: true,
     costs: [{ currency: "USD", knownTotal: 0, isPartial: true }] });
+});
+
+it("does not treat dates before an account existed as missing usage", () => {
+  const day = "2026-11-02";
+  vi.setSystemTime(new Date(`${day}T12:00:00.000Z`));
+  const account = createAccount({ name: "Created midweek", kind: "relay", adapter: "sub2api" });
+  saveUsageScan(account.id, [{ date: day, requests: 2, tokens: 10, actualCost: 0, currency: "USD" }], day, new Date().toISOString());
+  expect(readTeamUsage("2026-11-01", day)).toMatchObject({ partialRequests: false, partialTokens: false, requests: 2, tokens: 10,
+    costs: [{ currency: "USD", isPartial: false }] });
 });
