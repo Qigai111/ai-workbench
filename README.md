@@ -72,7 +72,7 @@ Sub2API 同步只调用 `GET /v1/usage` 读取站点已有的用量记录。多�
 
 ### ChatGPT · Codex
 
-成员自己的 Plus 可以试用本机 MCP 同步，额度快照仅本人可见。安装、模拟上报和桌面排程的步骤见 [Codex 本机额度同步试点](docs/codex-connector.md)。
+成员自己的 Plus 可以试用 Windows 本机 MCP 同步，额度快照仅本人可见。登录 Workbench 后打开「AI 账户 → Codex 本机同步」，下载 Windows PowerShell 配置程序，检查连接与 Plus 登录后会提示输入上传密钥。配置向导可生成适用于 Windows 本机 SSH 隧道的命令。详细步骤见 [Codex 本机额度同步试点](docs/codex-connector.md)。
 
 1. 在运行 Worker 的机器上[安装官方 Codex CLI](https://developers.openai.com/codex/cli)，确认运行工作台的系统用户可以执行 `codex --version`。如果 systemd 的 `PATH` 找不到它，在 `.env.local` 设置 `AIW_CODEX_BIN` 为可执行文件的绝对路径，并重启 Worker。
 2. 打开「账户 → 添加账户」，选择 **ChatGPT · Codex**，填写显示名称。保存后展开「明细与管理」，查看带账户编号的授权命令。
@@ -148,6 +148,8 @@ npm run user -- reset alice
 | `backups/` | SQLite 备份 |
 
 在项目目录运行 `./scripts/backup.sh` 可备份登录库和各工作区。脚本按库保留最近 14 份备份。`./scripts/restore.sh /绝对路径/workbench-backup.db` 用于恢复默认路径下的首个工作区。迁移或恢复时应一并安全保存 `.env.local` 中的 `AIW_MASTER_KEY`，数据库中的 API 凭据需要原主密钥才能解密。
+
+登录后可在「设置 → 高级与系统设置」手动备份自己的工作区。新手动备份位于该工作区备份目录的 `manual/`，单独保留最近 14 份，文件权限为 `0600`。同页的「查看配置模板」提供仓库内的 `.env.example`。
 
 默认由 `.gitignore` 排除 `.env.local`、`data/` 和 `backups/`。
 

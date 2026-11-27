@@ -31,11 +31,19 @@ export function readTeamUsage(start: string, end: string, periodDays: number): T
   const { rows: planRows, included } = readSubscriptionCosts(start, end);
   const unknownPlanCurrency = planRows.filter((row) => row.currency === null).length;
   let unpricedApiRows = 0;
+  let partialRequests = false, partialTokens = false;
+  const reportedDays = new Map<number, Set<string>>();
   const apiByCurrency = new Map<string, { amount: number | null; days: Set<string>; missing: number }>();
-  for (const row of database.prepare(`SELECT account_id, usage_date, currency, actual_cost FROM usage_daily_sub2api
+  for (const row of database.prepare(`SELECT account_id, usage_date, currency, actual_cost, requests, total_tokens FROM usage_daily_sub2api
     WHERE usage_date BETWEEN ? AND ?`).iterate(start, end)) {
     const date = String(row.usage_date);
-    if (included.get(Number(row.account_id))?.has(date)) continue;
+    const id = Number(row.account_id);
+    const reported = reportedDays.get(id) ?? new Set<string>();
+    reported.add(date);
+    reportedDays.set(id, reported);
+    if (row.requests === null) partialRequests = true;
+    if (row.total_tokens === null) partialTokens = true;
+    if (included.get(id)?.has(date)) continue;
     const currency = currencyCode(row.currency as string | null);
     if (!currency) {
       unpricedApiRows++;
@@ -50,11 +58,21 @@ export function readTeamUsage(start: string, end: string, periodDays: number): T
     apiByCurrency.set(currency, group);
   }
   const dates = usageDates(start, end);
-  const hasSeparateApi = database.prepare(`SELECT id, date(archived_at, '+8 hours') AS archived_on FROM accounts
+  const accounts = database.prepare(`SELECT id, date(archived_at, '+8 hours') AS archived_on FROM accounts
     WHERE adapter = 'sub2api' AND date(created_at, '+8 hours') <= ?
       AND (archived_at IS NULL OR date(archived_at, '+8 hours') >= ?)`)
-    .all(end, start).some((account) => dates.some((date) =>
-      (!account.archived_on || date <= String(account.archived_on)) && !included.get(Number(account.id))?.has(date)));
+    .all(end, start);
+  let missingApiDay = false;
+  for (const account of accounts) {
+    const id = Number(account.id);
+    for (const date of dates) {
+      if (account.archived_on && date > String(account.archived_on)) continue;
+      if (reportedDays.get(id)?.has(date)) continue;
+      partialRequests = true;
+      partialTokens = true;
+      if (!included.get(id)?.has(date)) missingApiDay = true;
+    }
+  }
   const plansByCurrency = groupPlans(planRows);
   const dailyByCurrency = groupPlans(readSubscriptionCosts(end, end).rows);
   const currencies = new Set([...apiByCurrency.keys(), ...plansByCurrency.keys()]);
@@ -71,11 +89,13 @@ export function readTeamUsage(start: string, end: string, periodDays: number): T
       subscriptionDailyAverage: dailyByCurrency.get(currency)?.amount ?? null,
       subscriptionCount: plan?.subscriptionCount ?? 0,
       knownTotal: apiCost === null && subscriptionCost === null ? null : (apiCost ?? 0) + (subscriptionCost ?? 0),
-      isPartial: unpricedApiRows > 0 || apiMissingRows > 0 || (hasSeparateApi && apiDays < periodDays) || unpricedSubscriptions > 0 || unknownPlanCurrency > 0,
+      isPartial: missingApiDay || unpricedApiRows > 0 || apiMissingRows > 0 || unpricedSubscriptions > 0 || unknownPlanCurrency > 0,
     };
   });
   return {
     unpricedApiRows,
+    partialRequests: partialRequests || Number(totals.request_days) < periodDays,
+    partialTokens: partialTokens || Number(totals.token_days) < periodDays,
     ...(unknownPlanCurrency ? { unknownPlanCurrency } : {}),
     requests: totals.requests == null ? null : Number(totals.requests),
     requestDays: Number(totals.request_days),

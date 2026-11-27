@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { withWorkspace } from "@/lib/auth";
 import { listAccounts, listSubscriptions } from "@/db/repositories";
 import { readMonthBill } from "@/db/finance";
+import { readCodexConnectors } from "@/db/identity";
+import { codexConnectorEnabled } from "@/lib/codex-connector";
+import { workspaceId } from "@/lib/workspace";
 import { listAnalyticsAccounts, readAnalyticsDays } from "@/db/usage-analytics";
 import { dateInTimezone, todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
@@ -19,5 +22,6 @@ export const GET = withWorkspace(() => {
     days: readAnalyticsDays(id, start, analyticsToday),
   })));
   return NextResponse.json({ today, timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", accounts, subscriptions: listSubscriptions(),
+    personalCodex: codexConnectorEnabled() ? { report: readCodexConnectors(workspaceId()).find(({ mode }) => mode === "local")?.report ?? null } : null,
     usage, bill: readMonthBill(analyticsToday.slice(0, 7), analyticsToday) });
 });

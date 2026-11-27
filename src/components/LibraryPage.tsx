@@ -23,8 +23,9 @@ export function LibraryPage({ mode }: { mode: LibraryMode }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const editing = editor === "new" ? null : editor;
-  const matches = query.data.scope === scope ? query.data.entries.filter((entry) => (!filter || entry.kind === filter) &&
-    [entry.title, entry.body, entry.tags, entry.author, entry.tool, entry.license, entry.url].join(" ").toLowerCase().includes(search.trim().toLowerCase())) : [];
+  const term = search.trim().toLowerCase();
+  const matches = query.data.entries.filter((entry) => (!filter || entry.kind === filter) && (!term ||
+    [entry.title, entry.body, entry.tags, entry.author, entry.tool, entry.version, entry.license, entry.url].join(" ").toLowerCase().includes(term)));
 
   function open(entry: LibraryEntry | "new") {
     setError("");
@@ -40,6 +41,7 @@ export function LibraryPage({ mode }: { mode: LibraryMode }) {
       await apiRequest("/api/library", { method: "POST", body: JSON.stringify(body) });
       setEditor(null);
       setMessage(success);
+      if (moveToMine) { setSearch(""); setFilter(""); }
       if (moveToMine && scope !== "mine") setScope("mine");
       else await query.refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "操作失败"); }
@@ -68,10 +70,12 @@ export function LibraryPage({ mode }: { mode: LibraryMode }) {
       <div className="filters" aria-label="可见范围">{(["team", "mine"] as const).map((value) => <button type="button" key={value} className={`filter${scope === value ? " active" : ""}`} aria-pressed={scope === value} onClick={() => { setScope(value); setError(""); }}>{value === "team" ? "团队公开" : "我的条目"}</button>)}</div>
       <div className="field library-search"><Search size={15} aria-hidden="true" /><input type="search" value={search} aria-label="搜索标题、内容或标签" placeholder="搜索标题、内容或标签" onChange={(event) => setSearch(event.target.value)} /></div>
       <div className="field"><select aria-label="筛选类型" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">全部类型</option>{Object.entries(kinds).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></div>
+      {(term || filter) && <button className="button small" onClick={() => { setSearch(""); setFilter(""); }}>清除筛选</button>}
     </div>
     {(query.error || (!editor && error)) && <p className="notice page-error" role="alert">{query.error || error}</p>}
     {message && <p className="library-feedback secondary" role="status">{message}</p>}
-    {!matches.length && !query.error && <p className="empty">{query.loading || query.data.scope !== scope ? "正在读取…" : search || filter ? "没有匹配的条目" : scope === "team" ? "暂无团队发布" : "你还没有条目"}</p>}
+    {!query.loading && !query.error && (term || filter) && <p className="library-feedback secondary" role="status">找到 {matches.length} 个条目</p>}
+    {!matches.length && !query.error && !(term || filter) && <p className="empty">{query.loading ? "正在读取…" : scope === "team" ? "暂无团队发布" : "你还没有条目"}</p>}
     <div className="library-grid">
       {matches.map((entry) => <article key={entry.id} className="library-entry" aria-label={entry.title}>
         <div className="library-meta"><span className="tag">{libraryKinds[entry.kind]}</span><span>{entry.author} · {formatDay.format(new Date(entry.publishedAt ?? entry.updatedAt))}</span>{scope === "mine" && <span className="tag">{entry.publishedAt ? "团队可见" : "私有"}</span>}</div>

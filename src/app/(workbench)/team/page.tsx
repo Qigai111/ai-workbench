@@ -20,17 +20,17 @@ function compare(a: number | null, b: number | null) {
   return b - a;
 }
 
-function UsageRanking({ users, metric, periodDays }: { users: TeamMember[]; metric: Metric; periodDays: number }) {
+function UsageRanking({ users, metric }: { users: TeamMember[]; metric: Metric }) {
   const ranked = [...users].sort((a, b) => compare(a[metric], b[metric]) || a.label.localeCompare(b.label));
   if (!ranked.some((member) => member[metric] !== null)) return <p className="empty">本周期暂无已报告用量</p>;
   return <ol className={styles.ranking} role="list">{ranked.map((member, index) => {
     const value = member[metric];
-    const days = metric === "requests" ? member.requestDays : member.tokenDays;
+    const partial = metric === "requests" ? member.partialRequests : member.partialTokens;
     return <li className={styles.row} key={member.label}>
       <span className={styles.rank} aria-hidden="true">{value !== null ? index + 1 : "—"}</span>
       <span className={styles.name}>{member.label}</span>
       <span className={styles.rankingValue}>{value === null ? "未报告" : formatUsageCount(value)}
-        {value !== null && days < periodDays && <small>部分用量</small>}
+        {value !== null && partial && <small>部分用量</small>}
       </span>
     </li>;
   })}</ol>;
@@ -102,7 +102,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
       <div className={styles.sectionHeader}><h2 id="usage-ranking-heading">{label}用量榜</h2>
         <div className="filters" role="group" aria-label="用量排行指标">{([["tokens", "Tokens"], ["requests", "请求数"]] as const).map(([key, name]) => <button key={key} type="button" className={`filter${metric === key ? " active" : ""}`} aria-pressed={metric === key} onClick={() => setMetric(key)}>{name}</button>)}</div>
       </div>
-      <UsageRanking users={data.users} metric={metric} periodDays={data.periodDays} />
+      <UsageRanking users={data.users} metric={metric} />
     </section>
   </>;
 }

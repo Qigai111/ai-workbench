@@ -9,6 +9,7 @@ import { shiftUsageDate } from "@/lib/usage-analytics";
 import type { Account, Subscription } from "@/lib/types";
 
 interface Summary {
+  accounts: Pick<Account, "id" | "name" | "adapter">[];
   subscriptions: Subscription[];
   today: string;
   costs: { currency: string; amount: number | null }[];
@@ -16,8 +17,7 @@ interface Summary {
 }
 
 export default function SubscriptionsPage() {
-  const query = useApi<Summary>("/api/subscriptions?summary=1", { subscriptions: [], today: "", costs: [], incomplete: false });
-  const accounts = useApi<{ accounts: Account[] }>("/api/accounts", { accounts: [] });
+  const query = useApi<Summary>("/api/subscriptions?summary=1", { accounts: [], subscriptions: [], today: "", costs: [], incomplete: false });
   const [editor, setEditor] = useState<Subscription | "new" | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -70,7 +70,7 @@ export default function SubscriptionsPage() {
       <section className="panel"><div className="panel-header"><h2>订阅明细</h2><label className="check-label"><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />查看归档</label></div>
         {list.length ? <div className="table-wrap"><table><thead><tr><th>服务</th><th>费用 / 周期</th><th>续费或到期</th><th>额度记录</th><th>操作</th></tr></thead><tbody>
           {list.map((item) => {
-            const account = accounts.data.accounts.find((entry) => entry.id === item.accountId);
+            const account = query.data.accounts.find((entry) => entry.id === item.accountId);
             return <tr key={item.id}><td><strong>{item.name}</strong>{item.notes && <div className="secondary wrapping">{item.notes}</div>}</td>
               <td>{item.priceMinor === null || !item.currency ? "未知" : billingMoney(minorToCost(item.priceMinor), item.currency)} / {item.billingCycle === "monthly" ? "月" : item.billingCycle === "yearly" ? "年" : "自定义或未知"}</td>
               <td>{item.renewDate || "未知"}<div className="secondary">{item.autoRenew ? "自动续费" : "到期停止"}</div></td>
@@ -86,8 +86,8 @@ export default function SubscriptionsPage() {
       <div className="form-row"><label className="field">价格<input name="price" type="number" min="0" step="0.01" placeholder="留空表示未知" defaultValue={editing?.priceMinor == null ? "" : editing.priceMinor / 100} /></label><label className="field">币种<input name="currency" pattern="[A-Za-z]{3}" maxLength={3} placeholder="例如 CNY" defaultValue={editing?.currency} /></label></div>
       <div className="form-row"><div className="field"><label htmlFor="subscription-cycle">账期</label><select id="subscription-cycle" name="cycle" defaultValue={editing?.billingCycle ?? "custom"}><option value="custom">自定义或未知</option><option value="monthly">每月</option><option value="yearly">每年</option></select></div><label className="field">续费或到期日<input name="renew" type="date" defaultValue={editing?.renewDate ?? ""} /></label></div>
       <label className="check-label"><input name="autoRenew" type="checkbox" defaultChecked={editing?.autoRenew ?? true} />自动续费</label>
-      <div className="field"><label htmlFor="subscription-account">关联额度账户</label><select id="subscription-account" name="account" defaultValue={editing?.accountId ?? ""} disabled={!accounts.data.accounts.length}><option value="">不关联</option>{editing?.accountId && !accounts.data.accounts.some((account) => account.id === editing.accountId) && <option value={editing.accountId}>原关联账户</option>}{accounts.data.accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></div>
-      <div className="field"><label htmlFor="subscription-included">套餐已包含的 API 账户</label><select id="subscription-included" name="included" aria-describedby="subscription-included-hint" defaultValue={editing?.includedAccountId ?? ""} disabled={!accounts.data.accounts.length}><option value="">无</option>{editing?.includedAccountId && !accounts.data.accounts.some((account) => account.id === editing.includedAccountId) && <option value={editing.includedAccountId}>原关联账户</option>}{accounts.data.accounts.filter((account) => account.adapter === "sub2api").map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select><span className="secondary" id="subscription-included-hint">仅在此账户全部扣费已包含在套餐中时选择；月账单在对应日期只计套餐费用。</span></div>
+      <div className="field"><label htmlFor="subscription-account">关联额度账户</label><select id="subscription-account" name="account" defaultValue={editing?.accountId ?? ""} disabled={!query.data.accounts.length}><option value="">不关联</option>{editing?.accountId && !query.data.accounts.some((account) => account.id === editing.accountId) && <option value={editing.accountId}>原关联账户</option>}{query.data.accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></div>
+      <div className="field"><label htmlFor="subscription-included">套餐已包含的 API 账户</label><select id="subscription-included" name="included" aria-describedby="subscription-included-hint" defaultValue={editing?.includedAccountId ?? ""} disabled={!query.data.accounts.length}><option value="">无</option>{editing?.includedAccountId && !query.data.accounts.some((account) => account.id === editing.includedAccountId) && <option value={editing.includedAccountId}>原关联账户</option>}{query.data.accounts.filter((account) => account.adapter === "sub2api").map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select><span className="secondary" id="subscription-included-hint">仅在此账户全部扣费已包含在套餐中时选择；月账单在对应日期只计套餐费用。</span></div>
       <label className="field">手动用量<input name="usage" maxLength={200} defaultValue={editing?.manualUsed} /></label>
       <label className="field">备注<textarea name="notes" maxLength={2000} defaultValue={editing?.notes} /></label>
       {editing && <p className="secondary">费用和续费规则从保存当天生效，之前的记录保留。</p>}

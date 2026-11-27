@@ -83,3 +83,12 @@ it("reports a bundled API account's usage while counting only its confirmed subs
   expect(readTeamUsage(day, day, 1)).toMatchObject({ requests: 3, tokens: 100,
     costs: [{ currency: "USD", apiCost: null, knownTotal: cost(100), isPartial: false }] });
 });
+
+it("marks team totals partial when one account has no daily row", () => {
+  const active = createAccount({ name: "Reporting", kind: "relay", adapter: "sub2api" });
+  createAccount({ name: "Missing", kind: "relay", adapter: "sub2api" });
+  const day = "2026-11-01";
+  saveUsageScan(active.id, [{ date: day, requests: 0, tokens: 0, actualCost: 0, currency: "USD" }], day, new Date().toISOString());
+  expect(readTeamUsage(day, day, 1)).toMatchObject({ requests: 0, tokens: 0, partialRequests: true, partialTokens: true,
+    costs: [{ currency: "USD", knownTotal: 0, isPartial: true }] });
+});

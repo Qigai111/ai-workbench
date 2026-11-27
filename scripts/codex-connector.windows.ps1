@@ -1,0 +1,499 @@
+[CmdletBinding()]
+param(
+    [Parameter(Position = 0)]
+    [ValidateSet('setup', 'sync', 'mcp')]
+    [string] $Action = 'setup',
+
+    [Parameter(Position = 1)]
+    [ValidateSet('mock', 'local')]
+    [string] $Mode = 'local',
+
+    [Parameter(Position = 2)]
+    [string] $WorkbenchUrl,
+
+    [string] $CodexExe
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$script:ReportPath = '/api/codex-connector/snapshots'
+$script:TokenPattern = '^aiw_quota_[A-Za-z0-9_-]{43}$'
+$script:SkillText = @'
+---
+name: aiw-codex-quota
+description: Trigger a paired AI Workbench Codex quota sync interactively or from a Codex desktop scheduled task.
+---
+
+# AI Workbench Codex quota sync
+
+Call the `sync_codex_quota` tool on the configured `aiw-codex-quota` MCP server once with an empty argument object. The local connector reads and uploads the snapshot directly.
+
+Report only the receipt status and sample time, or the tool's short error. `stored` means Workbench accepted a new snapshot. `ignored` means the snapshot did not replace the displayed sample.
+
+If the tool is unavailable or requires approval, report that and stop. Never ask for credentials, inspect account files or browser data, substitute shell or browser commands, make network requests yourself, or infer quota numbers.
+'@
+
+function Get-Property($Object, [string] $Name) {
+    if ($null -eq $Object) { return $null }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -ne $property) { return ,$property.Value }
+    return $null
+}
+
+function Get-InstallDirectory {
+    if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { throw 'Windows LOCALAPPDATA is unavailable.' }
+    return Join-Path $env:LOCALAPPDATA 'AI Workbench\Codex Quota'
+}
+
+function Get-SettingsPath([string] $SelectedMode) {
+    return Join-Path (Get-InstallDirectory) "$SelectedMode.json"
+}
+
+function Write-ConnectorFile([string] $Path, [string] $Text, [bool] $Bom) {
+    $temporary = "$Path.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($temporary, $Text, [Text.UTF8Encoding]::new($Bom))
+        if ([IO.File]::Exists($Path)) {
+            [IO.File]::Replace($temporary, $Path, [System.Management.Automation.Language.NullString]::Value)
+        } else { [IO.File]::Move($temporary, $Path) }
+    } finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
+}
+
+function Protect-FileAcl([string] $Path) {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+        [IO.File]::SetUnixFileMode($Path, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute)
+        return
+    }
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & icacls.exe $Path '/inheritance:r' '/grant:r' "*${identity}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to restrict the connector directory to this Windows account.' }
+}
+
+function Get-CodexPath([string] $ExplicitPath) {
+    if ($ExplicitPath) {
+        if (-not [IO.Path]::IsPathRooted($ExplicitPath) -or [IO.Path]::GetFileName($ExplicitPath) -ne 'codex.exe' -or -not (Test-Path -LiteralPath $ExplicitPath -PathType Leaf)) {
+            throw '请填写官方 codex.exe 的完整路径。'
+        }
+        return $ExplicitPath
+    }
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    foreach ($commandName in @('codex.exe', 'codex')) {
+        $command = Get-Command $commandName -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($command -and $command.Source -and $command.Source.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) {
+            $candidates.Add($command.Source)
+        }
+    }
+
+    $userData = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+    $localData = $env:LOCALAPPDATA
+    if ($localData) {
+        $standalone = Join-Path $localData 'Programs\OpenAI\Codex\bin\codex.exe'
+        if (Test-Path -LiteralPath $standalone -PathType Leaf) { $candidates.Add($standalone) }
+        foreach ($pattern in @(
+            (Join-Path $localData 'OpenAI\Codex\bin\*\codex.exe'),
+            (Join-Path $localData 'OpenAI\Codex\bin\codex.exe'),
+            (Join-Path $userData 'packages\standalone\releases\*\bin\codex.exe')
+        )) {
+            Get-Item -Path $pattern -ErrorAction SilentlyContinue | ForEach-Object { $candidates.Add($_.FullName) }
+        }
+    }
+
+    $package = if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) { Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    if ($package -and $package.InstallLocation) {
+        foreach ($relative in @('app\resources\codex.exe', 'resources\codex.exe')) {
+            $candidate = Join-Path $package.InstallLocation $relative
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidates.Add($candidate) }
+        }
+    }
+
+    foreach ($candidate in $candidates | Select-Object -Unique) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    throw '找不到官方 Codex CLI。请在 Codex 官方文档安装 Windows CLI，然后重新运行此安装程序：https://developers.openai.com/codex/cli'
+}
+
+function Start-CodexAppServer([string] $CodexPath) {
+    $start = [System.Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $CodexPath
+    $start.Arguments = 'app-server --listen stdio://'
+    $start.WorkingDirectory = $HOME
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.EnvironmentVariables['HOME'] = $HOME
+    $start.EnvironmentVariables['USERPROFILE'] = $HOME
+    foreach ($name in @($start.EnvironmentVariables.Keys)) {
+        if ($name -notmatch '^(path|home|userprofile|username|userdomain|userdnsdomain|computername|sessionname|appdata|localappdata|systemroot|windir|systemdrive|comspec|temp|tmp|public|programfiles(\(x86\))?|commonprogramfiles(\(x86\))?|programdata|homedrive|homepath|os|number_of_processors|processor_architecture|processor_identifier|processor_level|processor_revision|pathext|codex_home|https?_proxy|all_proxy|no_proxy|ssl_cert_(file|dir)|codex_ca_certificate)$') {
+            $start.EnvironmentVariables.Remove($name)
+        }
+    }
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    if (-not $process.Start()) { throw '无法启动官方 Codex App Server。' }
+    $null = $process.BeginErrorReadLine()
+    return $process
+}
+
+function Send-Rpc([System.Diagnostics.Process] $Process, [object] $Message) {
+    $json = ConvertTo-Json -InputObject $Message -Compress -Depth 30
+    $Process.StandardInput.WriteLine($json)
+    $Process.StandardInput.Flush()
+}
+
+function Read-Rpc([System.Diagnostics.Process] $Process, [int] $ExpectedId, [DateTime] $Deadline) {
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($Process.HasExited) { throw '官方 Codex App Server 提前退出；请确认 Codex 已登录且没有使用 API Key。' }
+        $read = $Process.StandardOutput.ReadLineAsync()
+        $remaining = [int][Math]::Max(1, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        if (-not $read.Wait($remaining)) { throw '读取 Codex 官方额度超时；请检查网络和登录状态。' }
+        $line = $read.GetAwaiter().GetResult()
+        if ($null -eq $line) { throw '官方 Codex App Server 已关闭。' }
+        try { $response = ConvertFrom-Json -InputObject $line -ErrorAction Stop }
+        catch { continue }
+        if ((Get-Property $response 'id') -ne $ExpectedId) { continue }
+        if ($null -ne (Get-Property $response 'error')) { throw "官方 Codex 接口拒绝读取账户或额度（请求 $ExpectedId）；请确认已用 ChatGPT 登录。" }
+        return Get-Property $response 'result'
+    }
+    throw '读取 Codex 官方额度超时；请检查网络和登录状态。'
+}
+
+function Get-WorkbenchOrigin([string] $SiteUrl) {
+    $uri = $null
+    if (-not [Uri]::TryCreate($SiteUrl, [UriKind]::Absolute, [ref]$uri) -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -ne '/') {
+        throw '请填写 Workbench 根地址，不要加 /login 或其他路径。'
+    }
+    if ($uri.Scheme -ne 'https' -and -not ($uri.Scheme -eq 'http' -and $uri.Host -in @('localhost', '127.0.0.1', '[::1]'))) {
+        throw '请使用 Workbench 的 HTTPS 地址或这台电脑上的 SSH 隧道地址。'
+    }
+    return $uri.GetLeftPart([UriPartial]::Authority)
+}
+
+function Test-WorkbenchConnection([string] $Origin) {
+    try {
+        $health = Invoke-RestMethod -UseBasicParsing -Uri ($Origin + '/api/health') -TimeoutSec 8 -MaximumRedirection 0
+        if ($health.status -eq 'ok' -and $health.service -eq 'ai-workbench') { return }
+    } catch { }
+    throw '这台电脑无法连接 Workbench。请先用本机浏览器打开该地址，使用 SSH 隧道时请保持连接。'
+}
+
+function Get-OfficialQuota([string] $CodexPath, [string] $ExpectedFingerprint, [string] $HmacKey) {
+    $process = Start-CodexAppServer $CodexPath
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    try {
+        Send-Rpc $process @{ id = 1; method = 'initialize'; params = @{ clientInfo = @{ name = 'ai_workbench_local_quota'; title = 'AI Workbench'; version = '0.1.0' } } }
+        $null = Read-Rpc $process 1 $deadline
+        Send-Rpc $process @{ method = 'initialized'; params = @{} }
+        Send-Rpc $process @{ id = 2; method = 'account/read'; params = @{ refreshToken = $false } }
+        $accountResult = Read-Rpc $process 2 $deadline
+        $account = Get-Property $accountResult 'account'
+        if ((Get-Property $account 'type') -ne 'chatgpt') { throw '官方 Codex CLI 未识别到 ChatGPT 登录。请先在官方 Codex CLI 使用 ChatGPT 账户登录。' }
+        $plan = Get-Property $account 'planType'
+        if ($null -eq $plan -or ([string]$plan).ToLowerInvariant() -ne 'plus') { throw '本试点目前仅支持个人 ChatGPT Plus。' }
+        $email = Get-Property $account 'email'
+        if (-not ($email -is [string]) -or [string]::IsNullOrWhiteSpace($email)) { throw 'Codex 官方接口未返回用于本机账户绑定的标识。' }
+        $hmac = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($HmacKey))
+        try {
+            $digest = $hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($email.Trim().ToLowerInvariant()))
+            $fingerprint = [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
+        } finally { $hmac.Dispose() }
+        if ($ExpectedFingerprint -and $ExpectedFingerprint -ne $fingerprint) { throw '当前登录的 Codex 账户与配对账户不同。请换回原账户或在 Workbench 重新配对。' }
+
+        Send-Rpc $process @{ id = 3; method = 'account/rateLimits/read'; params = @{} }
+        $quotaResult = Read-Rpc $process 3 $deadline
+        return @{ quota = Convert-OfficialQuota $quotaResult; fingerprint = $fingerprint; sampledAt = [DateTimeOffset]::UtcNow }
+    } finally {
+        try {
+            if (-not $process.HasExited) { $process.Kill(); $null = $process.WaitForExit(3000) }
+        } catch { }
+        $process.Dispose()
+    }
+}
+
+function Convert-QuotaWindow($Window) {
+    if ($null -eq $Window) { return $null }
+    $used = Get-Property $Window 'usedPercent'
+    $duration = Get-Property $Window 'windowDurationMins'
+    $reset = Get-Property $Window 'resetsAt'
+    $usedValue = $null
+    if ($null -ne $used) {
+        $number = 0.0
+        if ([double]::TryParse([string]$used, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -and $number -ge 0 -and $number -le 100) { $usedValue = $number }
+    }
+    $durationValue = $null
+    $long = 0L
+    if ($null -ne $duration -and [long]::TryParse([string]$duration, [ref]$long) -and $long -gt 0 -and $long -le 525600) { $durationValue = $long }
+    $resetValue = $null
+    $seconds = 0L
+    if ($null -ne $reset -and [long]::TryParse([string]$reset, [ref]$seconds) -and $seconds -gt 0) {
+        try { $resetValue = [DateTimeOffset]::FromUnixTimeSeconds($seconds).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') } catch { }
+    }
+    if ($null -eq $usedValue -and $null -eq $resetValue) { return $null }
+    return @{ usedPercent = $usedValue; durationMinutes = $durationValue; resetAt = $resetValue }
+}
+
+function Convert-OfficialQuota($Result) {
+    $buckets = [ordered]@{}
+    $legacy = Get-Property $Result 'rateLimits'
+    if ($legacy) {
+        $id = Get-Property $legacy 'limitId'
+        if (-not $id) { $id = 'codex' }
+        $buckets[[string]$id] = $legacy
+    }
+    $grouped = Get-Property $Result 'rateLimitsByLimitId'
+    if ($grouped) {
+        foreach ($entry in $grouped.PSObject.Properties) {
+            $bucket = $entry.Value
+            $id = Get-Property $bucket 'limitId'
+            if (-not $id) { $id = $entry.Name }
+            $buckets[[string]$id] = $bucket
+        }
+    }
+    if ($buckets.Count -eq 0) { throw '官方 Codex 接口未返回额度窗口。' }
+    $limits = [System.Collections.Generic.List[object]]::new()
+    foreach ($key in $buckets.Keys) {
+        if ($key -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$') { continue }
+        $bucket = $buckets[$key]
+        $primary = Convert-QuotaWindow (Get-Property $bucket 'primary')
+        $secondary = Convert-QuotaWindow (Get-Property $bucket 'secondary')
+        if ($primary -or $secondary) { $limits.Add(@{ id = $key; primary = $primary; secondary = $secondary }) }
+    }
+    $main = $buckets['codex']
+    $credits = Get-Property $main 'credits'
+    if (-not $credits) { $credits = Get-Property $legacy 'credits' }
+    $creditValue = $null
+    if ($credits) {
+        $balance = Get-Property $credits 'balance'
+        if ($balance -isnot [string] -or $balance -notmatch '^-?\d+(\.\d+)?$' -or $balance.Length -gt 40) { $balance = $null }
+        $unlimited = Get-Property $credits 'unlimited'
+        if ($unlimited -isnot [bool]) { $unlimited = $null }
+        if ($null -ne $balance -or $unlimited -eq $true) { $creditValue = @{ balance = $balance; unlimited = $unlimited } }
+    }
+    return @{ plan = 'plus'; limits = @($limits.ToArray() | Select-Object -First 16); credits = $creditValue }
+}
+
+function Get-Configuration([string] $SelectedMode) {
+    $path = Get-SettingsPath $SelectedMode
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "本机尚未配置 $SelectedMode 模式，请先在 Workbench 下载并运行安装程序。" }
+    try { $config = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path)) -ErrorAction Stop }
+    catch { throw '本机配对配置无法读取；请重新运行 Workbench 上的安装步骤。' }
+    if ((Get-Property $config 'mode') -ne $SelectedMode) { throw '本机配对模式与 MCP 配置不符。' }
+    if ((Get-Property $config 'tokenProtected') -notmatch '^.+$') { throw '本机上传密钥缺失；请重新配对。' }
+    if ($SelectedMode -eq 'local' -and ($config.bindingKey -notmatch '^[A-Za-z0-9_-]{43}$' -or $config.fingerprint -notmatch '^[a-f0-9]{64}$')) {
+        throw '本机账户绑定缺失，请重新配对。'
+    }
+    return $config
+}
+
+function Get-PlainToken($Config) {
+    try { $secure = ConvertTo-SecureString ([string]$Config.tokenProtected) -ErrorAction Stop }
+    catch { throw '无法解锁本机上传密钥；请用配置此电脑的 Windows 用户运行 Codex。' }
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try { $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer); $secure.Dispose() }
+    if ($token -notmatch $script:TokenPattern) { throw '本机上传密钥格式错误；请在 Workbench 重新生成。' }
+    return $token
+}
+
+function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $VerifiedSample = $null) {
+    $now = [DateTimeOffset]::UtcNow
+    if ($SelectedMode -eq 'mock') {
+        $quota = @{ plan = 'plus'; limits = @(@{
+            id = 'codex'
+            primary = @{ usedPercent = 24; durationMinutes = 300; resetAt = $now.AddHours(2).ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+            secondary = @{ usedPercent = 42; durationMinutes = 10080; resetAt = $now.AddDays(3).ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+        }); credits = $null }
+    } else {
+        $sample = $VerifiedSample
+        if ($null -eq $sample) { $sample = Get-OfficialQuota ([string]$Config.codexPath) ([string]$Config.fingerprint) ([string]$Config.bindingKey) }
+        $quota = $sample.quota
+        $now = $sample.sampledAt
+    }
+    $body = @{
+        version = 1
+        mode = $SelectedMode
+        eventId = [Guid]::NewGuid().ToString()
+        sampledAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+        quota = $quota
+    } | ConvertTo-Json -Compress -Depth 16
+    $uri = (Get-WorkbenchOrigin $Config.origin) + $script:ReportPath
+    $headers = @{ Authorization = "Bearer $Token" }
+    try {
+        $receipt = Invoke-RestMethod -UseBasicParsing -Method Post -Uri $uri -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 15 -MaximumRedirection 0 -ErrorAction Stop
+        $receiptStatus = Get-Property $receipt 'status'
+        if ($receiptStatus -notin @('stored', 'ignored')) { throw 'Workbench 返回了无法识别的收件状态。' }
+        return @{ status = $receiptStatus; sampledAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+    } catch {
+        $status = 0
+        try { $status = [int]$_.Exception.Response.StatusCode } catch { }
+        if ($status -eq 401) { throw 'Workbench 拒绝了上传密钥。请检查是否已撤销或重新生成密钥。' }
+        if ($status -eq 400) { throw 'Workbench 拒绝了快照。请检查电脑时间和同步模式。' }
+        if ($status -eq 404) { throw '找不到 Workbench 上传接口。请检查服务器地址和试点是否启用。' }
+        if ($status -ge 300 -and $status -lt 400) { throw 'Workbench 重定向了上传请求。请通过 HTTPS 或保持本机 SSH 隧道，并检查服务器地址。' }
+        throw '无法上传 Codex 额度。请检查网络、Workbench 地址或上报授权后重试。'
+    }
+}
+
+function Invoke-Sync([string] $SelectedMode) {
+    $config = Get-Configuration $SelectedMode
+    $token = Get-PlainToken $config
+    try { return Send-Snapshot $SelectedMode $config $token }
+    finally { $token = $null }
+}
+
+function Test-McpEntry([string] $CodexPath, [string] $ShellPath, [string[]] $LaunchArgs) {
+    $entries = & $CodexPath mcp list --json | Out-String
+    if ($LASTEXITCODE -ne 0) { throw '无法读取本机 Codex MCP 配置。请检查 Codex CLI 是否正常。' }
+    try { $servers = ConvertFrom-Json -InputObject $entries -ErrorAction Stop }
+    catch { throw '无法识别 Codex MCP 配置。请更新官方 Codex CLI 后重试。' }
+    $current = @($servers | Where-Object { $_.name -eq 'aiw-codex-quota' })
+    if ($current.Count -eq 0) { return $false }
+    $transport = $current[0].transport
+    if ($current.Count -ne 1 -or $transport.type -ne 'stdio' -or $transport.command -ne $ShellPath -or ($transport.args -join "`0") -cne ($LaunchArgs -join "`0")) {
+        throw 'Codex 中已有不同配置的 aiw-codex-quota。请先在 Codex 设置中核对同名服务和同步模式，再运行配置程序。'
+    }
+    if ($current[0].enabled -eq $false) { throw '请先在 Codex 设置中启用 aiw-codex-quota。' }
+    $detailJson = & $CodexPath mcp get aiw-codex-quota --json | Out-String
+    if ($LASTEXITCODE -ne 0) { throw '无法验证已注册的 Codex MCP。请检查本机 Codex 配置。' }
+    $detail = ConvertFrom-Json -InputObject $detailJson
+    if ($detail.disabled_tools -contains 'sync_codex_quota' -or ($null -ne $detail.enabled_tools -and $detail.enabled_tools -notcontains 'sync_codex_quota')) {
+        throw '当前 Codex 配置已禁用 sync_codex_quota。请在 Codex 中核对该工具的设置。'
+    }
+    return $true
+}
+
+function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
+    $origin = Get-WorkbenchOrigin $SiteUrl
+    Test-WorkbenchConnection $origin
+    $codexPath = Get-CodexPath $CodexExe
+    $installDirectory = Get-InstallDirectory
+    $installedScript = Join-Path $installDirectory 'ai-workbench-codex-quota.ps1'
+    $skillDirectory = Join-Path $HOME '.agents\skills\aiw-codex-quota'
+    $skillPath = Join-Path $skillDirectory 'SKILL.md'
+    $shellName = if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { 'pwsh' }
+        elseif ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    $shell = Join-Path $PSHOME $shellName
+    $launchArgs = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', $installedScript, '-Action', 'mcp', '-Mode', $SelectedMode)
+    $null = Test-McpEntry $codexPath $shell $launchArgs
+
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $randomBytes = New-Object byte[] 32
+    try { $random.GetBytes($randomBytes) }
+    finally { $random.Dispose() }
+    $bindingKey = [Convert]::ToBase64String($randomBytes).TrimEnd([char]'=').Replace('+', '-').Replace('/', '_')
+    $fingerprint = ''
+    $verified = $null
+    if ($SelectedMode -eq 'local') {
+        Write-Host '正在使用官方 Codex App Server 验证 Plus 登录和读取额度…'
+        $verified = Get-OfficialQuota $codexPath '' $bindingKey
+        $fingerprint = $verified.fingerprint
+    }
+
+    Write-Host "额度快照将上传至 $origin"
+    $secureInput = Read-Host '请粘贴该 Workbench 的上传密钥（输入隐藏）' -AsSecureString
+    $protectedToken = ConvertFrom-SecureString $secureInput
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureInput)
+    try { $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer); $secureInput.Dispose() }
+    if ($token -notmatch $script:TokenPattern) { $token = $null; throw '上传密钥格式无效。请从 Workbench 重新生成并复制完整密钥。' }
+
+    $settings = @{
+        version = 1
+        mode = $SelectedMode
+        origin = $origin
+        tokenProtected = $protectedToken
+        fingerprint = $fingerprint
+        bindingKey = $bindingKey
+        codexPath = $codexPath
+    }
+    # Verify the key and mode before saving a pairing or changing Codex configuration.
+    $receipt = Send-Snapshot $SelectedMode ([pscustomobject]$settings) $token $verified
+    $token = $null
+    $null = New-Item -ItemType Directory -Path $installDirectory -Force
+    Protect-FileAcl $installDirectory
+    $lockPath = Join-Path $installDirectory 'setup.lock'
+    try { $lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    catch { throw '无法锁定本机配对目录。请确认当前用户有写权限，并在其他配置窗口完成后重试。' }
+    try {
+        $registered = Test-McpEntry $codexPath $shell $launchArgs
+        if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
+            Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
+        }
+        if (-not $registered) {
+            & $codexPath mcp add aiw-codex-quota -- $shell @launchArgs | Out-Null
+            if ($LASTEXITCODE -ne 0 -or -not (Test-McpEntry $codexPath $shell $launchArgs)) {
+                throw '快照已接收，本机 MCP 注册失败。检查 Codex 配置后可重新运行安装程序。'
+            }
+        }
+        $null = New-Item -ItemType Directory -Path $skillDirectory -Force
+        if (-not [IO.File]::Exists($skillPath)) { Write-ConnectorFile $skillPath ($script:SkillText.Trim() + "`r`n") $false }
+        elseif ([IO.File]::ReadAllText($skillPath).Replace("`r`n", "`n").Trim() -cne $script:SkillText.Replace("`r`n", "`n").Trim()) {
+            Write-Host "已保留现有 Skill。请确认 $skillPath 调用 sync_codex_quota。"
+        }
+        Write-ConnectorFile (Get-SettingsPath $SelectedMode) ($settings | ConvertTo-Json -Compress) $false
+    } finally { $lock.Dispose() }
+    Write-Host "配置完成。上传回执 $($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
+    Write-Host '请刷新 Workbench，重启 Codex 桌面端，然后运行 $aiw-codex-quota 同步一次。若 Codex 提示授权，请在桌面端确认。'
+}
+
+function Start-Mcp([string] $SelectedMode) {
+    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    while ($null -ne ($line = [Console]::In.ReadLine())) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        try { $request = ConvertFrom-Json -InputObject $line -ErrorAction Stop }
+        catch { continue }
+        $id = Get-Property $request 'id'
+        $method = [string](Get-Property $request 'method')
+        if ($null -eq $id) { continue }
+        $response = $null
+        switch ($method) {
+            'initialize' {
+                $response = @{ protocolVersion = '2025-06-18'; capabilities = @{ tools = @{ listChanged = $false } }; serverInfo = @{ name = 'ai-workbench-codex-quota'; version = '0.1.0' } }
+            }
+            'ping' { $response = @{} }
+            'tools/list' {
+                $response = @{ tools = @(@{ name = 'sync_codex_quota'; description = '读取配对的 Codex Plus 额度并直接上传到 Workbench。仅返回上传状态和采样时间。'; inputSchema = @{ type = 'object'; properties = @{}; additionalProperties = $false }; annotations = @{ readOnlyHint = $false; destructiveHint = $false; openWorldHint = $true } }) }
+            }
+            'tools/call' {
+                $params = Get-Property $request 'params'
+                $toolArguments = Get-Property $params 'arguments'
+                if ((Get-Property $params 'name') -ne 'sync_codex_quota' -or ($null -ne $toolArguments -and ($toolArguments -isnot [pscustomobject] -or @($toolArguments.PSObject.Properties).Count -ne 0))) {
+                    $response = @{ content = @(@{ type = 'text'; text = '仅支持无参数调用 sync_codex_quota。' }); isError = $true }
+                } else {
+                    try {
+                        $receipt = Invoke-Sync $SelectedMode | ConvertTo-Json -Compress
+                        $response = @{ content = @(@{ type = 'text'; text = $receipt }); isError = $false }
+                    } catch {
+                        $response = @{ content = @(@{ type = 'text'; text = $_.Exception.Message }); isError = $true }
+                    }
+                }
+            }
+            default {
+                [Console]::Out.WriteLine((@{ jsonrpc = '2.0'; id = $id; error = @{ code = -32601; message = 'Method not found' } } | ConvertTo-Json -Compress -Depth 30))
+                [Console]::Out.Flush()
+                continue
+            }
+        }
+        [Console]::Out.WriteLine((@{ jsonrpc = '2.0'; id = $id; result = $response } | ConvertTo-Json -Compress -Depth 30))
+        [Console]::Out.Flush()
+    }
+}
+
+try {
+    switch ($Action) {
+        'setup' { Setup-Connector $Mode $WorkbenchUrl }
+        'sync' { $receipt = Invoke-Sync $Mode | ConvertTo-Json -Compress; Write-Host $receipt }
+        'mcp' { Start-Mcp $Mode }
+    }
+} catch {
+    if ($Action -eq 'mcp') {
+        [Console]::Error.WriteLine($_.Exception.Message)
+        exit 1
+    }
+    Write-Error -Message $_.Exception.Message -ErrorAction Continue
+    exit 1
+}

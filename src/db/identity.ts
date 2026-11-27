@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { dataRoot } from "@/lib/paths";
 import { isNewPasswordLengthValid, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
-import { quotaReportSchema, type ConnectorMode, type ConnectorState, type QuotaReport } from "@/lib/codex-connector";
+import { codexMockEnabled, quotaReportSchema, type ConnectorMode, type ConnectorState, type QuotaReport } from "@/lib/codex-connector";
 
 const dummySalt = randomBytes(16);
 const dummyHash = randomBytes(64);
@@ -136,7 +136,8 @@ function hashToken(token: string) {
 
 export function readCodexConnectors(userId: number): ConnectorState[] {
   const rows = identity().prepare("SELECT mode, expires_at, report_json FROM codex_connectors WHERE user_id = ?").all(userId);
-  return (["mock", "local"] as const).map((mode) => {
+  const modes: ConnectorMode[] = codexMockEnabled() ? ["local", "mock"] : ["local"];
+  return modes.map((mode) => {
     const row = rows.find((item) => item.mode === mode);
     return {
       mode,

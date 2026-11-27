@@ -5,6 +5,8 @@ import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { ClientPage, useApi } from "@/components/ClientPage";
 import { ResourceCard } from "@/components/ResourceCard";
+import { CodexQuota } from "@/components/CodexQuota";
+import type { QuotaReport } from "@/lib/codex-connector";
 import { FinanceSummary } from "@/components/FinanceSummary";
 import { billingMoney, minorToCost, type MonthBill } from "@/lib/finance";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
@@ -12,7 +14,7 @@ import { UsageOverview } from "@/components/UsageOverview";
 import type { UsageOverview as UsageSummary } from "@/lib/usage-overview";
 import type { Account, Subscription } from "@/lib/types";
 
-interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; bill: MonthBill | null; usage: UsageSummary | null; }
+interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; bill: MonthBill | null; usage: UsageSummary | null; personalCodex: { report: QuotaReport | null } | null; }
 
 function daysUntil(date: string | null, today: string): number | null {
   if (!date) return null;
@@ -20,14 +22,21 @@ function daysUntil(date: string | null, today: string): number | null {
 }
 
 export default function HomePage() {
-  const { data, error, refresh } = useApi<Overview>("/api/overview", { today: "", timezone: "Asia/Shanghai", accounts: [], subscriptions: [], bill: null, usage: null });
+  const { data, error, refresh } = useApi<Overview>("/api/overview", { today: "", timezone: "Asia/Shanghai", accounts: [], subscriptions: [], bill: null, usage: null, personalCodex: null });
   const [message, setMessage] = useState("");
   const { refreshAccount, refreshing } = useAccountRefresh(refresh, setMessage);
   const dueSoon = data.subscriptions.filter((item) => { const days = daysUntil(item.renewDate, data.bill?.today ?? data.today); return days !== null && days <= 14 && days >= 0; });
   const dateText = useMemo(() => data.today ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "full", timeZone: data.timezone }).format(new Date(`${data.today}T12:00:00Z`)) : "正在读取日期", [data.today, data.timezone]);
   const resources = <section aria-label="当前余额与额度">
     <div className="section-heading"><h2>当前余额与额度</h2><Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></div>
-    {data.accounts.length ? <div className="resource-grid">{data.accounts.map((account) => <ResourceCard key={account.id} account={account} balanceOnly onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} />)}</div> : <p className="empty">暂无账户</p>}
+    <div className="resource-grid">
+      {data.personalCodex && <article className="resource-card" aria-label="个人 Codex 额度">
+        <div className="section-heading"><h3>个人 Codex 额度</h3><Link className="text-link" href="/ai/codex-connector">{data.personalCodex.report ? "同步设置" : "配置 Windows 同步"} <ArrowUpRight size={14} /></Link></div>
+        {data.personalCodex.report ? <CodexQuota report={data.personalCodex.report} now={new Date().getTime()} /> : <p className="resource-sub">等待电脑首次上传额度</p>}
+      </article>}
+      {data.accounts.map((account) => <ResourceCard key={account.id} account={account} balanceOnly onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} />)}
+      {!data.personalCodex && !data.accounts.length && <p className="empty">暂无账户</p>}
+    </div>
   </section>;
   return <ClientPage>
     <div className="topbar"><div><h1>AI 工作台</h1><p className="topbar-copy">{dateText}</p></div><Link className="text-link" href="/ai/usage">查看用量明细 <ArrowUpRight size={14} /></Link></div>

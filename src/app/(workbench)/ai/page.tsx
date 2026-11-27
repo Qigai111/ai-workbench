@@ -29,6 +29,8 @@ export default function AiPage() {
   const [manualAccount, setManualAccount] = useState<Account | null>(null);
   const [manualForm, setManualForm] = useState({ consumedQuota: "", balanceQuota: "", remainingQuota: "" });
   const [message, setMessage] = useState("");
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
   const { refreshAccount, refreshing } = useAccountRefresh(accounts.refresh, setMessage);
 
   const probeAccount = async (account: Account) => {
@@ -41,16 +43,19 @@ export default function AiPage() {
   };
   const saveManualUsage = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!manualAccount) return;
+    if (!manualAccount || saving) return;
+    setSaving(true); setFormError("");
     const toValue = (value: string) => value.trim() ? Math.round(Number(value)) : null;
     try {
       await apiRequest(`/api/accounts/${manualAccount.id}/manual-usage`, { method: "POST", body: JSON.stringify({ consumedQuota: toValue(manualForm.consumedQuota), balanceQuota: toValue(manualForm.balanceQuota), remainingQuota: toValue(manualForm.remainingQuota) }) });
       setManualAccount(null);
       await accounts.refresh();
       setMessage("手动额度已更新");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "保存失败"); }
+    } catch (error) { setFormError(error instanceof Error ? error.message : "保存失败"); }
+    finally { setSaving(false); }
   };
   const editAccount = (account: Account) => {
+    setFormError("");
     setEditingAccount(account.id);
     setAccountForm({ name: account.name, kind: account.kind, adapter: account.adapter, baseUrl: account.baseUrl || "", currency: account.currency, siteTimezone: account.siteTimezone, credential: "", credentialKind: account.credentialKind || "account_token" });
     setModal(true);
@@ -61,19 +66,21 @@ export default function AiPage() {
   };
   const createAccount = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving) return;
+    setSaving(true); setFormError("");
     try {
       const body = accountForm.adapter === "codex" ? { name: accountForm.name, kind: "relay", adapter: "codex" } : { ...accountForm, baseUrl: accountForm.baseUrl || null, credential: accountForm.credential || undefined };
       if (editingAccount) await apiRequest(`/api/accounts/${editingAccount}`, { method: "PATCH", body: JSON.stringify(body) });
       else await apiRequest("/api/accounts", { method: "POST", body: JSON.stringify(body) });
       setAccountForm(initialAccount); setEditingAccount(null); setModal(false); await accounts.refresh(); setMessage(editingAccount ? "账户已更新" : "AI 账户已添加");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "保存失败"); }
+    } catch (error) { setFormError(error instanceof Error ? error.message : "保存失败"); }
+    finally { setSaving(false); }
   };
 
   const isSub2Api = accountForm.adapter === "sub2api";
   const isCodex = accountForm.adapter === "codex";
   const isPlan = accountForm.adapter === "glmcoding" || accountForm.adapter === "opencodego";
-  const relayAccounts = accounts.data.accounts.filter((account) => account.kind === "relay");
-  const addAccount = () => { setEditingAccount(null); setAccountForm(initialAccount); setModal(true); };
+  const addAccount = () => { setFormError(""); setEditingAccount(null); setAccountForm(initialAccount); setModal(true); };
   return <ClientPage>
     <div className="topbar"><h1>AI 账户</h1><div className="topbar-actions account-topbar-actions">
       <Link className="button" href="/ai/usage"><ChartNoAxesColumnIncreasing size={15} aria-hidden="true" />用量分析</Link>
@@ -84,7 +91,7 @@ export default function AiPage() {
     </div></div>
     {accounts.error && <div className="notice page-error" role="alert">{accounts.error}</div>}
     <div className="page-grid"><section aria-label="中转站与套餐账户">
-      {relayAccounts.length ? <div className="resource-grid">{relayAccounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)}>
+      {accounts.data.accounts.length ? <div className="resource-grid">{accounts.data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)}>
         {account.adapter === "sub2api" ? <Sub2ApiDetails usage={account.sub2apiUsage} /> : account.adapter !== "glmcoding" && account.adapter !== "codex" && <div className="trend-wrap"><div className="trend-heading">最近 7 日消耗</div><UsageTrend accountId={account.id} quotaPerUnit={account.quotaPerUnit} currency={account.currency} updatedAt={account.usage?.updatedAt} /></div>}
         {account.adapter === "codex" && <>
           <p className="secondary">在运行工作台的服务器上完成设备授权。将命令里的 <code>用户名</code> 换成你的工作台登录名。</p>
@@ -102,13 +109,20 @@ export default function AiPage() {
         </div>}
           <div className="detail-actions">
             {account.adapter !== "manual" && account.adapter !== "codex" && <button className="button small" onClick={() => void probeAccount(account)}><ShieldCheck size={13} />测试连接</button>}
-            {account.adapter !== "sub2api" && account.adapter !== "glmcoding" && account.adapter !== "codex" && <button className="button small" onClick={() => { setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
+            {account.adapter !== "sub2api" && account.adapter !== "glmcoding" && account.adapter !== "codex" && <button className="button small" onClick={() => { setFormError(""); setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
             <button className="button small" onClick={() => editAccount(account)}><Pencil size={13} />编辑</button><button className="button small danger" onClick={() => void removeAccount(account)}><Trash2 size={13} />归档</button>
           </div>
       </ResourceCard>)}</div> : <div className="empty empty-line">{accounts.loading ? "正在读取账户…" : "暂无 AI 账户"}</div>}
     </section></div>
-    {manualAccount && <Modal title={`手动更新额度 · ${manualAccount.name}`} onClose={() => setManualAccount(null)}><form className="form" onSubmit={saveManualUsage}><div className="notice">填写中转站显示的原始 quota 单位；留空的字段保持未知。币种/单位换算沿用站点配置。</div><div className="field"><label>今日消耗 quota</label><input type="number" min="0" step="1" value={manualForm.consumedQuota} onChange={(event) => setManualForm({ ...manualForm, consumedQuota: event.target.value })} /></div><div className="field"><label>当前余额 quota</label><input type="number" min="0" step="1" value={manualForm.balanceQuota} onChange={(event) => setManualForm({ ...manualForm, balanceQuota: event.target.value })} /></div><div className="field"><label>套餐剩余 quota</label><input type="number" min="0" step="1" value={manualForm.remainingQuota} onChange={(event) => setManualForm({ ...manualForm, remainingQuota: event.target.value })} /></div><div className="form-actions"><button type="button" className="button" onClick={() => setManualAccount(null)}>取消</button><button className="button primary">保存额度</button></div></form></Modal>}
-    {modal && <Modal title={editingAccount ? "编辑账户" : "添加账户"} onClose={() => setModal(false)}><form className="form" onSubmit={createAccount}>
+    {manualAccount && <Modal title={`手动更新额度 · ${manualAccount.name}`} onClose={() => { if (!saving) setManualAccount(null); }}><form className="form" onSubmit={saveManualUsage}>
+      <div className="notice">按站点的原始 quota 单位填写。留空的字段显示为未知。</div>
+      <label className="field">今日消耗 quota<input type="number" min="0" step="1" value={manualForm.consumedQuota} onChange={(event) => setManualForm({ ...manualForm, consumedQuota: event.target.value })} /></label>
+      <label className="field">当前余额 quota<input type="number" min="0" step="1" value={manualForm.balanceQuota} onChange={(event) => setManualForm({ ...manualForm, balanceQuota: event.target.value })} /></label>
+      <label className="field">套餐剩余 quota<input type="number" min="0" step="1" value={manualForm.remainingQuota} onChange={(event) => setManualForm({ ...manualForm, remainingQuota: event.target.value })} /></label>
+      {formError && <p className="notice" role="alert">{formError}</p>}
+      <div className="form-actions"><button type="button" className="button" disabled={saving} onClick={() => setManualAccount(null)}>取消</button><button className="button primary" disabled={saving}>{saving ? "保存中…" : "保存额度"}</button></div>
+    </form></Modal>}
+    {modal && <Modal title={editingAccount ? "编辑账户" : "添加账户"} onClose={() => { if (!saving) setModal(false); }}><form className="form" onSubmit={createAccount}>
       <div className="field"><label htmlFor="account-name">显示名称</label><input id="account-name" required value={accountForm.name} onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })} placeholder="例如：主力中转站" /></div>
       <div className="field"><label htmlFor="account-adapter">适配器</label><select id="account-adapter" value={accountForm.adapter} disabled={Boolean(editingAccount && isCodex)} onChange={(event) => setAccountForm({ ...accountForm, adapter: event.target.value as Account["adapter"], credential: "" })}>
         <option value="newapi">New API</option><option value="oneapi">One API</option><option value="sub2api">Sub2API（模型 Key）</option><option value="opencodego">OpenCode Go</option><option value="glmcoding">GLM Coding Plan</option><option value="codex" disabled={Boolean(editingAccount && !isCodex)}>ChatGPT · Codex</option><option value="manual">手动</option>
@@ -120,7 +134,8 @@ export default function AiPage() {
         <div className="field"><label htmlFor="account-timezone">站点时区</label><input id="account-timezone" value={accountForm.siteTimezone} onChange={(event) => setAccountForm({ ...accountForm, siteTimezone: event.target.value })} /></div>
         <div className="field"><label htmlFor="account-credential-type">凭据类型</label><select id="account-credential-type" value={accountForm.credentialKind} onChange={(event) => setAccountForm({ ...accountForm, credentialKind: event.target.value as typeof accountForm.credentialKind })}><option value="account_token">账户访问凭据</option><option value="model_key">模型调用 Key</option></select></div>
       </div></details>}
-      <div className="form-actions"><button type="button" className="button" onClick={() => setModal(false)}>取消</button><button className="button primary">保存账户</button></div>
+      {formError && <p className="notice" role="alert">{formError}</p>}
+      <div className="form-actions"><button type="button" className="button" disabled={saving} onClick={() => setModal(false)}>取消</button><button className="button primary" disabled={saving}>{saving ? "保存中…" : "保存账户"}</button></div>
     </form></Modal>}
     {message && <button className="toast" onClick={() => setMessage("")}>{message}</button>}
   </ClientPage>;

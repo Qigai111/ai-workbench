@@ -50,3 +50,7 @@ export function quotaIsStale(sampledAt: string, now: number, resetAt?: string | 
 export function codexConnectorEnabled() {
   return process.env.AIW_CODEX_CONNECTOR_ENABLED === "true";
 }
+
+export function codexMockEnabled() {
+  return process.env.AIW_CODEX_CONNECTOR_ALLOW_MOCK === "true";
+}

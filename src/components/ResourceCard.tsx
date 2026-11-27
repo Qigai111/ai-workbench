@@ -1,5 +1,5 @@
 import { ChevronDown, LoaderCircle, RefreshCw } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Account, AdapterName, CodexSnapshot, GlmCodingSnapshot } from "@/lib/types";
 import { Sub2ApiUsage } from "@/components/Sub2ApiUsage";
 
@@ -72,6 +72,7 @@ function CodexWindows({ snapshot }: { snapshot: CodexSnapshot | null | undefined
 }
 
 export function ResourceCard({ account, onRefresh, refreshing = false, balanceOnly = false, children }: { account: Account; onRefresh: (account: Account) => void; refreshing?: boolean; balanceOnly?: boolean; children?: ReactNode }) {
+  const [detailsLoaded, setDetailsLoaded] = useState(false);
   const usage = account.usage;
   const isSub2Api = account.adapter === "sub2api";
   const sub2apiUsage = account.sub2apiUsage;
@@ -111,9 +112,9 @@ export function ResourceCard({ account, onRefresh, refreshing = false, balanceOn
       </span>
       {!isPlanWindow && !isGlm && usage?.planResetAt && <span>{formatReset(usage.planResetAt)}</span>}
     </div>
-    {children && <details className="resource-details">
+    {children && <details className="resource-details" onToggle={(event) => { if (event.currentTarget.open) setDetailsLoaded(true); }}>
       <summary>明细与管理 <ChevronDown size={14} aria-hidden="true" /></summary>
-      <div className="resource-detail-body">{children}</div>
+      {detailsLoaded && <div className="resource-detail-body">{children}</div>}
     </details>}
   </article>;
 }

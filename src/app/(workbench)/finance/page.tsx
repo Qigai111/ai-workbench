@@ -13,12 +13,12 @@ type Editor = { type: "budget"; currency: string; limit: number | null } | { typ
 export default function FinancePage() {
   const [month, setMonth] = useState("");
   const query = useApi<MonthBill | null>(`/api/finance${month ? `?month=${month}` : ""}`, null);
-  const bill = query.data && (!month || query.data.month === month) ? query.data : null;
+  const bill = query.data;
   const [editor, setEditor] = useState<Editor | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const selected = month || query.data?.month || "";
-  const latest = query.data?.today.slice(0, 7);
+  const latest = query.lastData?.today.slice(0, 7);
 
   const openEditor = (next: Editor) => { setError(""); setEditor(next); };
   async function write(body: object, newMonth?: string) {
@@ -56,6 +56,7 @@ export default function FinancePage() {
       <button className="button small" disabled={!selected || selected <= "1000-01"} onClick={() => setMonth(stepUsagePeriod("month", `${selected}-01`, -1).slice(0, 7))}>上个月</button>
       <div className="field"><input aria-label="账单月份" type="month" value={selected} min="1000-01" max={latest} onChange={(event) => { if (event.target.validity.valid) setMonth(event.target.value); }} /></div>
       <button className="button small" disabled={!selected || selected === latest} onClick={() => setMonth(stepUsagePeriod("month", `${selected}-01`, 1).slice(0, 7))}>下个月</button>
+      {latest && selected !== latest && <button className="button small" onClick={() => setMonth("")}>回到本月</button>}
     </div>
     {(query.error || (!editor && error)) && <p className="notice page-error" role="alert">{query.error || error}</p>}
     {!bill && !query.error && <p className="empty" role="status">正在读取账单…</p>}

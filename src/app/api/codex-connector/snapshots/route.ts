@@ -1,6 +1,6 @@
 import { recordCodexReport } from "@/db/identity";
 import { readAuthBody } from "@/lib/auth-body";
-import { codexConnectorEnabled, freshnessMs, futureSkewMs, quotaReportSchema, reportTokenPattern } from "@/lib/codex-connector";
+import { codexConnectorEnabled, codexMockEnabled, freshnessMs, futureSkewMs, quotaReportSchema, reportTokenPattern } from "@/lib/codex-connector";
 
 function reply(body: object, status: number) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -15,6 +15,7 @@ export async function POST(request: Request) {
   if (type !== "application/json") return reply({ error: "仅接受 JSON 快照" }, 415);
   const parsed = quotaReportSchema.safeParse(await readAuthBody(request, 16_384).catch(() => null));
   if (!parsed.success) return reply({ error: "额度快照格式无效" }, 400);
+  if (parsed.data.mode === "mock" && !codexMockEnabled()) return reply({ error: "此实例未启用模拟额度" }, 400);
   const now = Date.now();
   const sampledAt = Date.parse(parsed.data.sampledAt);
   if (sampledAt > now + futureSkewMs || sampledAt <= now - freshnessMs) {

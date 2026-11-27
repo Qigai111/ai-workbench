@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
-import { apiRequest, ClientPage } from "@/components/ClientPage";
+import { ClientPage, useApi } from "@/components/ClientPage";
 import { ModelEfficiency } from "@/components/ModelEfficiency";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
@@ -23,29 +23,6 @@ const entries = <K extends string, V>(obj: Record<K, V>) => Object.entries(obj) 
 const dateLabel = (date: string) => date.slice(5).replace("-", "/");
 const countLabel = (value: number | null) => value === null ? "无数据" : formatUsageCount(value);
 const costLabel = (value: number, currency: string) => `${currency} ${formatUsageCost(value)}`;
-
-function useUsageReport(url: string) {
-  const active = useRef<AbortController | null>(null);
-  const [report, setReport] = useState<{ url: string; data: UsageResponse } | null>(null);
-  const [error, setError] = useState<{ url: string; message: string } | null>(null);
-  const refresh = useCallback(async () => {
-    active.current?.abort();
-    const request = new AbortController();
-    active.current = request;
-    try {
-      const data = await apiRequest<UsageResponse>(url, { signal: request.signal, cache: "no-store" });
-      if (!request.signal.aborted) { setReport({ url, data }); setError(null); }
-    } catch (cause) {
-      if (!request.signal.aborted) setError({ url, message: cause instanceof Error ? cause.message : "读取用量失败" });
-    }
-  }, [url]);
-  useEffect(() => {
-    const start = window.setTimeout(() => void refresh(), 0);
-    const timer = window.setInterval(() => void refresh(), 30_000);
-    return () => { window.clearTimeout(start); window.clearInterval(timer); active.current?.abort(); };
-  }, [refresh]);
-  return { data: report?.url === url ? report.data : null, meta: report?.data, error: error?.url === url ? error.message : "", refresh };
-}
 
 function UsageTrend({ dates, days, metric, currency, selected, onSelect }: {
   dates: string[]; days: AnalyticsDay[]; metric: UsageMetric; currency: string; selected: string | null; onSelect: (date: string) => void;
@@ -87,7 +64,7 @@ export default function UsageAnalyticsPage() {
   const query = new URLSearchParams({ period });
   if (accountId) query.set("account", accountId);
   if (date) query.set("date", date);
-  const { data, meta, error, refresh } = useUsageReport(`/api/usage-analytics?${query}`);
+  const { data, lastData: meta, error, refresh } = useApi<UsageResponse | null>(`/api/usage-analytics?${query}`, null);
   const refreshLatest = useRef(refresh);
   useEffect(() => { refreshLatest.current = refresh; }, [refresh]);
   const { refreshAccount, refreshing } = useAccountRefresh(() => refreshLatest.current(), setMessage);
@@ -127,7 +104,7 @@ export default function UsageAnalyticsPage() {
         <button className="icon-button" title="下一周期" aria-label="下一周期" disabled={!next || !today || next > today} onClick={() => next && navigate(next)}><ChevronRight size={17} /></button>
       </div>
     </div>
-    {error && <div className="notice page-error" role="alert">{error}</div>}
+    {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button></div>}
     {!data ? !error && <div className="empty" role="status">正在读取用量…</div> : <>
       <div className="analytics-context"><span>{data.start}{data.end !== data.start && ` 至 ${data.end}`} · 北京时间</span><span>有记录：{data.days.length} / {dates.length} 天</span></div>
       <dl className="analytics-summary">

@@ -1,41 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { apiRequest, useApi } from "@/components/ClientPage";
-import { quotaIsStale, type ConnectorMode, type ConnectorState, type QuotaReport } from "@/lib/codex-connector";
+import { CodexQuota, formatQuotaTime } from "@/components/CodexQuota";
+import type { ConnectorMode, ConnectorState } from "@/lib/codex-connector";
 
 const endpoint = "/api/codex-connector";
-const dateFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" });
-const format = (value: string) => dateFormat.format(new Date(value));
-const modeTitle = { mock: "模拟额度", local: "个人 Codex 额度" };
+const subscribeToOrigin = () => () => {};
 
-function Quota({ report, now }: { report: QuotaReport; now: number }) {
-  const { quota, sampledAt } = report;
-  const stale = quotaIsStale(sampledAt, now);
-  const credits = quota.credits?.unlimited === true ? "无限额" : quota.credits?.balance ?? "未知";
-  return <>
-    <p className="resource-sub">{stale ? "快照已过期 · " : ""}上次采样 {format(sampledAt)}（北京时间）</p>
-    <p className="resource-sub">套餐 {quota.plan === "plus" ? "Plus" : "未知"} · 用量积分 {stale ? "未知" : credits}</p>
-    {!quota.limits.length && <p className="resource-sub">当前额度未知</p>}
-    {quota.limits.map(({ id, primary, secondary }) => <div className="codex-quota-group" key={id}>
-      <p className="resource-sub">{id === "codex" ? "Codex" : id}</p>
-      <dl className="resource-metrics">
-        {([primary, secondary] as const).map((window, index) => {
-          if (!window) return null;
-          const used = quotaIsStale(sampledAt, now, window.resetAt) ? null : window.usedPercent;
-          const duration = window.durationMinutes;
-          const label = duration === 10_080 ? "7 天窗口" : duration && duration % 60 === 0 ? `${duration / 60} 小时窗口` : duration ? `${duration} 分钟窗口` : `窗口 ${index + 1}`;
-          return <div key={index}>
-            <dt>{label}</dt>
-            <dd>{used === null ? "未知" : `剩余 ${Number((100 - used).toFixed(2))}%`}
-              <div className="resource-sub">{window.resetAt ? `${format(window.resetAt)} ${Date.parse(window.resetAt) <= now ? "已过重置时间" : "重置"}` : "重置时间未知"}</div>
-            </dd>
-          </div>;
-        })}
-      </dl>
-    </div>)}
-  </>;
+function workbenchOrigin(value: string) {
+  let url: URL;
+  try { url = new URL(value.trim()); } catch { return null; }
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) return null;
+  return /^[a-z0-9:.\[\]-]+$/i.test(url.host) ? url.origin : null;
 }
 
 export default function CodexConnectorPage() {
@@ -43,7 +22,18 @@ export default function CodexConnectorPage() {
   const [issued, setIssued] = useState<{ mode: ConnectorMode; token: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [copied, setCopied] = useState<ConnectorMode | null>(null);
+  const [setupAddress, setSetupAddress] = useState<string | null>(null);
+  const browserOrigin = useSyncExternalStore(subscribeToOrigin, () => window.location.origin, () => "");
+  const setupUrl = setupAddress ?? browserOrigin;
+  const validOrigin = workbenchOrigin(setupUrl);
+  const [sshTarget, setSshTarget] = useState("");
   const now = new Date().getTime();
+
+  function setupCommand(mode: ConnectorMode) {
+    if (!validOrigin) return "";
+    return `$file = "$HOME\\Downloads\\ai-workbench-codex-quota.ps1"\nif (Test-Path -LiteralPath $file -PathType Leaf) {\n  Unblock-File -LiteralPath $file -ErrorAction Stop\n  powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file -Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'\n} else { Write-Warning 'Save ai-workbench-codex-quota.ps1 in Downloads first.' }`;
+  }
 
   async function manage(mode: ConnectorMode, action: "issue" | "revoke") {
     setBusy(true);
@@ -52,16 +42,55 @@ export default function CodexConnectorPage() {
     try {
       const result = await apiRequest<{ token?: string }>(endpoint, { method: "POST", body: JSON.stringify({ action, mode }) });
       if (result.token) setIssued({ mode, token: result.token });
-      setMessage(action === "issue" ? "新凭据已签发，仅显示这一次。" : "已撤销上报授权。");
+      setMessage(action === "issue" ? "上传密钥已生成。请复制后，在 Windows 安装程序的隐藏输入提示中使用。" : "上传密钥已撤销。");
       await state.refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "操作失败");
     } finally { setBusy(false); }
   }
 
+  async function copyCommand(mode: ConnectorMode) {
+    try {
+      await navigator.clipboard.writeText(setupCommand(mode));
+      setCopied(mode);
+      setMessage("PowerShell 配置命令已复制。");
+    } catch {
+      setCopied(null);
+      setMessage("无法自动复制。请选中下方命令并手动复制。");
+    }
+  }
+
+  async function copyToken(mode: ConnectorMode, token: string) {
+    try {
+      await navigator.clipboard.writeText(token);
+      setMessage("上传密钥已复制。请粘贴到 PowerShell 的隐藏输入提示中。");
+    } catch {
+      const field = document.getElementById(`token-${mode}`);
+      if (field instanceof HTMLInputElement) { field.focus(); field.select(); }
+      setMessage("已选中上传密钥，按 Ctrl+C 复制，再粘贴到 PowerShell 隐藏输入提示中。");
+    }
+  }
+
+  async function copyWindowsTunnel() {
+    const target = sshTarget.trim();
+    if (target.length > 200 || !/^(?:[a-z0-9_][a-z0-9_.-]*@)?[a-z0-9][a-z0-9.-]*$/i.test(target)) {
+      setMessage("请输入已获准登录 Workbench 服务器的 SSH 用户和主机，例如 ubuntu@server.example.com。");
+      return;
+    }
+    const command = `ssh.exe -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13100:127.0.0.1:3100 '${target}'`;
+    setSetupAddress("http://127.0.0.1:13100");
+    setCopied(null);
+    try {
+      await navigator.clipboard.writeText(command);
+      setMessage("隧道命令已复制。先在 Windows 的另一个 PowerShell 窗口运行并保持开启，再运行配置命令。");
+    } catch {
+      setMessage(`请先在 Windows 的另一个 PowerShell 窗口运行并保持开启：${command}`);
+    }
+  }
+
   return <>
     <div className="topbar">
-      <div><h1>Codex 本机同步</h1><p className="topbar-copy">从成员设备上报额度快照，仅在本人的工作区查看。</p></div>
+      <div><h1>Codex 本机同步</h1><p className="topbar-copy">在 Windows 电脑上同步个人 Plus 额度，快照仅自己可见。</p></div>
       <div className="detail-actions">
         <Link className="button" href="/ai">AI 账户</Link>
         <a className="button" href="https://chatgpt.com/codex/settings/usage" target="_blank" rel="noreferrer">Codex 官方用量</a>
@@ -69,25 +98,60 @@ export default function CodexConnectorPage() {
       </div>
     </div>
     {state.error && <div className="notice page-error" role="alert">{state.error}</div>}
+    {state.loading && <p className="empty" role="status">正在读取额度快照…</p>}
     {!state.data.enabled && !state.loading && !state.error && <p className="notice page-error">当前实例尚未启用本机同步试点。</p>}
     {message && <p className="notice page-error" role="status">{message}</p>}
     <div className="resource-grid">
       {state.data.connectors.map(({ mode, expiresAt, report }) => {
         const active = Boolean(expiresAt && Date.parse(expiresAt) > now);
         return <section className="resource-card" key={mode}>
-          <h2>{modeTitle[mode]}</h2>
-          {report ? <Quota report={report} now={now} /> : <p className="resource-sub">暂无快照</p>}
-          <p className="resource-footer">{expiresAt ? `上报授权${active ? "有效至" : "已过期于"} ${format(expiresAt)}` : "未授权上报"}</p>
+          <h2>{mode === "local" ? "个人 Codex 额度" : "模拟额度"}</h2>
+          <p className="resource-sub">{mode === "local" ? "从本机 Codex 读取额度窗口和用量积分。" : "用于验证安装和上传流程。"}</p>
+          {report ? <CodexQuota report={report} now={now} /> : <p className="resource-sub">等待电脑首次上传额度</p>}
+          <p className="resource-footer">{expiresAt ? `上传密钥${active ? "有效至" : "已过期于"} ${formatQuotaTime(expiresAt)}` : "尚未生成上传密钥"}</p>
           <div className="detail-actions">
-            <button className="button small" disabled={busy || !state.data.enabled} onClick={() => {
-              if (!active || window.confirm("签发新凭据会使当前设备凭据失效。继续？")) void manage(mode, "issue");
-            }}>{active ? "更换上报凭据" : "签发上报凭据"}</button>
-            {expiresAt && <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上报</button>}
+            <button className="button small primary" disabled={busy || !state.data.enabled} onClick={() => {
+              if (!active || window.confirm("生成新上传密钥会立即使旧密钥失效。旧密钥还没配置到电脑时，可以继续。是否生成？")) void manage(mode, "issue");
+            }}>{active ? "生成新的上传密钥" : "生成上传密钥"}</button>
+            {expiresAt && <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>}
           </div>
           {issued?.mode === mode && <div className="field resource-detail-body">
-            <label htmlFor={`token-${mode}`}>复制到本机 setup 的终端提示</label>
+            <label htmlFor={`token-${mode}`}>一次性显示的上传密钥，请复制到 PowerShell 的隐藏输入提示</label>
             <input id={`token-${mode}`} readOnly autoComplete="off" spellCheck={false} value={issued.token} onFocus={(event) => event.target.select()} />
-            <button className="button small" onClick={() => setIssued(null)}>隐藏凭据</button>
+            <div className="detail-actions">
+              <button className="button small" onClick={() => void copyToken(mode, issued.token)}>复制上传密钥</button>
+              <button className="button small" onClick={() => setIssued(null)}>隐藏密钥</button>
+            </div>
+          </div>}
+          {state.data.enabled && <div className="notice connector-guide">
+            <h3>Windows 配置步骤</h3>
+            <div className="connector-guide-body">
+            <a className="button small" href={`${endpoint}/download`}>下载 Windows 配置程序</a>
+            <ol>
+              <li>把下载的文件保存到 Windows「下载」文件夹，并保留文件名 <code>ai-workbench-codex-quota.ps1</code>。</li>
+              <li>在运行 Codex 的 Windows 电脑上打开 PowerShell，运行下面整段命令。需安装官方 Codex CLI，见<a className="text-link" href="https://developers.openai.com/codex/cli" target="_blank" rel="noreferrer">官方安装说明</a>。</li>
+              <li>PowerShell 提示输入密钥时，回到本页生成并复制上传密钥，再粘贴到隐藏输入提示。</li>
+              <li>收到回执后刷新本页，重启 Codex 桌面端，运行 <code>$aiw-codex-quota 同步一次</code>。如有授权提示，在 Codex 内确认 <code>sync_codex_quota</code>。</li>
+            </ol>
+            <div className="field">
+              <label htmlFor={`codex-workbench-url-${mode}`}>Windows 可访问的 Workbench 地址</label>
+              <input id={`codex-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
+            </div>
+            {!validOrigin && <p className="secondary-text">请输入 HTTPS 根地址或本机 SSH 隧道地址。</p>}
+            <label className="secondary-text" htmlFor={`codex-windows-setup-${mode}`}>PowerShell 配置命令</label>
+            <textarea id={`codex-windows-setup-${mode}`} className="connector-command" rows={5} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
+            <button className="button small" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制 PowerShell 命令" : "复制 PowerShell 命令"}</button>
+            <details className="connector-tunnel">
+              <summary>通过 Windows SSH 隧道连接</summary>
+              <p className="secondary-text">Linux 电脑上的 localhost 隧道不能给 Windows 使用。在运行 Codex 的 Windows 电脑上，使用自己的 SSH 登录权限创建隧道；不要复制其他电脑的私钥。</p>
+              <div className="field">
+                <label htmlFor={`codex-ssh-target-${mode}`}>有权访问 Workbench 服务器的 SSH 用户和主机</label>
+                <input id={`codex-ssh-target-${mode}`} value={sshTarget} onChange={(event) => setSshTarget(event.target.value)} placeholder="ubuntu@server.example.com" autoComplete="off" />
+              </div>
+              <button className="button small" disabled={!sshTarget.trim()} onClick={() => void copyWindowsTunnel()}>复制 Windows 隧道命令</button>
+              <p className="secondary-text">在 Windows 的另一 PowerShell 窗口运行并保持命令开启。网站地址会设置为 <code>http://127.0.0.1:13100</code>。</p>
+            </details>
+            </div>
           </div>}
         </section>;
       })}

@@ -61,7 +61,7 @@ function CredentialsForm({ username }: { username: string }) {
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { data, setData, error } = useApi<ProfileResponse>("/api/profile", {
+  const { data, refresh, error } = useApi<ProfileResponse>("/api/profile", {
     profile: { username: "", teamAlias: "" },
     workspace: { accounts: 0, subscriptions: 0 },
   });
@@ -74,8 +74,8 @@ export default function SettingsPage() {
     setSaving(true);
     setMessage("");
     try {
-      const { profile } = await apiRequest<Pick<ProfileResponse, "profile">>("/api/profile", { method: "PATCH", body: JSON.stringify({ teamAlias: currentAlias }) });
-      setData((previous) => ({ ...previous, profile }));
+      await apiRequest("/api/profile", { method: "PATCH", body: JSON.stringify({ teamAlias: currentAlias }) });
+      await refresh();
       setAlias(null);
       router.refresh();
       setMessage("个人资料已保存，团队榜会显示新的代号。");
@@ -88,7 +88,7 @@ export default function SettingsPage() {
 
   return <ClientPage>
     <div className="topbar">
-      <div><div className="eyebrow">PROFILE & WORKSPACE</div><h1>个人设置</h1><p className="topbar-copy">调整团队身份，并查看当前工作区和登录保护。</p></div>
+      <div><h1>个人设置</h1><p className="topbar-copy">调整团队身份，并查看当前工作区和登录保护。</p></div>
     </div>
     {error && <div className="notice page-error" role="alert">{error}</div>}
     <div className="profile-layout">
@@ -102,8 +102,8 @@ export default function SettingsPage() {
       <section className="panel" aria-labelledby="workspace-heading">
         <div className="panel-header"><div><h2 id="workspace-heading">我的工作区</h2><p>只有你能管理此工作区的 AI 账户、订阅和预算。</p></div><ShieldCheck size={21} aria-hidden="true" /></div>
         <dl className="workspace-stats">
-          <div><dt>AI 账户</dt><dd>{data.workspace.accounts}</dd></div>
-          <div><dt>已记录订阅</dt><dd>{data.workspace.subscriptions}</dd></div>
+          <div><dt>AI 账户</dt><dd>{data.profile.username ? data.workspace.accounts : "—"}</dd></div>
+          <div><dt>已记录订阅</dt><dd>{data.profile.username ? data.workspace.subscriptions : "—"}</dd></div>
         </dl>
       </section>
       <section className="panel" aria-labelledby="security-heading">

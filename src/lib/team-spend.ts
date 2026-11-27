@@ -26,6 +26,8 @@ interface TeamSpend {
 }
 
 export interface TeamUsageSummary {
+  partialRequests: boolean;
+  partialTokens: boolean;
   unpricedApiRows: number;
   unknownPlanCurrency?: number;
   requests: number | null;

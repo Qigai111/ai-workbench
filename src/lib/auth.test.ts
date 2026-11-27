@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,6 +8,8 @@ import { POST as signIn } from "@/app/api/auth/login/route";
 import { POST as signOut } from "@/app/api/auth/logout/route";
 import { POST as editCredentials } from "@/app/api/auth/credentials/route";
 import { GET as overview } from "@/app/api/overview/route";
+import { POST as backup } from "@/app/api/backup/route";
+import { GET as configTemplate } from "@/app/api/settings/template/route";
 import { GET as finance, POST as editFinance } from "@/app/api/finance/route";
 import { GET as library, POST as editLibrary } from "@/app/api/library/route";
 import { GET as usage } from "@/app/api/usage-analytics/route";
@@ -15,6 +17,7 @@ import { GET as teamUsage } from "@/app/api/team-usage/route";
 import { GET as syncRequest } from "@/app/api/sync-requests/[id]/route";
 import { GET as connectorState, POST as manageConnector } from "@/app/api/codex-connector/route";
 import { POST as postQuota } from "@/app/api/codex-connector/snapshots/route";
+import { GET as downloadConnector } from "@/app/api/codex-connector/download/route";
 import { closeDb, getDb } from "@/db/client";
 import { closeIdentity, sessionUser, setLogin, updateTeamAlias } from "@/db/identity";
 import { createAccount, createSubscription, listSubscriptions, queueSyncRequest, updateSettings, updateSubscription } from "@/db/repositories";
@@ -134,8 +137,8 @@ it("keeps existing data for the first login and isolates same-numbered records i
   const teamReport = await leaderboard.json();
   expect(teamReport).toMatchObject({ start: `${today.slice(0, 7)}-01`, end: today });
   expect(teamReport.users).toEqual([
-    { label: "New Star", unpricedApiRows: 0, requests: 3, requestDays: 1, tokens: 9, tokenDays: 1, costs: [{ currency: "USD", apiCost: 25, apiDays: 1, apiMissingRows: 0, subscriptionDailyAverage: null, subscriptionCost: null, subscriptionCount: 0, unpricedSubscriptions: 0, knownTotal: 25, isPartial: true }] },
-    { label: "灯塔", unpricedApiRows: 0, requests: 5, requestDays: 1, tokens: 23, tokenDays: 1, costs: expect.arrayContaining([
+    { label: "New Star", unpricedApiRows: 0, partialRequests: true, partialTokens: true, requests: 3, requestDays: 1, tokens: 9, tokenDays: 1, costs: [{ currency: "USD", apiCost: 25, apiDays: 1, apiMissingRows: 0, subscriptionDailyAverage: null, subscriptionCost: null, subscriptionCount: 0, unpricedSubscriptions: 0, knownTotal: 25, isPartial: true }] },
+    { label: "灯塔", unpricedApiRows: 0, partialRequests: true, partialTokens: true, requests: 5, requestDays: 1, tokens: 23, tokenDays: 1, costs: expect.arrayContaining([
       expect.objectContaining({ currency: "CNY", apiCost: 275, apiDays: 1, subscriptionCost: null, unpricedSubscriptions: 1, knownTotal: 275, isPartial: true }),
       expect.objectContaining({ currency: "USD", apiCost: 75, apiDays: 1, subscriptionDailyAverage: 66_666_667, subscriptionCost: 66_666_667, subscriptionCount: 1, knownTotal: 66_666_742, isPartial: true }),
     ]) },
@@ -149,6 +152,7 @@ it("keeps existing data for the first login and isolates same-numbered records i
   const aggregate = await (await teamUsage(request("/api/team-usage?period=day", { cookie: ownerCookie }))).json();
   expect(aggregate).toMatchObject({ period: "day", periodDays: 1, start: today, end: today });
   expect(aggregate.users[1].costs).toMatchObject([{ currency: "CNY", knownTotal: 275 }, { currency: "USD", knownTotal: 66_666_742 }]);
+  expect(aggregate.users[1]).toMatchObject({ partialRequests: true, partialTokens: false });
   const historic = await (await teamUsage(request(`/api/team-usage?date=${outsidePeriod}`, { cookie: ownerCookie }))).json();
   expect(historic.users[1].costs).toMatchObject([{ currency: "USD", apiCost: null, apiDays: 0, apiMissingRows: 1, knownTotal: null }]);
   const weekly = await (await teamUsage(request("/api/team-usage?period=week", { cookie: guestCookie }))).json();
@@ -319,23 +323,33 @@ it("limits repeated login failures before performing another password check", as
 it("isolates Codex snapshots by member and mode and rejects revoked, expired and rotated report tokens", async () => {
   vi.setSystemTime(new Date("2026-11-23T12:00:00Z"));
   vi.stubEnv("AIW_CODEX_CONNECTOR_ENABLED", "false");
+  vi.stubEnv("AIW_CODEX_CONNECTOR_ALLOW_MOCK", "false");
   await setLogin("owner", password);
   await setLogin("guest", password);
   const [owner, guest] = await Promise.all([cookieFor("owner"), cookieFor("guest")]);
   const path = "/api/codex-connector";
   const manage = (cookie: string, body: object, callerOrigin?: string) => manageConnector(request(path, { method: "POST", cookie, body, origin: callerOrigin }));
   const read = (cookie: string) => connectorState(request(path, { cookie }));
-  const report: QuotaReport = { version: 1, mode: "mock", eventId: randomUUID(), sampledAt: new Date().toISOString(),
+  const report: QuotaReport = { version: 1, mode: "local", eventId: randomUUID(), sampledAt: new Date().toISOString(),
     quota: { plan: "plus", limits: [{ id: "codex", primary: { usedPercent: 24, durationMinutes: 300, resetAt: null }, secondary: null }], credits: null },
   };
   const upload = (token: string, body: object, cookie = "") => postQuota(new Request(origin + reportPath, {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", cookie }, body: JSON.stringify(body),
   }));
-  const mint = { action: "issue", mode: "mock" };
+  const mint = { action: "issue", mode: "local" };
   expect((await read("")).status).toBe(401);
+  expect((await downloadConnector(new Request(origin + "/api/codex-connector/download"))).status).toBe(401);
+  expect((await downloadConnector(request("/api/codex-connector/download", { cookie: owner }))).status).toBe(404);
   expect((await manage(owner, mint)).status).toBe(403);
   expect((await upload("unused", report)).status).toBe(404);
   vi.stubEnv("AIW_CODEX_CONNECTOR_ENABLED", "true");
+  const download = await downloadConnector(request("/api/codex-connector/download", { cookie: owner }));
+  expect(download.status).toBe(200);
+  expect(download.headers.get("content-disposition")).toContain("ai-workbench-codex-quota.ps1");
+  expect(download.headers.get("cache-control")).toBe("private, no-store");
+  const script = Buffer.from(await download.arrayBuffer());
+  expect(script.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+  expect(script.subarray(3).equals(readFileSync("scripts/codex-connector.windows.ps1"))).toBe(true);
   expect((await manage(owner, mint, "https://fixture.test")).status).toBe(403);
   expect((await manage(guest, { ...mint, userId: 1 })).status).toBe(400);
   const provision = await manage(owner, mint);
@@ -343,23 +357,26 @@ it("isolates Codex snapshots by member and mode and rejects revoked, expired and
   expect(provision.headers.get("cache-control")).toBe("private, no-store");
   const { token } = await provision.json();
   expect((await upload("", report, owner)).status).toBe(401);
-  expect((await upload(token, { ...report, mode: "local" })).status).toBe(401);
+  expect((await upload(token, { ...report, mode: "mock" })).status).toBe(400);
   expect((await upload(token, { ...report, quota: { ...report.quota, email: "fixture@example.test" } })).status).toBe(400);
   expect((await upload(token, { ...report, sampledAt: new Date(Date.now() + 600_000).toISOString() })).status).toBe(400);
   expect((await upload(token, report, guest)).status).toBe(201);
   expect((await upload(token, report)).status).toBe(200);
   expect((await upload(token, { ...report, eventId: randomUUID(), sampledAt: new Date(Date.now() - 1000).toISOString() })).status).toBe(200);
-  expect(await (await read(guest)).json()).toMatchObject({ connectors: [{ report: null }, { report: null }] });
+  expect(await (await read(guest)).json()).toMatchObject({ connectors: [{ mode: "local", report: null }] });
+  const home = async (cookie: string) => (await overview(request("/api/overview", { cookie }))).json();
+  expect((await home(owner)).personalCodex).toEqual({ report });
+  expect((await home(guest)).personalCodex).toEqual({ report: null });
   const ownerState = await read(owner);
-  expect(await ownerState.clone().json()).toMatchObject({ connectors: [{ report }, { report: null }] });
+  expect(await ownerState.clone().json()).toMatchObject({ connectors: [{ mode: "local", report }] });
   expect(await ownerState.text()).not.toContain(token);
   const rotated = (await (await manage(owner, mint)).json()).token;
   expect((await upload(token, report)).status).toBe(401);
-  expect((await manage(guest, { action: "revoke", mode: "mock" })).status).toBe(200);
+  expect((await manage(guest, { action: "revoke", mode: "local" })).status).toBe(200);
   expect((await upload(rotated, report)).status).toBe(200);
-  expect((await manage(owner, { action: "revoke", mode: "mock" })).status).toBe(200);
+  expect((await manage(owner, { action: "revoke", mode: "local" })).status).toBe(200);
   expect((await upload(rotated, report)).status).toBe(401);
-  expect(await (await read(owner)).json()).toMatchObject({ connectors: [{ expiresAt: null, report }, { report: null }] });
+  expect(await (await read(owner)).json()).toMatchObject({ connectors: [{ mode: "local", expiresAt: null, report }] });
 
   const resetToken = (await (await manage(owner, mint)).json()).token;
   await setLogin("owner", "fixture-reset-password", true);
@@ -369,4 +386,43 @@ it("isolates Codex snapshots by member and mode and rejects revoked, expired and
   expect((await upload(expiring, { ...report, sampledAt: new Date().toISOString() })).status).toBe(401);
   expect(quotaIsStale(report.sampledAt, Date.parse(report.sampledAt) + freshnessMs)).toBe(true);
   expect(quotaIsStale(report.sampledAt, Date.parse(report.sampledAt) + 60_000, report.sampledAt)).toBe(true);
+  const freshCookie = await cookieFor("owner", "fixture-reset-password");
+  expect((await manage(freshCookie, { action: "issue", mode: "mock" })).status).toBe(400);
+  vi.stubEnv("AIW_CODEX_CONNECTOR_ALLOW_MOCK", "true");
+  const mockToken = (await (await manage(freshCookie, { action: "issue", mode: "mock" })).json()).token;
+  expect((await upload(mockToken, { ...report, sampledAt: new Date().toISOString() })).status).toBe(401);
+  expect((await upload(mockToken, { ...report, mode: "mock", sampledAt: new Date().toISOString() })).status).toBe(201);
+  expect((await home(freshCookie)).personalCodex).toEqual({ report });
+});
+
+it("isolates manual backups from other workspaces and scheduled retention", async () => {
+  const root = join(directory, "backups");
+  vi.stubEnv("AIW_BACKUP_DIR", root);
+  mkdirSync(root);
+  for (let day = 1; day <= 14; day++) writeFileSync(join(root, `workbench-202611${String(day).padStart(2, "0")}T030000Z-12.db`), "scheduled");
+  await setLogin("owner", password);
+  const guestId = await setLogin("guest", password);
+  createAccount({ name: "Owner only", kind: "relay", adapter: "manual" });
+  inWorkspace(guestId, () => createAccount({ name: "Guest only", kind: "relay", adapter: "manual" }));
+  const [owner, guest] = await Promise.all([cookieFor("owner"), cookieFor("guest")]);
+  const run = (cookie: string, callerOrigin = origin) => backup(request("/api/backup", { method: "POST", cookie, origin: callerOrigin }));
+  expect((await run("")).status).toBe(401);
+  expect((await run(owner, "https://example.com")).status).toBe(403);
+  for (const [cookie, folder, name] of [[owner, root, "Owner only"], [guest, join(root, "workspaces", String(guestId)), "Guest only"]]) {
+    const [a, b] = await Promise.all([run(cookie), run(cookie)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    const first = await a.json();
+    expect(await b.json()).toEqual(first);
+    expect(first.file).not.toContain("/");
+    const file = join(folder, "manual", first.file);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const copy = new DatabaseSync(file, { readOnly: true });
+    try { expect(copy.prepare("SELECT name FROM accounts").all()).toEqual([{ name }]); } finally { copy.close(); }
+  }
+  for (let i = 0; i < 15; i++) expect((await run(owner)).status).toBe(200);
+  expect(readdirSync(join(root, "manual")).filter((file) => file.endsWith(".db"))).toHaveLength(14);
+  expect(readdirSync(root).filter((file) => file.endsWith(".db"))).toHaveLength(14);
+  expect((await configTemplate(request("/api/settings/template"))).status).toBe(401);
+  const template = await configTemplate(request("/api/settings/template", { cookie: guest }));
+  expect(await template.text()).toBe(readFileSync(".env.example", "utf8"));
 });
