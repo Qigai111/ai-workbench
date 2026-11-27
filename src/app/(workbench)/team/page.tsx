@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useApi } from "@/components/ClientPage";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import type { TeamMember, TeamReport } from "@/lib/team-spend";
 import { usagePeriods, type UsagePeriod } from "@/lib/usage-analytics";
 import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
@@ -114,7 +115,7 @@ export default function TeamPage() {
   const [metric, setMetric] = useState<Metric>("tokens");
   const [currencyChoice, setCurrencyChoice] = useState("");
   return <>
-    <div className="topbar"><div><h1>团队用量与花费</h1><p className="topbar-copy">按日、周、月查看成员用量和已记录花费。</p></div></div>
+    <WorkspaceHeader area="team" />
     <div className={styles.controls}>
       <div className="filters" role="group" aria-label="统计周期">{([["day", "日"], ["week", "周"], ["month", "月"]] as const).map(([key, label]) => <button key={key} type="button" className={`filter${period === key ? " active" : ""}`} aria-pressed={period === key} onClick={() => setPeriod(key)}>{label}</button>)}</div>
       <div className={styles.dateControls}><label className={styles.currencySelect}>统计日期<input type="date" className="analytics-input" min="1000-01-01" max={today || undefined} value={date || today} disabled={!today} onChange={(event) => { if (event.target.validity.valid) setDate(event.target.value === today ? "" : event.target.value); }} /></label>

@@ -2,7 +2,7 @@
 
 成员继续使用 Codex 桌面端。桌面的本地项目定时任务通过 `$aiw-codex-quota` 调用本机 MCP。本机程序查询额度并直接上报到 Workbench。任务记录只收到上报状态和采样时间。
 
-Workbench 的「AI 账户 → Codex 本机同步」展示个人 Codex 快照。每位成员保留一份最新快照和一个有效期为 30 天的上传密钥。换发会使旧密钥失效，撤销保留上次快照。快照仅本人可见。窗口过了重置时间或快照超过 24 小时后，当前可用量显示「未知」。模拟模式仅在隔离实例显式启用 `AIW_CODEX_CONNECTOR_ALLOW_MOCK=true` 后可用。
+Workbench 的「账户与用量 → Codex 本机同步」展示个人 Codex 快照。每位成员保留一份最新快照和一个有效期为 30 天的上传密钥。换发会使旧密钥失效，撤销保留上次快照。快照仅本人可见。窗口过了重置时间或快照超过 24 小时后，当前可用量显示「未知」。模拟模式仅在隔离实例显式启用 `AIW_CODEX_CONNECTOR_ALLOW_MOCK=true` 后可用。
 
 ## 1. 连接隔离 Workbench
 
@@ -39,7 +39,7 @@ Windows 配置程序将 Skill 安装到 `~/.agents/skills/aiw-codex-quota/SKILL.
 
 ### Windows 桌面客户端
 
-1. 登录 Workbench 并打开「AI 账户 → Codex 本机同步」。点击「下载 Windows 配置程序」，把 `ai-workbench-codex-quota.ps1` 保存到 Windows「下载」文件夹，保留文件名。
+1. 登录 Workbench 并打开「账户与用量 → Codex 本机同步」。点击「下载 Windows 配置程序」，把 `ai-workbench-codex-quota.ps1` 保存到 Windows「下载」文件夹，保留文件名。
 2. 确认 Windows 电脑能打开页面填写的 Workbench 地址，在该电脑的 PowerShell 运行整段配置命令。
 3. 程序先检查网络连接和官方 Codex Plus 登录。看到隐藏输入提示后，回到网页生成并复制上传密钥，再粘贴进 PowerShell 提示中。用先前保存的上传密钥也可以。密钥只显示一次，请勿粘贴到普通命令行或聊天。程序会上传一次快照、保存配对并配置本机 MCP 和 Skill。
 4. 安装成功后刷新 Workbench，在「总览 → 当前余额与额度」或同步页查看本人的采样时间、额度和积分，并与同一 Plus 账户的官方页面核对。重启 Codex 桌面端，在新的本地项目对话运行 `$aiw-codex-quota 同步一次`。[Codex 官方用量](https://chatgpt.com/codex/settings/usage)

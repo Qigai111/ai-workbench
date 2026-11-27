@@ -3,10 +3,12 @@ import { bodyLabel, libraryKinds, type LibraryEntry } from "@/lib/library";
 import { CopyLibraryText } from "@/components/CopyLibraryText";
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" });
+const dayFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium" });
 
-export function EntryByline({ entry, mine = false }: { entry: LibraryEntry; mine?: boolean }) {
+export function EntryByline({ entry, mine = false, compact = false }: { entry: LibraryEntry; mine?: boolean; compact?: boolean }) {
+  const updated = dateFormat.format(new Date(entry.updatedAt));
   return <div className="library-meta"><span className="tag">{libraryKinds[entry.kind]}</span>
-    <span>{entry.author}</span><time dateTime={entry.updatedAt}>更新于 {dateFormat.format(new Date(entry.updatedAt))}（北京时间）</time>
+    <span className="entry-author" title={entry.author}>{entry.author}</span><time dateTime={entry.updatedAt} title={`${updated}（北京时间）`}>更新于 {compact ? dayFormat.format(new Date(entry.updatedAt)) : `${updated}（北京时间）`}</time>
     {mine && <span className="tag">{entry.publishedAt ? "团队可见" : "私有"}</span>}
   </div>;
 }

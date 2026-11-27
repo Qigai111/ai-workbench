@@ -1,32 +1,44 @@
 "use client";
 
 import { useState } from "react";
-import { Link2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Link2, Plus, Search, X } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { LibraryEditor } from "@/components/LibraryEditor";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { EntryByline, EntryCopyAction, EntrySource, LibraryEntryContent } from "@/components/LibraryEntryContent";
-import { entryMatches, kindsFor, librarySharePath, searchFields, type LibraryEntry, type LibraryFields, type LibraryKind, type LibraryMode, type SearchField } from "@/lib/library";
+import { entryMatches, informationKinds, isChannelExperience, libraryFilter, librarySharePath, resourceKinds, searchFields, type LibraryEntry, type LibraryFields, type LibraryFilter, type SearchField } from "@/lib/library";
 
 type Scope = "team" | "mine";
 interface LibraryResponse { scope: Scope; entries: LibraryEntry[]; }
 
-export function LibraryPage({ mode }: { mode: LibraryMode }) {
-  const information = mode === "information";
-  const kinds = kindsFor(mode);
-  const [scope, setScope] = useState<Scope>("team");
-  const query = useApi<LibraryResponse>(`/api/library?mode=${mode}&scope=${scope}`, { scope, entries: [] });
+export function LibraryPage() {
+  const params = useSearchParams();
+  const scope = params.get("scope") === "mine" ? "mine" : "team";
+  const filter = libraryFilter(params.get("kind"));
+  const channel = params.get("channel") ?? "";
+  const query = useApi<LibraryResponse>(`/api/library?mode=all&scope=${scope}`, { scope, entries: [] });
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<LibraryKind | "">("");
   const [field, setField] = useState<SearchField>("all");
   const [editor, setEditor] = useState<LibraryEntry | "new" | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const editing = editor === "new" ? null : editor;
-  const matches = query.data.entries.filter((entry) => entryMatches(entry, filter, search, field));
-  const filtered = Boolean(search.trim() || filter);
+  const matches = query.data.entries.filter((entry) => (!channel || isChannelExperience(entry, channel)) && entryMatches(entry, filter, search, field));
+  const channels = [...new Set(query.data.entries.filter((entry) => entry.kind === "channel").map((entry) => entry.title))].sort();
+  const filtered = Boolean(search.trim() || filter || channel);
 
-  function clearFilters() { setSearch(""); setFilter(""); setField("all"); }
+  function navigate(nextFilter: LibraryFilter, nextScope: Scope, nextChannel = "") {
+    const next = new URLSearchParams();
+    if (nextScope === "mine") next.set("scope", "mine");
+    if (nextFilter) next.set("kind", nextFilter);
+    if (nextChannel) next.set("channel", nextChannel);
+    const href = next.size ? `/resources?${next}` : "/resources";
+    if (href !== window.location.pathname + window.location.search) window.history.pushState(null, "", href);
+  }
+
+  function clearFilters() { setSearch(""); setField("all"); navigate("", scope); }
 
   function open(entry: LibraryEntry | "new") {
     setError("");
@@ -41,9 +53,8 @@ export function LibraryPage({ mode }: { mode: LibraryMode }) {
       await apiRequest("/api/library", { method: "POST", body: JSON.stringify(body) });
       setEditor(null);
       setMessage(success);
-      if (moveToMine) clearFilters();
-      if (moveToMine && scope !== "mine") setScope("mine");
-      else await query.refresh();
+      if (moveToMine) { setSearch(""); setField("all"); navigate("", "mine"); }
+      if (!moveToMine || scope === "mine") await query.refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "操作失败"); }
     finally { setSaving(false); }
   }
@@ -59,50 +70,56 @@ export function LibraryPage({ mode }: { mode: LibraryMode }) {
       setMessage(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
         ? "已复制本机链接。通过 SSH 访问的同事需要先在自己的电脑建立同端口的隧道。" : "已复制团队链接。成员登录后可查看。");
     }
-    catch { setMessage("可从条目的「查看分享」复制链接地址。"); }
+    catch { setMessage("可从已发布条目的标题复制链接地址。"); }
   }
 
   return <>
-    <div className="topbar"><div><h1>{information ? "信息中心" : "团队 AI 资源库"}</h1><p className="topbar-copy">{information ? "团队公告、模型与套餐变动、服务状态" : "查找同事分享的案例、操作指南、AI 渠道和可复用资料。"}</p></div>
-      <button className="button primary" onClick={() => open("new")}><Plus size={15} aria-hidden="true" />{information ? "新建信息" : "添加资源"}</button></div>
-    <div className="library-toolbar">
-      <div className="filters" role="group" aria-label="可见范围">{(["team", "mine"] as const).map((value) => <button type="button" key={value} className={`filter${scope === value ? " active" : ""}`} aria-pressed={scope === value} onClick={() => { setScope(value); setError(""); setMessage(""); }}>{value === "team" ? "团队共享" : "我的条目"}</button>)}</div>
-      {!information && <div className="field"><select aria-label="搜索范围" value={field} onChange={(event) => setField(event.target.value as SearchField)}>{Object.entries(searchFields).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>}
-      <div className="field library-search"><Search size={15} aria-hidden="true" /><input type="search" value={search} aria-label="搜索条目" placeholder={field === "all" ? "搜索标题、内容或标签" : `搜索${searchFields[field]}`} onChange={(event) => setSearch(event.target.value)} /></div>
+    <WorkspaceHeader area="team"><button className="button primary" onClick={() => open("new")}><Plus size={15} aria-hidden="true" />新建条目</button></WorkspaceHeader>
+    <section className="team-library" aria-label="资料与动态"><div className="library-toolbar">
+      <div className="ledger-controls" role="group" aria-label="可见范围">{(["team", "mine"] as const).map((value) => <button type="button" key={value} aria-pressed={scope === value} onClick={() => { navigate(filter, value, channel); setError(""); setMessage(""); }}>{value === "team" ? "团队共享" : "我的条目"}</button>)}</div>
+      <div className="field"><select aria-label="筛选类型" value={filter} onChange={(event) => navigate(libraryFilter(event.target.value), scope)}><option value="">全部类型</option>
+        <optgroup label="资料与经验">{Object.entries(resourceKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</optgroup>
+        <optgroup label="团队动态"><option value="updates">全部动态</option>{Object.entries(informationKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</optgroup>
+      </select></div>
+      <div className="library-search"><Search size={15} aria-hidden="true" /><input type="search" value={search} aria-label="搜索条目" placeholder={field === "all" ? "搜索资料与动态" : `搜索${searchFields[field]}`} onChange={(event) => setSearch(event.target.value)} />
+        <select aria-label="搜索范围" value={field} onChange={(event) => setField(event.target.value as SearchField)}>{Object.entries(searchFields).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
       {(filtered || field !== "all") && <button className="button small" onClick={clearFilters}>清除筛选</button>}
     </div>
-    <div className="filters library-kinds" role="group" aria-label="筛选类型">{Object.entries({ "": "全部类型", ...kinds }).map(([key, label]) =>
-      <button className={`filter${filter === key ? " active" : ""}`} type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key as typeof filter)}>{label}</button>)}</div>
+    {channel && <button className="button small channel-filter" onClick={() => navigate(filter, scope)} aria-label={`清除渠道筛选 ${channel}`}>{channel} · 案例与指南 <X size={14} aria-hidden="true" /></button>}
     {(query.error || (!editor && error)) && <p className="notice page-error" role="alert">{query.error || error}</p>}
     {message && <p className="library-feedback secondary" role="status">{message}</p>}
     {!query.loading && !query.error && filtered && <p className="library-feedback secondary" role="status">找到 {matches.length} 个条目</p>}
-    {!matches.length && !query.error && !filtered && <p className="empty">{query.loading ? "正在读取…" : scope === "team" ? "暂无团队发布。保存自己的条目后，可在「我的条目」发布。" : "你还没有条目"}</p>}
-    <div className="library-grid">
+    {!matches.length && !query.error && (query.loading || !filtered) && <p className="empty">{query.loading ? "正在读取…" : scope === "team" ? "暂无团队发布。可先新建条目，再发布给同事。" : "你还没有条目"}</p>}
+    <div className="library-list">
       {matches.map((entry) => {
         const sharePath = entry.publishedAt && librarySharePath(entry.id);
         return <article key={entry.id} className="library-entry" aria-label={entry.title}>
-        <EntryByline entry={entry} mine={scope === "mine"} />
-        <h2>{entry.title}</h2>
+        <div className="entry-overview">
+        <h2>{sharePath ? <a className="entry-title" href={sharePath} title="打开团队分享">{entry.title}</a> : entry.title}</h2>
+        <EntryByline entry={entry} mine={scope === "mine"} compact />
         {entry.task && <p className="secondary-text">{entry.task}</p>}
-        {(entry.body || entry.task || entry.tool || entry.model || entry.channel || entry.version || entry.license) && <details className="library-body" open={information || undefined}><summary>{entry.kind === "skill" ? "预览 Skill" : "查看内容"}</summary><LibraryEntryContent entry={entry} /></details>}
         {entry.tags && <div className="library-meta">{entry.tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean).map((tag, index) => <span className="tag" key={`${tag}:${index}`}>{tag}</span>)}</div>}
+        </div>
         <div className="library-actions">
           <EntrySource entry={entry} />
           <EntryCopyAction entry={entry} />
-          {sharePath && <><a className="button small" href={sharePath}>查看分享</a><button type="button" className="button small" onClick={() => void copyShareLink(sharePath)}><Link2 size={14} aria-hidden="true" />复制团队链接</button></>}
+          {entry.kind === "channel" && <button type="button" className="button small" onClick={() => { setSearch(""); setField("all"); navigate("", scope, entry.title); }}>相关案例与指南</button>}
+          {sharePath && <button type="button" className="button small" onClick={() => void copyShareLink(sharePath)}><Link2 size={14} aria-hidden="true" />复制团队链接</button>}
           {entry.editable && <>
-            <button type="button" className="button small" aria-label={`编辑 ${entry.title}`} title="编辑" onClick={() => open(entry)}><Pencil size={14} aria-hidden="true" /></button>
-            <button type="button" className="button small" disabled={saving} onClick={() => {
-              if (entry.publishedAt || window.confirm(`发布“${entry.title}”？所有已登录的团队成员都能查看，请确认内容中没有账号、密钥或私人信息。`)) {
-                void write({ action: entry.publishedAt ? "withdraw" : "publish", id: entry.id }, entry.publishedAt ? "已撤回，条目仅自己可见" : "已发布到团队");
-              }
-            }}>{entry.publishedAt ? "撤回" : "发布到团队"}</button>
-            <button type="button" className="button small danger" disabled={saving} aria-label={`删除 ${entry.title}`} title="删除" onClick={() => { if (window.confirm(`删除“${entry.title}”？`)) void write({ action: "delete", id: entry.id }, "已删除"); }}><Trash2 size={14} aria-hidden="true" /></button>
+            {!entry.publishedAt && <button type="button" className="button small" disabled={saving} onClick={() => {
+              if (window.confirm(`发布“${entry.title}”？所有已登录的团队成员都能查看，请确认内容中没有账号、密钥或私人信息。`)) void write({ action: "publish", id: entry.id }, "已发布到团队");
+            }}>发布到团队</button>}
+            <details className="entry-management"><summary>管理条目</summary><div className="library-actions">
+              <button type="button" className="button small" disabled={saving} onClick={() => open(entry)}>编辑</button>
+              {entry.publishedAt && <button type="button" className="button small" disabled={saving} onClick={() => void write({ action: "withdraw", id: entry.id }, "已撤回，条目仅自己可见")}>撤回</button>}
+              <button type="button" className="button small danger" disabled={saving} onClick={() => { if (window.confirm(`删除“${entry.title}”？`)) void write({ action: "delete", id: entry.id }, "已删除"); }}>删除</button>
+            </div></details>
           </>}
         </div>
+        {(entry.body || entry.task || entry.tool || entry.model || entry.channel || entry.version || entry.license) && <details className="library-body" open={Object.hasOwn(informationKinds, entry.kind) || undefined}><summary>{entry.kind === "skill" ? "预览 Skill" : "查看内容"}</summary><LibraryEntryContent entry={entry} /></details>}
       </article>; })}
-    </div>
-    {editor && <LibraryEditor mode={mode} entry={editing} initialKind={filter || (information ? "notice" : "link")} busy={saving} error={error}
+    </div></section>
+    {editor && <LibraryEditor entry={editing} initialKind={filter === "updates" ? "notice" : filter || (channel ? "case" : "link")} initialChannel={channel} channels={channels} busy={saving} error={error}
       onClose={() => { if (!saving) setEditor(null); }} onSave={submit} />}
   </>;
 }

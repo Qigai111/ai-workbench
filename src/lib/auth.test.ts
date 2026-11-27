@@ -197,6 +197,16 @@ it("keeps payments and budgets private and only shares deliberately published en
   expect((await write(editFinance, "/api/finance", guest, { action: "removeCash", id: 1 })).status).toBe(404);
   expect((await finance(request("/api/finance?month=2026-13", { cookie: guest }))).status).toBe(400);
 
+  const account = createAccount({ name: "Owner API", kind: "relay", adapter: "sub2api" });
+  createSubscription({ name: "Personal plan", priceMinor: null, currency: "", billingCycle: "custom", autoRenew: true,
+    renewDate: null, accountId: account.id, manualUsed: "", notes: "Private note" });
+  const ledger = "/api/finance?month=2026-10&include=subscriptions";
+  expect((await finance(request(ledger))).status).toBe(401);
+  expect(await (await finance(request(ledger, { cookie: owner }))).json()).toMatchObject({ month: "2026-10", cash: [], currencies: [], catalog: {
+    accounts: [{ id: account.id, name: "Owner API", adapter: "sub2api" }], subscriptions: [{ name: "Personal plan", priceMinor: null }],
+  } });
+  expect(await (await finance(request(ledger, { cookie: guest }))).json()).toMatchObject({ catalog: { accounts: [], subscriptions: [] } });
+
   const resource = { action: "save", kind: "skill", title: "Documentation helper", body: "# Skill", url: "https://example.com/source", tags: "Docs", tool: "Codex", version: "1", license: "MIT" };
   const team = "/api/library?scope=team";
   const mine = "/api/library?scope=mine";
@@ -219,6 +229,14 @@ it("keeps payments and budgets private and only shares deliberately published en
   expect((await post(owner, { action: "withdraw", id: saved.id })).status).toBe(200);
   expect(await entries(team, guest)).toEqual([]);
   expect(await entries(mine, owner)).toMatchObject([{ publishedAt: null }]);
+  expect((await post(owner, { ...resource, kind: "notice", title: "Team news" })).status).toBe(200);
+  const [news] = await entries(`${mine}&mode=information`, owner);
+  expect((await post(owner, { action: "publish", id: news.id })).status).toBe(200);
+  expect(await entries(`${team}&mode=all`, guest)).toMatchObject([{ kind: "notice", editable: false }]);
+  expect(await entries(`${mine}&mode=all`, guest)).toEqual([]);
+  expect(await entries(`${mine}&mode=all`, owner)).toHaveLength(2);
+  expect((await post(owner, { action: "publish", id: saved.id })).status).toBe(200);
+  expect(await entries(`${team}&mode=all`, guest)).toHaveLength(2);
 }, 15_000);
 
 const credentialsPath = "/api/auth/credentials";

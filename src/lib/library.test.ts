@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { entryMatches, librarySharePath, type LibraryEntry } from "@/lib/library";
+import { entryMatches, isChannelExperience, libraryFilter, librarySharePath, type LibraryEntry } from "@/lib/library";
 
 it("preserves legacy content, visibility, IDs and dates when adding the new knowledge types", () => {
   const db = new DatabaseSync(":memory:");
@@ -33,6 +33,13 @@ it("combines type and field searches across Chinese and full-width text", () => 
   expect(entryMatches(entry, "", "访谈", "model")).toBe(false);
   expect(entryMatches(entry, "", "model a", "model")).toBe(true);
   expect(entryMatches({ ...entry, kind: "channel", title: "采购目录", url: "https://tools.example/" }, "channel", "采购 tools", "channel")).toBe(true);
+  expect(isChannelExperience(entry, "团队入口")).toBe(true);
+  expect(isChannelExperience({ ...entry, kind: "case", channel: "  Ｗｅｂ " }, "web")).toBe(true);
+  expect(isChannelExperience(entry, "团队")).toBe(false);
+  expect(isChannelExperience({ ...entry, kind: "notice" }, "团队入口")).toBe(false);
+  expect(entryMatches({ ...entry, kind: "release" }, "updates", "", "all")).toBe(true);
+  expect(entryMatches(entry, "updates", "", "all")).toBe(false);
+  expect(libraryFilter("toString")).toBe("");
 });
 
 it("keeps the share sign-in destination on a single entry of this instance", () => {

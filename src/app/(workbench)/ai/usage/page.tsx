@@ -1,9 +1,10 @@
 "use client";
 
-import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { ClientPage, useApi } from "@/components/ClientPage";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { ModelEfficiency } from "@/components/ModelEfficiency";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
@@ -55,7 +56,8 @@ function UsageTrend({ dates, days, metric, currency, selected, onSelect }: {
 
 export default function UsageAnalyticsPage() {
   const [period, setPeriod] = useState<UsagePeriod>("week");
-  const [accountId, setAccountId] = useState("");
+  const params = useSearchParams();
+  const accountId = params.get("account") ?? "";
   const [date, setDate] = useState("");
   const [metric, setMetric] = useState<UsageMetric>("tokens");
   const [currencyChoice, setCurrencyChoice] = useState("");
@@ -82,14 +84,16 @@ export default function UsageAnalyticsPage() {
   const syncing = account && refreshing.has(account.id);
 
   return <ClientPage>
-    <div className="topbar analytics-topbar"><div><Link className="text-link" href="/ai"><ArrowLeft size={14} aria-hidden="true" />AI 资源</Link><h1>用量分析</h1></div>
+    <WorkspaceHeader area="ai">
       <button className="button" disabled={!account?.canRefresh || syncing} onClick={() => account && void refreshAccount(account)}>
         <RefreshCw size={15} aria-hidden="true" className={syncing ? "sync-spinner" : undefined} />{syncing ? "同步中" : "刷新用量"}
       </button>
-    </div>
+    </WorkspaceHeader>
     <div className="analytics-controls">
       <div className="analytics-control-group">
-        <select className="analytics-input" aria-label="用量账户" value={account?.id ?? ""} disabled={!meta?.accounts.length} onChange={(event) => { setAccountId(event.target.value); setSelection(null); }}>
+        <select className="analytics-input" aria-label="用量账户" value={account?.id ?? ""} disabled={!meta?.accounts.length} onChange={(event) => {
+          window.history.pushState(null, "", `/ai/usage?account=${encodeURIComponent(event.target.value)}`); setSelection(null);
+        }}>
           {!meta?.accounts.length && <option value="">{meta ? "暂无 Sub2API 账户" : "读取账户…"}</option>}
           {meta?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}{item.archived ? "（已归档）" : ""}</option>)}
         </select>
@@ -104,7 +108,7 @@ export default function UsageAnalyticsPage() {
         <button className="icon-button" title="下一周期" aria-label="下一周期" disabled={!next || !today || next > today} onClick={() => next && navigate(next)}><ChevronRight size={17} /></button>
       </div>
     </div>
-    {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button></div>}
+    {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button>{accountId && <button className="button small" onClick={() => { window.history.pushState(null, "", "/ai/usage"); setSelection(null); }}>返回默认账户</button>}</div>}
     {!data ? !error && <div className="empty" role="status">正在读取用量…</div> : <>
       <div className="analytics-context"><span>{data.start}{data.end !== data.start && ` 至 ${data.end}`} · 北京时间</span><span>有记录：{data.days.length} / {dates.length} 天</span></div>
       <dl className="analytics-summary">

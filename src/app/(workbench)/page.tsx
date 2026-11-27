@@ -27,6 +27,12 @@ export default function HomePage() {
   const { refreshAccount, refreshing } = useAccountRefresh(refresh, setMessage);
   const dueSoon = data.subscriptions.filter((item) => { const days = daysUntil(item.renewDate, data.bill?.today ?? data.today); return days !== null && days <= 14 && days >= 0; });
   const dateText = useMemo(() => data.today ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "full", timeZone: data.timezone }).format(new Date(`${data.today}T12:00:00Z`)) : "正在读取日期", [data.today, data.timezone]);
+  const billing = data.bill && <FinanceSummary bill={data.bill} home>
+    {dueSoon.length > 0 && <div className="upcoming-renewals">
+      <div className="section-heading"><h3>14 天内续费或到期</h3><Link className="text-link" href="/finance#subscriptions">管理订阅 <ArrowUpRight size={14} /></Link></div>
+      {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.priceMinor === null || !item.currency ? "价格未知" : billingMoney(minorToCost(item.priceMinor), item.currency)}</span></div>)}
+    </div>}
+  </FinanceSummary>;
   const resources = <section aria-label="当前余额与额度">
     <div className="section-heading"><h2>当前余额与额度</h2><Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></div>
     <div className="resource-grid">
@@ -41,14 +47,7 @@ export default function HomePage() {
   return <ClientPage>
     <div className="topbar"><div><h1>AI 工作台</h1><p className="topbar-copy">{dateText}</p></div><Link className="text-link" href="/ai/usage">查看用量明细 <ArrowUpRight size={14} /></Link></div>
     {error && <div className="notice page-error" role="alert">{error}</div>}
-    <div className="page-grid">
-      {data.bill && <FinanceSummary bill={data.bill} home />}
-      {dueSoon.length > 0 && <section className="renewals">
-        <div className="section-heading"><h2>即将续费 / 到期</h2><Link className="text-link" href="/subscriptions">管理订阅 <ArrowUpRight size={14} /></Link></div>
-        {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.priceMinor === null || !item.currency ? "价格未知" : billingMoney(minorToCost(item.priceMinor), item.currency)}</span></div>)}
-      </section>}
-      {data.usage ? <UsageOverview usage={data.usage} resources={resources} /> : !error && <div className="empty" role="status">正在读取总览…</div>}
-    </div>
+    {data.usage ? <UsageOverview usage={data.usage} billing={billing} resources={resources} /> : !error && <div className="empty" role="status">正在读取总览…</div>}
     {message && <button className="toast" onClick={() => setMessage("")}>{message}</button>}
   </ClientPage>;
 }

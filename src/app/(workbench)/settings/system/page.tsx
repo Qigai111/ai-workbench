@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { useState, type FormEvent } from "react";
 import { Archive, Copy, DatabaseBackup, ExternalLink, KeyRound, Save, ShieldCheck } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
@@ -43,7 +43,7 @@ export default function SystemSettingsPage() {
   }
 
   return <>
-    <div className="topbar"><h1>高级与系统设置</h1><Link className="button" href="/settings">返回个人设置</Link></div>
+    <WorkspaceHeader area="settings" />
     {(error || actionError) && <p className="notice page-error" role="alert">{actionError || error}</p>}
     {message && <p className="notice page-error" role="status">{message}</p>}
     <div className="profile-layout">

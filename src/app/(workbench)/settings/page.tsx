@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { LockKeyhole, Save, Settings2, ShieldCheck, UserRound } from "lucide-react";
+import { LockKeyhole, Save, ShieldCheck, UserRound } from "lucide-react";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
@@ -87,9 +88,7 @@ export default function SettingsPage() {
   };
 
   return <ClientPage>
-    <div className="topbar">
-      <div><h1>个人设置</h1><p className="topbar-copy">调整团队身份，并查看当前工作区和登录保护。</p></div>
-    </div>
+    <WorkspaceHeader area="settings" />
     {error && <div className="notice page-error" role="alert">{error}</div>}
     <div className="profile-layout">
       <section className="panel" aria-labelledby="profile-heading">
@@ -102,8 +101,8 @@ export default function SettingsPage() {
       <section className="panel" aria-labelledby="workspace-heading">
         <div className="panel-header"><div><h2 id="workspace-heading">我的工作区</h2><p>只有你能管理此工作区的 AI 账户、订阅和预算。</p></div><ShieldCheck size={21} aria-hidden="true" /></div>
         <dl className="workspace-stats">
-          <div><dt>AI 账户</dt><dd>{data.profile.username ? data.workspace.accounts : "—"}</dd></div>
-          <div><dt>已记录订阅</dt><dd>{data.profile.username ? data.workspace.subscriptions : "—"}</dd></div>
+          <div><dt><Link className="text-link" href="/ai">AI 账户</Link></dt><dd>{data.profile.username ? data.workspace.accounts : "—"}</dd></div>
+          <div><dt><Link className="text-link" href="/finance#subscriptions">已记录订阅</Link></dt><dd>{data.profile.username ? data.workspace.subscriptions : "—"}</dd></div>
         </dl>
       </section>
       <section className="panel" aria-labelledby="security-heading">
@@ -113,7 +112,6 @@ export default function SettingsPage() {
           <div className="profile-security-row"><span>会话策略</span><strong>7 天，退出即撤销</strong></div>
           <div className="notice">可在顶栏点击「切换账号」退出并登录其他用户。忘记密码时联系管理员重设；重设会立即撤销旧会话。</div>
           <div className="notice">团队榜对其他成员展示你的团队代号及周期用量、花费汇总；不会显示你的账户名称、余额或凭据。</div>
-          <div className="form-actions"><Link className="button" href="/settings/system"><Settings2 size={15} aria-hidden="true" />高级与系统设置</Link><Link className="button" href="/ai">管理 AI 账户</Link></div>
         </div>
       </section>
       {message && <button className="toast" role="status" onClick={() => setMessage("")}>{message}</button>}

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { readMonthBill, removeCashEntry, saveCashEntry, setMonthlyBudget } from "@/db/finance";
+import { subscriptionCatalog } from "@/db/repositories";
 import { withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
 import { MAX_MINOR } from "@/lib/finance";
@@ -21,9 +22,11 @@ const today = () => todayInTimezone(ANALYTICS_TIMEZONE);
 
 export const GET = withWorkspace((request) => {
   const date = today();
-  const month = new URL(request.url).searchParams.get("month") ?? date.slice(0, 7);
+  const params = new URL(request.url).searchParams;
+  const month = params.get("month") ?? date.slice(0, 7);
   if (!monthSchema.safeParse(month).success || month > date.slice(0, 7)) return Response.json({ error: "月份无效" }, { status: 400 });
-  return Response.json(readMonthBill(month, date));
+  const bill = readMonthBill(month, date);
+  return Response.json(params.get("include") === "subscriptions" ? { ...bill, catalog: subscriptionCatalog() } : bill);
 });
 
 export const POST = withWorkspace(async (request) => {

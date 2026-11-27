@@ -31,7 +31,7 @@ function Trend({ report }: { report: PeriodOverview }) {
   const point = inspected ? report.trend.findIndex(({ date }) => date === inspected) : values.indexOf(peak);
   const value = values[point];
   const pointLabel = (index: number) => values[index] === null ? "无数据" : `${currency} ${formatUsageCost(values[index]!)}`;
-  return <section className={styles.panel} aria-label="实扣趋势">
+  return <section className={styles.trend} aria-label="实扣趋势">
     <div className={styles.sectionHead}><h2><ChartColumnIncreasing size={17} aria-hidden="true" />{report.period === "day" ? "最近 7 天" : usagePeriods[report.period]}实扣趋势</h2>
       {currencies.length > 1 && <select className="analytics-input" aria-label="趋势币种" value={currency} onChange={(event) => { setChoice(event.target.value); setInspected(null); }}>
         {currencies.map((unit) => <option key={unit}>{unit}</option>)}
@@ -75,7 +75,7 @@ function RankList({ rows, label, currency }: { rows: RankedAmount[]; label: stri
 }
 
 function CostRanking({ title, groups }: { title: string; groups: PeriodOverview["accounts"] }) {
-  return <section className={styles.panel} aria-label={title}>
+  return <section className={styles.rankPanel} aria-label={title}>
     <div className={styles.sectionHead}><h2><WalletCards size={17} aria-hidden="true" />{title}</h2><span>前 3 名</span></div>
     {groups.length ? groups.map(({ currency, rows }) => <RankList key={currency} rows={rows} label={`${currency} ${title}`} currency={currency} />)
       : <p className="empty">暂无已报告的实扣</p>}
@@ -106,7 +106,7 @@ function ModelRanking({ report }: { report: PeriodOverview }) {
   const rows = (metric === "actualCost" ? models.find((group) => group.currency === currency)?.rows : modelUsage[metric]) ?? [];
   const title = `${usagePeriods[report.period]}模型排行`;
   const reconciled = coverage.reconciled[metric];
-  return <section className={styles.panel} aria-label={title}>
+  return <section className={styles.rankPanel} aria-label={title}>
     <div className={styles.sectionHead}><h2><Layers3 size={17} aria-hidden="true" />{title}</h2><span>前 3 名</span></div>
     <div className={styles.rankControls}>
       <div className="filters" role="group" aria-label="模型排行指标">{modelMetricKeys.map((key) =>
@@ -125,13 +125,13 @@ function ModelRanking({ report }: { report: PeriodOverview }) {
 
 function PreviousMonthCoverage({ month }: { month: UsageSummary["previousMonth"] }) {
   const { start, end, coverage } = month;
-  return <section className={`${styles.panel} ${styles.billingCoverage}`} aria-label="上月计费数据检查">
-    <div className={styles.sectionHead}><h2>上月计费数据检查</h2><span>{start} 至 {end}</span></div>
+  return <details className={styles.billingCoverage}>
+    <summary>上月计费数据检查 · {start} 至 {end}</summary>
     <p className={styles.caption}>{coverage.complete ? "上月 Sub2API 日用量和模型实扣已对齐。比较套餐还需确认价格、模型、功能和额度。"
       : "上月 Sub2API 数据不足以比较计费方案。"}</p>
     <p className={styles.caption}>当前 Sub2API 账户 · 有日记录 {coverage.reported}/{coverage.slots} · 有实扣 {coverage.priced}/{coverage.slots} · 模型实扣与日汇总一致 {coverage.reconciled.actualCost}/{coverage.slots} 个账户日</p>
     <CoverageDetails coverage={coverage} />
-  </section>;
+  </details>;
 }
 
 function SpendLeaders({ report }: { report: PeriodOverview }) {
@@ -147,16 +147,13 @@ function SpendLeaders({ report }: { report: PeriodOverview }) {
   </dl>;
 }
 
-export function UsageOverview({ usage, resources }: { usage: UsageSummary; resources: ReactNode }) {
+export function UsageOverview({ usage, billing, resources }: { usage: UsageSummary; billing: ReactNode; resources: ReactNode }) {
   const [period, setPeriod] = useState<UsagePeriod>("month");
   const report = usage.periods.find((item) => item.period === period)!;
-  if (!usage.accountCount) return <div className={styles.dashboard}>
-    <section className={styles.panel}><h2>还没有按量计费的账户</h2><p className={styles.caption}>接入 Sub2API 账户后可查看实扣、Tokens 和模型用量。</p>
-      <Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></section><aside className={styles.resources}>{resources}</aside>
-  </div>;
   return <div className={styles.dashboard}>
     <div className={styles.primary}>
-      <section className={`${styles.panel} ${styles.hero}`} aria-label="用量与实扣">
+      {usage.accountCount ? <div className={styles.activity}>
+      <section className={styles.hero} aria-label="用量与实扣">
         <div className={styles.sectionHead}><h2>{usagePeriods[period]}实扣</h2>
           <div className={styles.periods} role="group" aria-label="总览周期">{usage.periods.map((item) =>
             <button type="button" key={item.period} aria-pressed={period === item.period} onClick={() => setPeriod(item.period)}>{usagePeriods[item.period]}</button>)}
@@ -168,13 +165,15 @@ export function UsageOverview({ usage, resources }: { usage: UsageSummary; resou
         <SpendLeaders report={report} />
         <p className={styles.caption}>{shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间 · {usage.accountCount} 个 Sub2API 账户{report.coverage.priced < report.coverage.tracked && " · 仅计已报告实扣"}</p>
       </section>
-      <Trend key={period} report={report} />
+      <Trend key={period} report={report} /></div> : <section className={styles.panel}><h2>按量计费账户</h2><p className={styles.caption}>接入 Sub2API 账户后可查看实扣、Tokens 和模型用量。</p>
+        <Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></section>}
+      {billing}
     </div>
     <aside className={styles.resources}>{resources}</aside>
-    <div className={styles.rankings}>
+    {usage.accountCount > 0 && <div className={styles.rankings}>
       <CostRanking title={`${usagePeriods[period]}账户排行`} groups={report.accounts} />
       <ModelRanking report={report} />
-    </div>
-    <PreviousMonthCoverage month={usage.previousMonth} />
+      <PreviousMonthCoverage month={usage.previousMonth} />
+    </div>}
   </div>;
 }

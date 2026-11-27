@@ -1,32 +1,38 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import Link from "next/link";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { FinanceSummary } from "@/components/FinanceSummary";
 import { Modal } from "@/components/Modal";
-import { billingMoney, cashKinds, minorToCost, parseMinor, type CashEntry, type MonthBill } from "@/lib/finance";
+import { SubscriptionsPanel } from "@/components/SubscriptionsPanel";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import type { Subscription } from "@/lib/types";
+import { billingMoney, cashKinds, minorToCost, parseMinor, type CashEntry, type MonthBill, type SubscriptionCatalog } from "@/lib/finance";
 import { stepUsagePeriod } from "@/lib/usage-analytics";
 
-type Editor = { type: "budget"; currency: string; limit: number | null } | { type: "cash"; entry?: CashEntry };
+type Editor = { type: "budget"; currency: string; limit: number | null } | { type: "cash"; entry?: CashEntry; subscription?: Subscription };
 
 export default function FinancePage() {
   const [month, setMonth] = useState("");
-  const query = useApi<MonthBill | null>(`/api/finance${month ? `?month=${month}` : ""}`, null);
+  const query = useApi<(MonthBill & { catalog: SubscriptionCatalog }) | null>(`/api/finance?include=subscriptions${month ? `&month=${month}` : ""}`, null);
   const bill = query.data;
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [detail, setDetail] = useState<"cash" | "cost">("cash");
+  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const selected = month || query.data?.month || "";
   const latest = query.lastData?.today.slice(0, 7);
 
-  const openEditor = (next: Editor) => { setError(""); setEditor(next); };
+  const openEditor = (next: Editor) => { setError(""); setMessage(""); setEditor(next); };
   async function write(body: object, newMonth?: string) {
     setError("");
     setSaving(true);
     try {
       await apiRequest("/api/finance", { method: "POST", body: JSON.stringify(body) });
       setEditor(null);
+      if (newMonth) { setDetail("cash"); setMessage("付款记录已保存"); }
       if (newMonth && newMonth !== selected) setMonth(newMonth);
       else await query.refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "保存失败"); }
@@ -51,40 +57,38 @@ export default function FinancePage() {
   }
 
   return <>
-    <div className="topbar"><div><h1>月账单与预算</h1><p className="topbar-copy">按月查看使用成本、付款记录和预算。</p></div><Link className="button" href="/subscriptions">管理订阅</Link></div>
-    <div className="finance-toolbar">
-      <button className="button small" disabled={!selected || selected <= "1000-01"} onClick={() => setMonth(stepUsagePeriod("month", `${selected}-01`, -1).slice(0, 7))}>上个月</button>
+    <WorkspaceHeader area="finance"><div className="month-picker">
+      <button className="icon-button" title="上个月" aria-label="上个月" disabled={!selected || selected <= "1000-01"} onClick={() => setMonth(stepUsagePeriod("month", `${selected}-01`, -1).slice(0, 7))}><ChevronLeft size={17} /></button>
       <div className="field"><input aria-label="账单月份" type="month" value={selected} min="1000-01" max={latest} onChange={(event) => { if (event.target.validity.valid) setMonth(event.target.value); }} /></div>
-      <button className="button small" disabled={!selected || selected === latest} onClick={() => setMonth(stepUsagePeriod("month", `${selected}-01`, 1).slice(0, 7))}>下个月</button>
-      {latest && selected !== latest && <button className="button small" onClick={() => setMonth("")}>回到本月</button>}
-    </div>
-    {(query.error || (!editor && error)) && <p className="notice page-error" role="alert">{query.error || error}</p>}
+      <button className="icon-button" title="下个月" aria-label="下个月" disabled={!selected || selected === latest} onClick={() => setMonth(stepUsagePeriod("month", `${selected}-01`, 1).slice(0, 7))}><ChevronRight size={17} /></button>
+    </div>{latest && selected !== latest && <button className="button small" onClick={() => setMonth("")}>回到本月</button>}</WorkspaceHeader>
+    {(query.error || (!editor && error)) && <p className="notice page-error" role="alert">{query.error || error}{query.error && <> <button className="button small" onClick={() => void query.refresh()}>重新读取</button></>}</p>}
+    {message && <p className="library-feedback secondary" role="status">{message}</p>}
     {!bill && !query.error && <p className="empty" role="status">正在读取账单…</p>}
-    {bill && <div className="page-grid">
-      <FinanceSummary bill={bill} />
-      <section className="panel"><div className="panel-header"><div><h2>预算设置</h2><p>按币种设置当前所选月份的使用成本上限。</p></div><button className="button small" onClick={() => openEditor({ type: "budget", currency: "CNY", limit: null })}>设置预算</button></div>
-        {bill.currencies.some((item) => item.budgetMinor !== null) && <div className="panel-body finance-toolbar">{bill.currencies.filter((item) => item.budgetMinor !== null).map((item) => <button className="button small" key={item.currency} onClick={() => openEditor({ type: "budget", currency: item.currency, limit: item.budgetMinor })}>编辑 {item.currency} 预算</button>)}</div>}
-      </section>
-      <section className="panel"><div className="panel-header"><div><h2>使用成本明细</h2><p>API 实扣合计与套餐自然月或自然年分摊。</p></div></div>
-        {bill.rows.length ? <div className="table-wrap"><table><thead><tr><th>服务</th><th>类型</th><th>已记录金额</th><th>数据缺口</th></tr></thead><tbody>
+    <nav className="ledger-jump" aria-label="本页位置"><a className="text-link" href="#bill-details">月度明细 ↓</a><a className="text-link" href="#subscriptions">订阅管理 ↓</a></nav>
+    {bill && <FinanceSummary bill={bill} onBudget={(currency, limit) => openEditor({ type: "budget", currency, limit })} />}
+    <div className="ledger-layout">
+      <section className="panel ledger-panel" id="bill-details" aria-labelledby="bill-detail-heading">
+        <div className="panel-header"><div><h2 id="bill-detail-heading">月度明细</h2>{selected && <p>{selected}</p>}</div><button className="button small primary" disabled={!bill} onClick={() => openEditor({ type: "cash" })}><Plus size={15} aria-hidden="true" />记一笔付款</button></div>
+        <div className="ledger-controls" role="group" aria-label="账单明细类型"><button type="button" aria-pressed={detail === "cash"} onClick={() => setDetail("cash")}>付款记录</button><button type="button" aria-pressed={detail === "cost"} onClick={() => setDetail("cost")}>使用成本明细</button></div>
+        {detail === "cost" && bill && (bill.rows.length ? <div className="table-wrap"><table><thead><tr><th>服务</th><th>类型</th><th>已记录金额</th><th>数据缺口</th></tr></thead><tbody>
           {bill.rows.map((row) => <tr key={row.key}><td>{row.title}</td><td>{row.kind === "api" ? "API 实扣" : "套餐分摊"}</td><td>{billingMoney(row.amount, row.currency ?? "")}</td><td>{row.gap ? <details><summary>{row.gap} · {row.dates.length} 天</summary><div className="finance-dates">{row.dates.join("、")}</div></details> : "—"}</td></tr>)}
-        </tbody></table></div> : <p className="empty">这个月没有使用成本记录。</p>}
-      </section>
-      <section className="panel"><div className="panel-header"><div><h2>付款记录</h2><p>手动登记实际扣款、充值和退款。退款按负数汇总。</p></div><button className="button small" onClick={() => openEditor({ type: "cash" })}>记一笔付款</button></div>
-        {bill.cash.length ? <div className="table-wrap"><table><thead><tr><th>日期</th><th>项目</th><th>类型</th><th>金额</th><th>操作</th></tr></thead><tbody>
+        </tbody></table></div> : <p className="empty">这个月没有使用成本记录。</p>)}
+        {detail === "cash" && bill && (bill.cash.length ? <div className="table-wrap"><table><thead><tr><th>日期</th><th>项目</th><th>类型</th><th>金额</th><th>操作</th></tr></thead><tbody>
           {bill.cash.map((entry) => <tr key={entry.id}><td>{entry.paidOn}</td><td>{entry.title}</td><td>{cashKinds[entry.kind]}</td><td>{billingMoney(minorToCost(entry.amountMinor) * (entry.kind === "refund" ? -1 : 1), entry.currency)}</td><td><div className="finance-toolbar"><button className="button small" onClick={() => openEditor({ type: "cash", entry })}>编辑</button><button className="button small danger" disabled={saving} onClick={() => { if (window.confirm(`删除“${entry.title}”的付款记录？`)) void write({ action: "removeCash", id: entry.id }); }}>删除</button></div></td></tr>)}
-        </tbody></table></div> : <p className="empty">这个月尚未登记付款。</p>}
+        </tbody></table></div> : <p className="empty">这个月尚未登记付款。</p>)}
       </section>
-    </div>}
+      <SubscriptionsPanel catalog={query.lastData?.catalog} today={query.lastData?.today} loading={query.loading} onChange={query.refresh} canRecord={Boolean(bill)} onRecordPayment={(subscription) => openEditor({ type: "cash", subscription })} />
+    </div>
     {editor && bill && <Modal title={editor.type === "budget" ? `${bill.month} 月预算` : editor.entry ? "编辑付款" : "记一笔付款"} onClose={() => { if (!saving) setEditor(null); }}>
       <form className="form" onSubmit={submit}>
         {editor.type === "cash" && <>
-          <label className="field">项目<input name="title" required maxLength={100} defaultValue={editor.entry?.title} /></label>
+          <label className="field">项目<input name="title" required maxLength={100} defaultValue={editor.entry?.title ?? editor.subscription?.name} /></label>
           <div className="form-row"><label className="field">付款日<input name="date" type="date" required min="1000-01-01" max={bill.today} defaultValue={editor.entry?.paidOn ?? bill.end} /></label>
             <div className="field"><label htmlFor="payment-kind">类型</label><select id="payment-kind" name="kind" defaultValue={editor.entry?.kind}>{Object.entries(cashKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div></div>
         </>}
-        <div className="form-row"><label className="field">币种<input name="currency" required pattern="[A-Za-z]{3}" maxLength={3} readOnly={editor.type === "budget" && editor.limit !== null} defaultValue={editor.type === "budget" ? editor.currency : editor.entry?.currency ?? "CNY"} /></label>
-          <label className="field">金额<input name="amount" type="number" min="0.01" step="0.01" required={editor.type === "cash"} placeholder={editor.type === "budget" ? "留空可取消预算" : undefined} defaultValue={editor.type === "budget" ? editor.limit === null ? "" : editor.limit / 100 : editor.entry ? editor.entry.amountMinor / 100 : ""} /></label></div>
+        <div className="form-row"><label className="field">币种<input name="currency" required pattern="[A-Za-z]{3}" maxLength={3} readOnly={editor.type === "budget" && Boolean(editor.currency)} defaultValue={editor.type === "budget" ? editor.currency || "CNY" : editor.entry?.currency ?? editor.subscription?.currency ?? "CNY"} /></label>
+          <label className="field">{editor.type === "budget" ? "预算金额" : "实际付款金额"}<input name="amount" type="number" min="0.01" step="0.01" required={editor.type === "cash" || editor.limit === null} placeholder={editor.type === "budget" && editor.limit !== null ? "留空可取消预算" : undefined} defaultValue={editor.type === "budget" ? editor.limit === null ? "" : editor.limit / 100 : editor.entry ? editor.entry.amountMinor / 100 : ""} /></label></div>
         {error && <p className="notice page-error" role="alert">{error}</p>}
         <div className="form-actions"><button className="button primary" disabled={saving}>保存</button></div>
       </form>

@@ -3,7 +3,11 @@ export const informationKinds = { notice: "团队公告", release: "模型与套
 export const libraryKinds = { ...resourceKinds, ...informationKinds };
 export type LibraryKind = keyof typeof libraryKinds;
 export type LibraryMode = "resources" | "information";
-export const kindsFor = (mode: LibraryMode) => mode === "resources" ? resourceKinds : informationKinds;
+export const kindsFor = (mode: LibraryMode | "all") => mode === "all" ? libraryKinds : mode === "resources" ? resourceKinds : informationKinds;
+export type LibraryFilter = LibraryKind | "updates" | "";
+export function libraryFilter(value: string | null): LibraryFilter {
+  return value === "updates" || (value && Object.hasOwn(libraryKinds, value)) ? value as LibraryFilter : "";
+}
 
 export interface LibraryFields {
   kind: LibraryKind; title: string; body: string; url: string; tags: string; tool: string; version: string; license: string;
@@ -32,9 +36,14 @@ export function bodyLabel(kind: LibraryKind) {
 export const searchFields = { all: "全部字段", task: "任务", tool: "工具", model: "模型", channel: "渠道" } as const;
 export type SearchField = keyof typeof searchFields;
 
-export function entryMatches(entry: LibraryEntry, kind: string, query: string, field: SearchField) {
-  if (kind && entry.kind !== kind) return false;
-  const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
+const normalize = (text: string) => text.normalize("NFKC").trim().toLowerCase();
+
+export function isChannelExperience(entry: LibraryEntry, channel: string) {
+  return (entry.kind === "case" || entry.kind === "guide") && Boolean(channel.trim()) && normalize(entry.channel) === normalize(channel);
+}
+
+export function entryMatches(entry: LibraryEntry, kind: LibraryFilter, query: string, field: SearchField) {
+  if (kind === "updates" ? !Object.hasOwn(informationKinds, entry.kind) : kind && entry.kind !== kind) return false;
   const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
   if (!terms.length) return true;
   const channel = entry.kind === "channel" ? [entry.title, entry.url].join(" ") : entry.channel;

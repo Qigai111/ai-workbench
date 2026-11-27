@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ChartNoAxesColumnIncreasing, ChevronDown, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { ChevronDown, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
 import { ResourceCard } from "@/components/ResourceCard";
 import { Sub2ApiDetails } from "@/components/Sub2ApiUsage";
@@ -82,13 +83,10 @@ export default function AiPage() {
   const isPlan = accountForm.adapter === "glmcoding" || accountForm.adapter === "opencodego";
   const addAccount = () => { setFormError(""); setEditingAccount(null); setAccountForm(initialAccount); setModal(true); };
   return <ClientPage>
-    <div className="topbar"><h1>AI 账户</h1><div className="topbar-actions account-topbar-actions">
-      <Link className="button" href="/ai/usage"><ChartNoAxesColumnIncreasing size={15} aria-hidden="true" />用量分析</Link>
-      <Link className="button" href="/subscriptions">订阅</Link>
-      <Link className="button" href="/ai/codex-connector">Codex 本机同步</Link>
+    <WorkspaceHeader area="ai">
       <button className="icon-button" onClick={() => void accounts.refresh()} aria-label="刷新列表" title="刷新列表"><RefreshCw size={16} /></button>
       <button className="button primary" onClick={addAccount}><Plus size={15} />添加账户</button>
-    </div></div>
+    </WorkspaceHeader>
     {accounts.error && <div className="notice page-error" role="alert">{accounts.error}</div>}
     <div className="page-grid"><section aria-label="中转站与套餐账户">
       {accounts.data.accounts.length ? <div className="resource-grid">{accounts.data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)}>
@@ -108,6 +106,7 @@ export default function AiPage() {
           {Object.values(account.capabilities).some(Boolean) && (account.adapter !== "glmcoding" || account.glmCodingUsage?.snapshot) && <span>支持：{Object.entries(account.capabilities).filter(([, supported]) => supported).map(([key]) => capabilityLabel(key, account.adapter)).join("、")}</span>}
         </div>}
           <div className="detail-actions">
+            {account.adapter === "sub2api" && <Link className="button small" href={`/ai/usage?account=${account.id}`}>查看此账户用量</Link>}
             {account.adapter !== "manual" && account.adapter !== "codex" && <button className="button small" onClick={() => void probeAccount(account)}><ShieldCheck size={13} />测试连接</button>}
             {account.adapter !== "sub2api" && account.adapter !== "glmcoding" && account.adapter !== "codex" && <button className="button small" onClick={() => { setFormError(""); setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
             <button className="button small" onClick={() => editAccount(account)}><Pencil size={13} />编辑</button><button className="button small danger" onClick={() => void removeAccount(account)}><Trash2 size={13} />归档</button>

@@ -19,7 +19,7 @@ export const GET = withWorkspace((request) => {
   const params = new URL(request.url).searchParams;
   const mode = params.get("mode") ?? "resources";
   const scope = params.get("scope") ?? "team";
-  if ((mode !== "resources" && mode !== "information") || (scope !== "team" && scope !== "mine")) {
+  if ((mode !== "resources" && mode !== "information" && mode !== "all") || (scope !== "team" && scope !== "mine")) {
     return Response.json({ error: "资源类别无效" }, { status: 400 });
   }
   return Response.json({ mode, scope, entries: readLibrary(mode, scope) });

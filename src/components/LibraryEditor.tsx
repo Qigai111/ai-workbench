@@ -2,19 +2,20 @@
 
 import { useState, type FormEvent } from "react";
 import { Modal } from "@/components/Modal";
-import { bodyLabel, isKnowledgeKind, kindsFor, type LibraryEntry, type LibraryFields, type LibraryKind, type LibraryMode } from "@/lib/library";
+import { bodyLabel, informationKinds, isKnowledgeKind, resourceKinds, type LibraryEntry, type LibraryFields, type LibraryKind } from "@/lib/library";
 
 interface EditorProps {
-  mode: LibraryMode;
   entry: LibraryEntry | null;
   initialKind: LibraryKind;
+  initialChannel?: string;
+  channels: string[];
   busy: boolean;
   error: string;
   onClose: () => void;
   onSave: (fields: LibraryFields) => void;
 }
 
-export function LibraryEditor({ mode, entry, initialKind, busy, error, onClose, onSave }: EditorProps) {
+export function LibraryEditor({ entry, initialKind, initialChannel, channels, busy, error, onClose, onSave }: EditorProps) {
   const [kind, setKind] = useState(entry?.kind ?? initialKind);
   const channel = kind === "channel";
   const optionalBody = kind === "link" || kind === "skill";
@@ -28,16 +29,18 @@ export function LibraryEditor({ mode, entry, initialKind, busy, error, onClose, 
       outcome: text("outcome"), promptExample: text("promptExample"), pricing: text("pricing"), region: text("region") });
   }
 
-  return <Modal title={entry ? "编辑条目" : mode === "information" ? "新建信息" : "添加资源"} onClose={onClose}>
+  return <Modal title={entry ? "编辑条目" : "新建条目"} onClose={onClose}>
     <form className="form" onSubmit={submit}>
       <div className="form-row"><div className="field"><label htmlFor="entry-kind">类型</label><select id="entry-kind" value={kind} onChange={(event) => setKind(event.target.value as LibraryKind)}>
-        {Object.entries(kindsFor(mode)).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        <optgroup label="资料与经验">{Object.entries(resourceKinds).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</optgroup>
+        <optgroup label="团队动态">{Object.entries(informationKinds).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</optgroup>
       </select></div><label className="field">{channel ? "渠道名称" : "标题"}<input name="title" defaultValue={entry?.title} maxLength={120} required /></label></div>
-      {mode === "resources" && <>
+      {Object.hasOwn(resourceKinds, kind) && <>
         <label className="field">适用任务<input name="task" defaultValue={entry?.task} required={isKnowledgeKind(kind)} maxLength={300} placeholder="例如把会议记录整理成行动清单" /></label>
         <div className="form-row"><label className="field">适用工具<input name="tool" defaultValue={entry?.tool} maxLength={100} placeholder="例如 ChatGPT、Codex" /></label>
           <label className="field">模型<input name="model" defaultValue={entry?.model} maxLength={100} placeholder="可留空" /></label></div>
-        {!channel && <label className="field">使用渠道<input name="channel" defaultValue={entry?.channel} maxLength={160} placeholder="例如服务官网或团队采购平台" /></label>}
+        {!channel && <label className="field">使用渠道<input name="channel" list="known-channels" defaultValue={entry?.channel ?? initialChannel} maxLength={160} placeholder="输入或选择已有渠道名称" /></label>}
+        <datalist id="known-channels">{channels.map((name) => <option key={name} value={name} />)}</datalist>
       </>}
       <label className="field">{channel ? "服务入口网址" : kind === "skill" ? "源码地址" : "来源链接"}<input name="url" type="url" defaultValue={entry?.url} maxLength={1000} required={channel || optionalBody} placeholder="https://" /></label>
       <label className="field">{bodyLabel(kind)}{optionalBody && "（可选）"}<textarea name="body" rows={5} defaultValue={entry?.body} maxLength={20_000} required={!optionalBody} /></label>

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { SubscriptionCatalog } from "@/lib/finance";
 import { getDb } from "@/db/client";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { localDayStartUnix, nowIso, todayInTimezone } from "@/lib/time";
@@ -364,6 +365,11 @@ function mapSubscription(row: Row): Subscription {
 export function listSubscriptions(includeArchived = false): Subscription[] {
   return (db().prepare("SELECT * FROM subscriptions WHERE archived_at IS NULL OR ? ORDER BY renew_date IS NULL, renew_date, id")
     .all(Number(includeArchived)) as Row[]).map(mapSubscription);
+}
+
+export function subscriptionCatalog(): SubscriptionCatalog {
+  const accounts = db().prepare("SELECT id, name, adapter FROM accounts WHERE archived_at IS NULL ORDER BY kind, id").all() as unknown as SubscriptionCatalog["accounts"];
+  return { accounts, subscriptions: listSubscriptions(true) };
 }
 
 export function createSubscription(input: Omit<Subscription, "id" | "createdAt" | "archivedAt" | "manualUpdatedAt" | "pricingUpdatedAt">): Subscription {

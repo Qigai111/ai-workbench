@@ -1,5 +1,5 @@
-import { LibraryPage } from "@/components/LibraryPage";
+import { redirect } from "next/navigation";
 
 export default function InformationPage() {
-  return <LibraryPage mode="information" />;
+  redirect("/resources?kind=updates");
 }

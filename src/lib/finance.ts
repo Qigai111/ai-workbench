@@ -1,4 +1,5 @@
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
+import type { Account, Subscription } from "@/lib/types";
 
 export const cashKinds = { subscription: "订阅扣款", topup: "钱包充值", refund: "退款", other: "其他付款" } as const;
 export type CashKind = keyof typeof cashKinds;
@@ -34,6 +35,11 @@ export interface BillCurrency {
 }
 export interface MonthBill {
   month: string; today: string; start: string; end: string; rows: CostRow[]; currencies: BillCurrency[]; cash: CashEntry[];
+}
+
+export interface SubscriptionCatalog {
+  accounts: Pick<Account, "id" | "name" | "adapter">[];
+  subscriptions: Subscription[];
 }
 
 export function summarizeBill(rows: CostRow[], cash: CashEntry[], budgets: Budget[]): BillCurrency[] {

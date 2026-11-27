@@ -13,7 +13,7 @@ function withAuthor(entry: StoredEntry, id: number, alias: string, viewer: numbe
   return { ...entry, editable: id === viewer, author: alias || `成员 ${String(id).padStart(2, "0")}` };
 }
 
-export function readLibrary(mode: LibraryMode, scope: "mine" | "team"): LibraryEntry[] {
+export function readLibrary(mode: LibraryMode | "all", scope: "mine" | "team"): LibraryEntry[] {
   const owner = workspaceId();
   const kinds = Object.keys(kindsFor(mode));
   return listWorkspaceUsers().filter(({ id }) => scope === "team" || id === owner).flatMap(({ id, teamAlias }) => inWorkspace(id, () => {

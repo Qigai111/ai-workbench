@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
-import Link from "next/link";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { CodexQuota, formatQuotaTime } from "@/components/CodexQuota";
 import type { ConnectorMode, ConnectorState } from "@/lib/codex-connector";
@@ -89,14 +89,10 @@ export default function CodexConnectorPage() {
   }
 
   return <>
-    <div className="topbar">
-      <div><h1>Codex 本机同步</h1><p className="topbar-copy">在 Windows 电脑上同步个人 Plus 额度，快照仅自己可见。</p></div>
-      <div className="detail-actions">
-        <Link className="button" href="/ai">AI 账户</Link>
+    <WorkspaceHeader area="ai">
         <a className="button" href="https://chatgpt.com/codex/settings/usage" target="_blank" rel="noreferrer">Codex 官方用量</a>
         <button className="button" onClick={() => void state.refresh()}>刷新</button>
-      </div>
-    </div>
+    </WorkspaceHeader>
     {state.error && <div className="notice page-error" role="alert">{state.error}</div>}
     {state.loading && <p className="empty" role="status">正在读取额度快照…</p>}
     {!state.data.enabled && !state.loading && !state.error && <p className="notice page-error">当前实例尚未启用本机同步试点。</p>}
