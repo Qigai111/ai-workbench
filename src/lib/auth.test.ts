@@ -19,6 +19,7 @@ import { GET as connectorState, POST as manageConnector } from "@/app/api/codex-
 import { POST as postQuota } from "@/app/api/codex-connector/snapshots/route";
 import { GET as downloadConnector } from "@/app/api/codex-connector/download/route";
 import { closeDb, getDb } from "@/db/client";
+import { readSharedEntry } from "@/db/library";
 import { closeIdentity, sessionUser, setLogin, updateTeamAlias } from "@/db/identity";
 import { createAccount, createSubscription, listSubscriptions, queueSyncRequest, updateSettings, updateSubscription } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
@@ -221,6 +222,47 @@ it("keeps payments and budgets private and only shares deliberately published en
 }, 15_000);
 
 const credentialsPath = "/api/auth/credentials";
+
+it("shares structured cases, guides and channels only while published by their author", async () => {
+  await setLogin("owner", password);
+  const guestId = await setLogin("guest", password);
+  const [owner, guest] = await Promise.all([cookieFor("owner"), cookieFor("guest")]);
+  const path = "/api/library";
+  const post = (cookie: string, body: object) => editLibrary(request(path, { method: "POST", cookie, body }));
+  const source = { action: "save", kind: "case", title: "整理反馈", task: "客户反馈归类", body: "先脱敏，再按产品功能分类",
+    outcome: "复核所有低置信度分类", tool: "ChatGPT", model: "示例模型", promptExample: "按主题整理下列反馈", channel: "官网", url: "", tags: "客服", license: "", version: "" };
+  expect((await post(owner, { ...source, task: " " })).status).toBe(400);
+  expect((await post(owner, { ...source, outcome: "" })).status).toBe(400);
+  expect((await post(owner, { ...source, kind: "guide", body: "" })).status).toBe(400);
+  expect((await post(owner, { ...source, kind: "channel" })).status).toBe(400);
+  expect((await post(owner, { ...source, kind: "channel", url: "https://tools.example/?access_token=fixture" })).status).toBe(400);
+  expect((await post(owner, source)).status).toBe(200);
+  expect((await post(owner, { ...source, kind: "guide", outcome: "", channel: "桌面客户端" })).status).toBe(200);
+  expect((await post(owner, { ...source, kind: "channel", url: "https://tools.example/", pricing: "按月，以官网为准", region: "见服务条款" })).status).toBe(200);
+  const list = async (cookie: string, query: string) => (await (await library(request(`${path}?${query}`, { cookie }))).json()).entries;
+  const mine = await list(owner, "scope=mine");
+  expect(mine).toHaveLength(3);
+  expect(await list(guest, "scope=team")).toEqual([]);
+  for (const entry of mine) {
+    const { id, kind } = entry;
+    const readLink = () => inWorkspace(guestId, () => readSharedEntry(id));
+    expect(readLink()).toBeNull();
+    expect((await post(guest, { action: "publish", id })).status).toBe(404);
+    expect((await post(owner, { action: "publish", id })).status).toBe(200);
+    expect(readLink()).toMatchObject({ id, kind, editable: false, author: "成员 01", task: source.task, model: source.model });
+    expect(await list(guest, "mode=information&scope=team")).toEqual([]);
+    expect((await post(guest, { action: "withdraw", id })).status).toBe(404);
+    if (kind === "case") {
+      expect((await post(owner, { ...source, id, outcome: "检查原文中的日期" })).status).toBe(200);
+      expect(readLink()).toMatchObject({ outcome: "检查原文中的日期", promptExample: source.promptExample });
+    }
+    expect((await post(owner, { action: "withdraw", id })).status).toBe(200);
+    expect(readLink()).toBeNull();
+    expect((await post(owner, { action: "publish", id })).status).toBe(200);
+    expect((await post(owner, { action: "delete", id })).status).toBe(200);
+    expect(readLink()).toBeNull();
+  }
+});
 
 it("renames a login in place, preserves its workspace and alias, and revokes only its old sessions", async () => {
   await setLogin("owner", password);

@@ -288,10 +288,16 @@ select.analytics-input { max-width: min(100%, 260px); }
 .library-search svg { position: absolute; inset-inline-start: 11px; top: 13px; color: var(--muted); pointer-events: none; }
 .field.library-search input { padding-inline-start: 34px; }
 .library-entry { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.library-kinds { margin-block: 4px 16px; }
 .library-meta { color: var(--muted); font-size: 13px; }
 .library-body { border-top: 1px solid var(--line); padding-top: 8px; }
 .library-body summary { cursor: pointer; color: var(--muted); }
-.library-body > div { white-space: pre-wrap; max-height: 26rem; overflow: auto; padding: 10px 0; }
+.library-content { display: grid; gap: 14px; margin: 0; font-size: 15px; line-height: 1.6; }
+.library-content dt { font-weight: 650; }
+.library-content dd { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.library-body > .library-content { max-height: 26rem; overflow: auto; padding-block: 12px 4px; }
+.library-reader { width: min(100%, 840px); margin-inline: auto; display: grid; gap: 17px; padding: clamp(16px, 3vw, 32px); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
+.library-reader .library-content { padding-block: 16px; border-block: 1px solid var(--line); }
 .library-feedback { padding: 8px 0 14px; }
 
 @container (max-width: 960px) {
