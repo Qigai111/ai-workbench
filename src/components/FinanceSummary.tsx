@@ -36,7 +36,8 @@ export function FinanceSummary({ bill, home = false, onBudget, children }: {
         <div className="plan-bar" aria-hidden="true"><div className={`plan-bar-fill${ratio > 1 ? " critical" : ratio >= 0.8 ? " warning" : ""}`} style={{ width: `${Math.min(100, Math.max(0, ratio * 100))}%` }} /></div></div>}
       {!home && <p className="secondary">API 实扣 {billingMoney(item.api, item.currency)} · 套餐分摊 {billingMoney(item.subscriptions, item.currency)}</p>}
     </div> : <p className="empty">暂无可汇总的金额。</p>}
-    {(item?.partial || (!item && bill.rows.some((row) => row.gap))) && <p className="finance-note">部分费用数据缺失，可在使用成本明细中查看。</p>}
+    {(item?.partial || (!item && bill.rows.some((row) => !row.untracked && row.gap))) && <p className="finance-note">部分费用数据缺失，可在使用成本明细中查看。</p>}
+    {bill.rows.some((row) => row.untracked) && <p className="finance-note">汇总不含未同步实际扣款的账户，详情见使用成本明细。</p>}
     {children}
   </section>;
 }

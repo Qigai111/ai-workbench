@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "AI Workbench",
-  description: "个人 AI 资源与任务工作台",
+  description: "AI 账户额度、账单订阅与团队空间工作台",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

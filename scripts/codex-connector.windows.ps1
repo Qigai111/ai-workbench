@@ -16,7 +16,19 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor ([Net.SecurityProtocolType]12288)
+    } catch { }
+} catch { }
+if ($Action -ne 'mcp') {
+    try {
+        if (-not [Console]::IsOutputRedirected) {
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        }
+    } catch { }
+}
 $script:ReportPath = '/api/codex-connector/snapshots'
 $script:TokenPattern = '^aiw_quota_[A-Za-z0-9_-]{43}$'
 $script:SkillText = @'
@@ -72,16 +84,28 @@ function Protect-FileAcl([string] $Path) {
 
 function Get-CodexPath([string] $ExplicitPath) {
     if ($ExplicitPath) {
-        if (-not [IO.Path]::IsPathRooted($ExplicitPath) -or [IO.Path]::GetFileName($ExplicitPath) -ne 'codex.exe' -or -not (Test-Path -LiteralPath $ExplicitPath -PathType Leaf)) {
-            throw '请填写官方 codex.exe 的完整路径。'
+        $fileName = [IO.Path]::GetFileName($ExplicitPath).ToLowerInvariant()
+        if (-not [IO.Path]::IsPathRooted($ExplicitPath) -or ($fileName -notin @('codex.exe', 'codex.cmd')) -or -not (Test-Path -LiteralPath $ExplicitPath -PathType Leaf)) {
+            throw '请填写官方 codex.exe 或 codex.cmd 的完整路径。'
         }
         return $ExplicitPath
     }
-    $candidates = [System.Collections.Generic.List[string]]::new()
-    foreach ($commandName in @('codex.exe', 'codex')) {
+    $exeCandidates = [System.Collections.Generic.List[string]]::new()
+    $cmdCandidates = [System.Collections.Generic.List[string]]::new()
+    $npmRoots = [System.Collections.Generic.List[string]]::new()
+    foreach ($commandName in @('codex.exe', 'codex.cmd', 'codex')) {
         $command = Get-Command $commandName -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($command -and $command.Source -and $command.Source.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) {
-            $candidates.Add($command.Source)
+        if (-not $command -or -not $command.Source) { continue }
+        if ($command.Source.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) {
+            $exeCandidates.Add($command.Source)
+        } elseif ($command.Source.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)) {
+            $cmdCandidates.Add($command.Source)
+            $npmRoots.Add((Split-Path -LiteralPath $command.Source -Parent))
+        } elseif ($command.Source.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) {
+            $parentDir = Split-Path -LiteralPath $command.Source -Parent
+            $npmRoots.Add($parentDir)
+            $siblingCmd = Join-Path $parentDir 'codex.cmd'
+            if (Test-Path -LiteralPath $siblingCmd -PathType Leaf) { $cmdCandidates.Add($siblingCmd) }
         }
     }
 
@@ -89,13 +113,31 @@ function Get-CodexPath([string] $ExplicitPath) {
     $localData = $env:LOCALAPPDATA
     if ($localData) {
         $standalone = Join-Path $localData 'Programs\OpenAI\Codex\bin\codex.exe'
-        if (Test-Path -LiteralPath $standalone -PathType Leaf) { $candidates.Add($standalone) }
+        if (Test-Path -LiteralPath $standalone -PathType Leaf) { $exeCandidates.Add($standalone) }
         foreach ($pattern in @(
             (Join-Path $localData 'OpenAI\Codex\bin\*\codex.exe'),
             (Join-Path $localData 'OpenAI\Codex\bin\codex.exe'),
             (Join-Path $userData 'packages\standalone\releases\*\bin\codex.exe')
         )) {
-            Get-Item -Path $pattern -ErrorAction SilentlyContinue | ForEach-Object { $candidates.Add($_.FullName) }
+            Get-Item -Path $pattern -ErrorAction SilentlyContinue | ForEach-Object { $exeCandidates.Add($_.FullName) }
+        }
+    }
+
+    $roamingData = $env:APPDATA
+    if ($roamingData) {
+        $defaultNpm = Join-Path $roamingData 'npm'
+        $npmRoots.Add($defaultNpm)
+        $npmCmd = Join-Path $defaultNpm 'codex.cmd'
+        if (Test-Path -LiteralPath $npmCmd -PathType Leaf) { $cmdCandidates.Add($npmCmd) }
+    }
+    foreach ($npmRoot in $npmRoots | Select-Object -Unique) {
+        if (-not $npmRoot) { continue }
+        foreach ($pattern in @(
+            (Join-Path $npmRoot 'node_modules\@openai\codex\vendor\*\codex\codex.exe'),
+            (Join-Path $npmRoot 'node_modules\@openai\codex\node_modules\@openai\codex-*\vendor\*\codex\codex.exe'),
+            (Join-Path $npmRoot 'node_modules\@openai\codex-*\vendor\*\codex\codex.exe')
+        )) {
+            Get-Item -Path $pattern -ErrorAction SilentlyContinue | ForEach-Object { $exeCandidates.Add($_.FullName) }
         }
     }
 
@@ -103,11 +145,11 @@ function Get-CodexPath([string] $ExplicitPath) {
     if ($package -and $package.InstallLocation) {
         foreach ($relative in @('app\resources\codex.exe', 'resources\codex.exe')) {
             $candidate = Join-Path $package.InstallLocation $relative
-            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidates.Add($candidate) }
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $exeCandidates.Add($candidate) }
         }
     }
 
-    foreach ($candidate in $candidates | Select-Object -Unique) {
+    foreach ($candidate in (@($exeCandidates) + @($cmdCandidates)) | Select-Object -Unique) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
     }
     throw '找不到官方 Codex CLI。请在 Codex 官方文档安装 Windows CLI，然后重新运行此安装程序：https://developers.openai.com/codex/cli'
@@ -115,8 +157,13 @@ function Get-CodexPath([string] $ExplicitPath) {
 
 function Start-CodexAppServer([string] $CodexPath) {
     $start = [System.Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = $CodexPath
-    $start.Arguments = 'app-server --listen stdio://'
+    if ($CodexPath.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)) {
+        $start.FileName = if ($env:ComSpec) { $env:ComSpec } else { 'cmd.exe' }
+        $start.Arguments = "/d /s /c `"`"$CodexPath`" app-server --listen stdio://`""
+    } else {
+        $start.FileName = $CodexPath
+        $start.Arguments = 'app-server --listen stdio://'
+    }
     $start.WorkingDirectory = $HOME
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -154,6 +201,7 @@ function Read-Rpc([System.Diagnostics.Process] $Process, [int] $ExpectedId, [Dat
         if ($null -eq $line) { throw '官方 Codex App Server 已关闭。' }
         try { $response = ConvertFrom-Json -InputObject $line -ErrorAction Stop }
         catch { continue }
+        if ($null -ne (Get-Property $response 'method')) { continue }
         if ((Get-Property $response 'id') -ne $ExpectedId) { continue }
         if ($null -ne (Get-Property $response 'error')) { throw "官方 Codex 接口拒绝读取账户或额度（请求 $ExpectedId）；请确认已用 ChatGPT 登录。" }
         return Get-Property $response 'result'
@@ -207,7 +255,27 @@ function Get-OfficialQuota([string] $CodexPath, [string] $ExpectedFingerprint, [
         return @{ quota = Convert-OfficialQuota $quotaResult; fingerprint = $fingerprint; sampledAt = [DateTimeOffset]::UtcNow }
     } finally {
         try {
-            if (-not $process.HasExited) { $process.Kill(); $null = $process.WaitForExit(3000) }
+            if (-not $process.HasExited) {
+                try { $process.StandardInput.Close() } catch { }
+                if (-not $process.WaitForExit(1000)) {
+                    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and (Get-Command taskkill.exe -ErrorAction SilentlyContinue)) {
+                        $killStart = [System.Diagnostics.ProcessStartInfo]::new()
+                        $killStart.FileName = 'taskkill.exe'
+                        $killStart.Arguments = "/PID $($process.Id) /T /F"
+                        $killStart.UseShellExecute = $false
+                        $killStart.CreateNoWindow = $true
+                        $killStart.RedirectStandardOutput = $true
+                        $killStart.RedirectStandardError = $true
+                        $killProcess = [System.Diagnostics.Process]::Start($killStart)
+                        if ($killProcess) {
+                            try { $null = $killProcess.WaitForExit(3000) } finally { $killProcess.Dispose() }
+                        }
+                    } else {
+                        try { $process.Kill($true) } catch { $process.Kill() }
+                    }
+                    $null = $process.WaitForExit(3000)
+                }
+            }
         } catch { }
         $process.Dispose()
     }
@@ -321,8 +389,9 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $Verifi
     } | ConvertTo-Json -Compress -Depth 16
     $uri = (Get-WorkbenchOrigin $Config.origin) + $script:ReportPath
     $headers = @{ Authorization = "Bearer $Token" }
+    $bodyBytes = [Text.Encoding]::UTF8.GetBytes($body)
     try {
-        $receipt = Invoke-RestMethod -UseBasicParsing -Method Post -Uri $uri -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 15 -MaximumRedirection 0 -ErrorAction Stop
+        $receipt = Invoke-RestMethod -UseBasicParsing -Method Post -Uri $uri -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $bodyBytes -TimeoutSec 15 -MaximumRedirection 0 -ErrorAction Stop
         $receiptStatus = Get-Property $receipt 'status'
         if ($receiptStatus -notin @('stored', 'ignored')) { throw 'Workbench 返回了无法识别的收件状态。' }
         return @{ status = $receiptStatus; sampledAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
@@ -423,7 +492,7 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
             Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
         }
         if (-not $registered) {
-            & $codexPath mcp add aiw-codex-quota -- $shell @launchArgs | Out-Null
+            & $codexPath mcp add aiw-codex-quota '--' $shell @launchArgs | Out-Null
             if ($LASTEXITCODE -ne 0 -or -not (Test-McpEntry $codexPath $shell $launchArgs)) {
                 throw '快照已接收，本机 MCP 注册失败。检查 Codex 配置后可重新运行安装程序。'
             }
@@ -440,46 +509,59 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
 }
 
 function Start-Mcp([string] $SelectedMode) {
-    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    while ($null -ne ($line = [Console]::In.ReadLine())) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        try { $request = ConvertFrom-Json -InputObject $line -ErrorAction Stop }
-        catch { continue }
-        $id = Get-Property $request 'id'
-        $method = [string](Get-Property $request 'method')
-        if ($null -eq $id) { continue }
-        $response = $null
-        switch ($method) {
-            'initialize' {
-                $response = @{ protocolVersion = '2025-06-18'; capabilities = @{ tools = @{ listChanged = $false } }; serverInfo = @{ name = 'ai-workbench-codex-quota'; version = '0.1.0' } }
-            }
-            'ping' { $response = @{} }
-            'tools/list' {
-                $response = @{ tools = @(@{ name = 'sync_codex_quota'; description = '读取配对的 Codex Plus 额度并直接上传到 Workbench。仅返回上传状态和采样时间。'; inputSchema = @{ type = 'object'; properties = @{}; additionalProperties = $false }; annotations = @{ readOnlyHint = $false; destructiveHint = $false; openWorldHint = $true } }) }
-            }
-            'tools/call' {
-                $params = Get-Property $request 'params'
-                $toolArguments = Get-Property $params 'arguments'
-                if ((Get-Property $params 'name') -ne 'sync_codex_quota' -or ($null -ne $toolArguments -and ($toolArguments -isnot [pscustomobject] -or @($toolArguments.PSObject.Properties).Count -ne 0))) {
-                    $response = @{ content = @(@{ type = 'text'; text = '仅支持无参数调用 sync_codex_quota。' }); isError = $true }
-                } else {
-                    try {
-                        $receipt = Invoke-Sync $SelectedMode | ConvertTo-Json -Compress
-                        $response = @{ content = @(@{ type = 'text'; text = $receipt }); isError = $false }
-                    } catch {
-                        $response = @{ content = @(@{ type = 'text'; text = $_.Exception.Message }); isError = $true }
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8, $true)
+    $writer = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), $utf8)
+    $writer.NewLine = "`n"
+    $writer.AutoFlush = $true
+    $supportedVersions = @('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
+    try {
+        while ($null -ne ($line = $reader.ReadLine())) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            try { $request = ConvertFrom-Json -InputObject $line -ErrorAction Stop }
+            catch { continue }
+            $id = Get-Property $request 'id'
+            $method = [string](Get-Property $request 'method')
+            if ($null -eq $id) { continue }
+            $response = $null
+            $errorResponse = $null
+            switch ($method) {
+                'initialize' {
+                    $params = Get-Property $request 'params'
+                    $requestedVersion = [string](Get-Property $params 'protocolVersion')
+                    $negotiatedVersion = if ($requestedVersion -and ($supportedVersions -contains $requestedVersion)) { $requestedVersion } else { '2025-06-18' }
+                    $response = @{ protocolVersion = $negotiatedVersion; capabilities = @{ tools = @{ listChanged = $false } }; serverInfo = @{ name = 'ai-workbench-codex-quota'; version = '0.1.0' } }
+                }
+                'ping' { $response = @{} }
+                'tools/list' {
+                    $response = @{ tools = @(@{ name = 'sync_codex_quota'; description = '读取配对的 Codex Plus 额度并直接上传到 Workbench。仅返回上传状态和采样时间。'; inputSchema = @{ type = 'object'; properties = @{}; additionalProperties = $false }; annotations = @{ readOnlyHint = $false; destructiveHint = $false; openWorldHint = $true } }) }
+                }
+                'tools/call' {
+                    $params = Get-Property $request 'params'
+                    $toolArguments = Get-Property $params 'arguments'
+                    if ((Get-Property $params 'name') -ne 'sync_codex_quota' -or ($null -ne $toolArguments -and ($toolArguments -isnot [pscustomobject] -or @($toolArguments.PSObject.Properties).Count -ne 0))) {
+                        $response = @{ content = @(@{ type = 'text'; text = '仅支持无参数调用 sync_codex_quota。' }); isError = $true }
+                    } else {
+                        try {
+                            $receipt = Invoke-Sync $SelectedMode | ConvertTo-Json -Compress
+                            $response = @{ content = @(@{ type = 'text'; text = $receipt }); isError = $false }
+                        } catch {
+                            $response = @{ content = @(@{ type = 'text'; text = $_.Exception.Message }); isError = $true }
+                        }
                     }
                 }
+                default {
+                    $errorResponse = @{ jsonrpc = '2.0'; id = $id; error = @{ code = -32601; message = 'Method not found' } }
+                }
             }
-            default {
-                [Console]::Out.WriteLine((@{ jsonrpc = '2.0'; id = $id; error = @{ code = -32601; message = 'Method not found' } } | ConvertTo-Json -Compress -Depth 30))
-                [Console]::Out.Flush()
-                continue
+            if ($null -ne $errorResponse) {
+                $writer.WriteLine(($errorResponse | ConvertTo-Json -Compress -Depth 30))
+            } else {
+                $writer.WriteLine((@{ jsonrpc = '2.0'; id = $id; result = $response } | ConvertTo-Json -Compress -Depth 30))
             }
         }
-        [Console]::Out.WriteLine((@{ jsonrpc = '2.0'; id = $id; result = $response } | ConvertTo-Json -Compress -Depth 30))
-        [Console]::Out.Flush()
+    } finally {
+        try { $writer.Flush() } catch { }
     }
 }
 
@@ -491,7 +573,11 @@ try {
     }
 } catch {
     if ($Action -eq 'mcp') {
-        [Console]::Error.WriteLine($_.Exception.Message)
+        try {
+            $errWriter = [IO.StreamWriter]::new([Console]::OpenStandardError(), [Text.UTF8Encoding]::new($false))
+            $errWriter.AutoFlush = $true
+            $errWriter.WriteLine($_.Exception.Message)
+        } catch { }
         exit 1
     }
     Write-Error -Message $_.Exception.Message -ErrorAction Continue

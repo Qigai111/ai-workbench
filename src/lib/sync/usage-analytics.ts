@@ -31,8 +31,8 @@ export async function syncUsageAnalytics(account: Pick<Account, "id" | "baseUrl"
         saveUsageModels(account.id, date, result.daily?.find((day) => day.date === date), result.models, today, nowIso());
         if (result.models === null) partial = true;
       } catch {
+        // Keep models_checked_on unset on transient failures so the next sync retries this date.
         partial = true;
-        saveUsageModels(account.id, date, undefined, null, today, nowIso());
       }
     }));
   }

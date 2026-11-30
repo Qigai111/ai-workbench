@@ -65,5 +65,6 @@ Unit=ai-workbench-backup.service
 WantedBy=timers.target
 EOF
 systemctl --user daemon-reload
-systemctl --user enable --now ai-workbench-web.service ai-workbench-worker.service ai-workbench-backup.timer
-echo "installed ai-workbench web, worker, and daily backup timer"
+systemctl --user enable ai-workbench-web.service ai-workbench-worker.service ai-workbench-backup.timer
+systemctl --user restart ai-workbench-web.service ai-workbench-worker.service ai-workbench-backup.timer
+echo "installed and restarted ai-workbench web, worker, and daily backup timer"

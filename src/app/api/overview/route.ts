@@ -5,7 +5,7 @@ import { readMonthBill } from "@/db/finance";
 import { readCodexConnectors } from "@/db/identity";
 import { codexConnectorEnabled } from "@/lib/codex-connector";
 import { workspaceId } from "@/lib/workspace";
-import { listAnalyticsAccounts, readAnalyticsDays } from "@/db/usage-analytics";
+import { listOverviewUsageAccounts, readAnalyticsDays } from "@/db/usage-analytics";
 import { dateInTimezone, todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
 import { previousCalendarMonth } from "@/lib/usage-coverage";
@@ -16,9 +16,14 @@ export const GET = withWorkspace(() => {
   const accounts = listAccounts();
   const analyticsToday = todayInTimezone(ANALYTICS_TIMEZONE);
   const start = previousCalendarMonth(analyticsToday).start;
-  const firstDates = new Map(listAnalyticsAccounts().map(({ id, firstDate }) => [id, firstDate]));
-  const usage = summarizeUsage(analyticsToday, accounts.filter((account) => account.adapter === "sub2api").map(({ id, name, createdAt }) => ({
-    id, name, createdDate: dateInTimezone(new Date(createdAt), ANALYTICS_TIMEZONE), firstDate: firstDates.get(id),
+  const usageAccounts = listOverviewUsageAccounts(start, analyticsToday);
+  const usage = summarizeUsage(analyticsToday, usageAccounts.map(({ id, name, adapter, createdAt, archivedAt, firstDate }) => ({
+    id,
+    name,
+    createdDate: dateInTimezone(new Date(createdAt), ANALYTICS_TIMEZONE),
+    archivedDate: archivedAt ? dateInTimezone(new Date(archivedAt), ANALYTICS_TIMEZONE) : null,
+    active: adapter === "sub2api",
+    firstDate,
     days: readAnalyticsDays(id, start, analyticsToday),
   })));
   return NextResponse.json({ today, timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", accounts, subscriptions: listSubscriptions(),

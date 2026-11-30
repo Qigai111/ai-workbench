@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { getAccount, getCredential, beginSyncRun, finishSyncRun, acquireSyncLock, releaseSyncLock, upsertDailyUsage, addUsageSample, dailyUsageBaseline, updateCapabilities, markDailyUsageStatus, saveSub2ApiUsage, markSub2ApiUsageError, saveGlmCodingUsage, markGlmCodingUsageError, saveCodexUsage, markCodexUsageError } from "@/db/repositories";
 import { readCodexUsage } from "@/lib/adapters/codex";
 import { getAdapter } from "@/lib/adapters/registry";
-import { adapterError } from "@/lib/adapters/newapi";
+import { sanitizeAdapterError } from "@/lib/adapters/newapi";
 import { todayInTimezone, nowIso } from "@/lib/time";
 import { syncUsageAnalytics } from "@/lib/sync/usage-analytics";
 
@@ -12,13 +13,14 @@ export interface SyncOutcome {
 
 export async function syncAccount(accountId: number, trigger: "manual" | "worker" | "probe" = "manual"): Promise<SyncOutcome> {
   let account = getAccount(accountId);
-  if (!account || account.kind !== "relay") return { status: "error", message: "找不到中转站账户" };
-  if (!acquireSyncLock(accountId, 90)) return { status: "busy", message: "该账户正在同步" };
+  if (!account || account.kind !== "relay" || account.adapter === "manual") return { status: "error", message: "找不到可自动同步的中转站账户" };
+  const lockOwner = randomUUID();
+  if (!acquireSyncLock(accountId, 90, lockOwner)) return { status: "busy", message: "该账户正在同步" };
   let runId: number | null = null;
   let secret: string | undefined;
   try {
     const current = getAccount(accountId);
-    if (!current || current.kind !== "relay") return { status: "error", message: "找不到中转站账户" };
+    if (!current || current.kind !== "relay" || current.adapter === "manual") return { status: "error", message: "找不到可自动同步的中转站账户" };
     account = current;
     runId = beginSyncRun(accountId, trigger);
     if (account.adapter === "codex") {
@@ -99,8 +101,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
     finishSyncRun(runId, status, null, result.capabilities);
     return { status, message: status === "ok" ? "同步完成" : "余额已更新，今日统计接口不可用" };
   } catch (error) {
-    const rawMessage = adapterError(error);
-    const message = (secret ? rawMessage.replaceAll(secret, "[已隐藏]") : rawMessage).replace(/(?:sk-|Bearer\s*)[A-Za-z0-9._-]{8,}/gi, "[已隐藏]");
+    const message = sanitizeAdapterError(error, secret);
     if (account.adapter === "sub2api") markSub2ApiUsageError(accountId);
     else if (account.adapter === "glmcoding") markGlmCodingUsageError(accountId);
     else if (account.adapter === "codex") markCodexUsageError(accountId);
@@ -108,6 +109,6 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
     if (runId !== null) finishSyncRun(runId, "error", message, account.capabilities);
     return { status: "error", message };
   } finally {
-    releaseSyncLock(accountId);
+    releaseSyncLock(accountId, lockOwner);
   }
 }

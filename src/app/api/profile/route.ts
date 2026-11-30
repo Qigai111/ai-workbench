@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { sessionUser, updateTeamAlias } from "@/db/identity";
 import { requestToken, withWorkspace } from "@/lib/auth";
-import { assertSameOrigin } from "@/lib/validation";
+import { readAuthBody } from "@/lib/auth-body";
+import { assertSameOrigin, formatClientError, SameOriginError } from "@/lib/validation";
 import { getDb } from "@/db/client";
 import { z } from "zod";
 
@@ -25,12 +26,13 @@ export const GET = withWorkspace((request) => {
 export const PATCH = withWorkspace(async (request) => {
   try {
     assertSameOrigin(request);
+    const profile = profileSchema.parse(await readAuthBody(request, 4096));
     const user = sessionUser(requestToken(request));
     if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
-    const profile = profileSchema.parse(await request.json());
     const teamAlias = updateTeamAlias(user.id, profile.teamAlias);
     return NextResponse.json({ profile: { username: user.username, teamAlias } });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "请求无效" }, { status: 400 });
+    if (error instanceof SameOriginError) return NextResponse.json({ error: "请求来源无效" }, { status: 403 });
+    return NextResponse.json({ error: formatClientError(error, "请检查个人设置格式") }, { status: 400 });
   }
 });

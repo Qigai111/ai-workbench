@@ -34,10 +34,20 @@ export function readTeamUsage(start: string, end: string): TeamUsageSummary {
   let partialRequests = false, partialTokens = false;
   const reportedDays = new Map<number, Set<string>>();
   const dates = usageDates(start, end);
-  const accounts = database.prepare(`SELECT id, date(created_at, '+8 hours') AS created_on, date(archived_at, '+8 hours') AS archived_on FROM accounts
-    WHERE adapter = 'sub2api' AND date(created_at, '+8 hours') <= ?
-      AND (archived_at IS NULL OR date(archived_at, '+8 hours') >= ?)`)
-    .all(end, start);
+  const accounts = database.prepare(`
+    SELECT id,
+      date(created_at, '+8 hours') AS created_on,
+      date(archived_at, '+8 hours') AS archived_on,
+      (SELECT MIN(usage_date) FROM usage_daily_sub2api WHERE account_id = accounts.id) AS first_date
+    FROM accounts
+    WHERE (
+      adapter = 'sub2api'
+      AND (date(created_at, '+8 hours') <= ? OR EXISTS (SELECT 1 FROM usage_daily_sub2api WHERE account_id = accounts.id AND usage_date <= ?))
+      AND (archived_at IS NULL OR date(archived_at, '+8 hours') >= ? OR EXISTS (SELECT 1 FROM usage_daily_sub2api WHERE account_id = accounts.id AND usage_date BETWEEN ? AND ?))
+    ) OR EXISTS (
+      SELECT 1 FROM usage_daily_sub2api WHERE account_id = accounts.id AND usage_date BETWEEN ? AND ?
+    )
+  `).all(end, end, start, start, end, start, end);
   const apiByCurrency = new Map<string, { amount: number | null; days: Set<string>; missing: number }>();
   for (const row of database.prepare(`SELECT account_id, usage_date, currency, actual_cost, requests, total_tokens FROM usage_daily_sub2api
     WHERE usage_date BETWEEN ? AND ?`).iterate(start, end)) {
@@ -65,8 +75,12 @@ export function readTeamUsage(start: string, end: string): TeamUsageSummary {
   let missingApiDay = false;
   for (const account of accounts) {
     const id = Number(account.id);
+    const createdOn = String(account.created_on);
+    const firstDate = account.first_date == null ? null : String(account.first_date);
+    const backfilledBeforeCreation = Boolean(firstDate && firstDate < createdOn);
+    const trackedFrom = backfilledBeforeCreation ? firstDate! : createdOn;
     for (const date of dates) {
-      if (date < String(account.created_on) || (account.archived_on && date > String(account.archived_on))) continue;
+      if ((!backfilledBeforeCreation && date < trackedFrom) || (account.archived_on && date > String(account.archived_on))) continue;
       if (reportedDays.get(id)?.has(date)) continue;
       partialRequests = true;
       partialTokens = true;

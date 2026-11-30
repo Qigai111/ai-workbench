@@ -24,7 +24,9 @@ npm run dev -- --port 3119
 在隔离实例的「模拟额度」卡片下载 Windows 配置程序并复制命令。检查网络后，用该卡片签发的上传密钥完成配对。启用模拟模式的实例会把结果显示在独立的模拟卡片中。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$HOME\Downloads\ai-workbench-codex-quota.ps1" -Action setup -Mode mock -WorkbenchUrl "http://127.0.0.1:3119"
+$file = "$HOME\Downloads\ai-workbench-codex-quota.ps1"
+Unblock-File -LiteralPath $file -ErrorAction Stop
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file -Action setup -Mode mock -WorkbenchUrl "http://127.0.0.1:3119"
 ```
 
 仓库版 CLI 也可用于 Linux、macOS 和已有检出的设备。在仓库中运行 `npm ci`，然后执行 `npm run codex-connector -- setup mock http://127.0.0.1:3119` 和 `npm run codex-connector -- sync mock`。真实额度使用 `local` 模式及该模式独立签发的密钥。

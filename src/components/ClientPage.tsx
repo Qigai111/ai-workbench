@@ -47,8 +47,16 @@ export async function apiRequest<T>(url: string, options: RequestInit = {}): Pro
   const headers = new Headers(options.headers);
   if (options.body != null && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const response = await fetch(url, { ...options, headers });
-  if (response.status === 401 && !options.signal?.aborted && !url.startsWith("/api/auth/")) window.location.replace("/login");
-  const data = await response.json() as T & { error?: string };
-  if (!response.ok) throw new Error(data.error || "请求失败");
+  if (response.status === 401 && !options.signal?.aborted && !url.startsWith("/api/auth/")) {
+    window.location.replace("/login");
+    return new Promise<T>(() => {});
+  }
+  const text = await response.text();
+  let data: (T & { error?: string }) | null = null;
+  if (text) {
+    try { data = JSON.parse(text) as T & { error?: string }; } catch { data = null; }
+  }
+  if (!response.ok) throw new Error(data?.error || `请求失败（HTTP ${response.status}）`);
+  if (data === null) throw new Error("服务端返回了非 JSON 响应");
   return data;
 }

@@ -78,6 +78,24 @@ export function listAnalyticsAccounts(): AnalyticsAccount[] {
     canRefresh: row.archived_at === null && row.adapter === "sub2api", firstDate: row.first_date as string | null }));
 }
 
+export function listOverviewUsageAccounts(start: string, end: string): { id: number; name: string; adapter: string; createdAt: string; archivedAt: string | null; firstDate: string | null }[] {
+  return getDb().prepare(`
+    SELECT a.id, a.name, a.adapter, a.created_at, a.archived_at,
+      (SELECT MIN(usage_date) FROM usage_daily_sub2api WHERE account_id = a.id) AS first_date
+    FROM accounts a
+    WHERE (a.adapter = 'sub2api' AND (a.archived_at IS NULL OR date(a.archived_at, '+8 hours') >= ?))
+       OR EXISTS (SELECT 1 FROM usage_daily_sub2api WHERE account_id = a.id AND usage_date BETWEEN ? AND ?)
+    ORDER BY a.archived_at IS NOT NULL, a.id
+  `).all(start, start, end).map((row) => ({
+    id: Number(row.id),
+    name: String(row.name),
+    adapter: String(row.adapter),
+    createdAt: String(row.created_at),
+    archivedAt: row.archived_at == null ? null : String(row.archived_at),
+    firstDate: row.first_date == null ? null : String(row.first_date),
+  }));
+}
+
 export function readAnalyticsDays(accountId: number, start: string, end: string): AnalyticsDay[] {
   const db = getDb();
   // One statement so the daily row and its models always come from the same SQLite read snapshot.

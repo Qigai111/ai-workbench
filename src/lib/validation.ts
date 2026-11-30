@@ -1,6 +1,27 @@
 import { z } from "zod";
-import { adapterNames } from "@/lib/types";
+import { adapterNames, type AdapterName } from "@/lib/types";
 import { MAX_MINOR } from "@/lib/finance";
+
+export class SameOriginError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SameOriginError";
+  }
+}
+
+export function adapterSupportsBaseUrl(adapter: AdapterName): boolean {
+  return adapter === "newapi" || adapter === "oneapi" || adapter === "sub2api";
+}
+
+export function formatClientError(error: unknown, fallback: string): string {
+  if (error instanceof z.ZodError) return fallback;
+  if (error instanceof SyntaxError) return "请求 JSON 格式无效";
+  if (error instanceof Error) {
+    if (/SQLITE_|constraint failed|no such table/i.test(error.message)) return fallback;
+    return error.message;
+  }
+  return fallback;
+}
 
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const date = new Date(`${value}T00:00:00Z`);
@@ -82,11 +103,16 @@ export function sub2apiBaseUrl(value: string | null | undefined): string {
 export function assertSameOrigin(request: Request): void {
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return;
   const origin = request.headers.get("origin");
-  if (!origin) throw new Error("缺少请求来源信息");
+  if (!origin) throw new SameOriginError("缺少请求来源信息");
   const host = request.headers.get("host");
-  const originUrl = new URL(origin);
-  if (!host || originUrl.host !== host) throw new Error("请求来源校验失败");
-  const forwardedProtocol = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  const requestProtocol = forwardedProtocol ? `${forwardedProtocol}:` : new URL(request.url).protocol;
-  if (originUrl.protocol !== requestProtocol) throw new Error("请求来源协议校验失败");
+  let originUrl: URL;
+  try { originUrl = new URL(origin); } catch { throw new SameOriginError("请求来源信息无效"); }
+  if (!host || originUrl.host !== host) throw new SameOriginError("请求来源校验失败");
+  const forwardedProtocol = process.env.AIW_TRUST_PROXY === "true"
+    ? request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase()
+    : undefined;
+  const requestProtocol = forwardedProtocol === "http" || forwardedProtocol === "https"
+    ? `${forwardedProtocol}:`
+    : new URL(request.url).protocol;
+  if (originUrl.protocol !== requestProtocol) throw new SameOriginError("请求来源协议校验失败");
 }

@@ -66,12 +66,42 @@ export function closeIdentity() {
   identityDb = undefined;
 }
 
+export function checkIdentityHealth() {
+  identity().prepare("SELECT 1").get();
+}
+
 export function normalizeUsername(username: string) {
   return username.trim().toLowerCase();
 }
 
 export function workspaceIds(): number[] {
   return identity().prepare("SELECT id FROM users ORDER BY id").all().map(({ id }) => Number(id));
+}
+
+export function findWorkspaceUser(userId: number): { id: number; teamAlias: string } | null {
+  const row = identity().prepare("SELECT id, team_alias FROM users WHERE id = ?").get(userId);
+  return row ? { id: Number(row.id), teamAlias: String(row.team_alias) } : null;
+}
+
+export function indexPublishedShare(entryId: string, userId: number): void {
+  identity().prepare("INSERT INTO published_shares(entry_id, user_id) VALUES (?, ?) ON CONFLICT(entry_id) DO UPDATE SET user_id = excluded.user_id").run(entryId, userId);
+}
+
+export function removePublishedShare(entryId: string): void {
+  identity().prepare("DELETE FROM published_shares WHERE entry_id = ?").run(entryId);
+}
+
+export function findPublishedShareOwner(entryId: string): number | null {
+  const row = identity().prepare("SELECT user_id FROM published_shares WHERE entry_id = ?").get(entryId);
+  return row ? Number(row.user_id) : null;
+}
+
+export function isSharesBackfilled(): boolean {
+  return Boolean(identity().prepare("SELECT 1 FROM identity_meta WHERE key = 'published_shares_backfilled'").get());
+}
+
+export function markSharesBackfilled(): void {
+  identity().prepare("INSERT OR REPLACE INTO identity_meta(key, value) VALUES ('published_shares_backfilled', '1')").run();
 }
 
 export function updateTeamAlias(userId: number, alias: string): string {
@@ -160,6 +190,29 @@ export function revokeCodexConnector(userId: number, mode: ConnectorMode) {
   identity().prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ? AND mode = ?").run(userId, mode);
 }
 
+export function hasActiveCodexToken(token: string, now: number): boolean {
+  return Boolean(identity().prepare("SELECT 1 FROM codex_connectors WHERE token_hash = ? AND expires_at > ?").get(hashToken(token), now));
+}
+
+export function takeSnapshotInvalidAttempt(): boolean {
+  const db = identity();
+  const now = Date.now();
+  const take = db.prepare(`INSERT INTO login_limits(bucket, count, expires_at) VALUES (?, 1, ?)
+    ON CONFLICT(bucket) DO UPDATE SET count = login_limits.count + 1
+    WHERE login_limits.count < ? RETURNING count`);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("DELETE FROM login_limits WHERE expires_at <= ?").run(now);
+    const allowed = Boolean(take.get("codex-snapshot-invalid", now + 60_000, 60));
+    if (allowed) db.exec("COMMIT");
+    else db.exec("ROLLBACK");
+    return allowed;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function recordCodexReport(token: string, report: QuotaReport, now: number) {
   const db = identity();
   const hash = hashToken(token);
@@ -194,8 +247,10 @@ function takeAuthAttempt(db: DatabaseSync, bucket: string) {
   db.exec("BEGIN IMMEDIATE");
   try {
     db.prepare("DELETE FROM login_limits WHERE expires_at <= ?").run(now);
-    const allowed = Boolean(take.get("global", now + 60_000, 60) && take.get(bucket, now + 15 * 60_000, bucket === "unknown" ? 30 : 8));
-    db.exec("COMMIT");
+    // Check per-account bucket first and roll back if either limit fails so retrying a locked account cannot drain the global bucket.
+    const allowed = Boolean(take.get(bucket, now + 15 * 60_000, 8) && take.get("global", now + 60_000, 60));
+    if (allowed) db.exec("COMMIT");
+    else db.exec("ROLLBACK");
     return allowed;
   } catch (error) {
     db.exec("ROLLBACK");
@@ -253,7 +308,8 @@ export async function login(username: string, password: string) {
   const db = identity();
   const now = Date.now();
   const user = db.prepare("SELECT id, salt, password_hash FROM users WHERE username = ?").get(username);
-  const bucket = user ? `user:${username}` : "unknown";
+  // Always key by normalized username so existing and non-existing accounts share identical limit behavior.
+  const bucket = `user:${username}`;
   if (!takeAuthAttempt(db, bucket)) return { status: "limited" } as const;
 
   const salt = user ? Buffer.from(String(user.salt), "hex") : dummySalt;

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { readMonthBill, removeCashEntry, saveCashEntry, setMonthlyBudget } from "@/db/finance";
 import { subscriptionCatalog } from "@/db/repositories";
-import { withWorkspace } from "@/lib/auth";
+import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
 import { MAX_MINOR } from "@/lib/finance";
 import { todayInTimezone } from "@/lib/time";
@@ -33,6 +33,7 @@ export const POST = withWorkspace(async (request) => {
   try { assertSameOrigin(request); } catch { return Response.json({ error: "请求来源无效" }, { status: 403 }); }
   const input = command.safeParse(await readAuthBody(request).catch(() => null));
   if (!input.success) return Response.json({ error: "请检查日期、币种和金额" }, { status: 400 });
+  if (!isCurrentSession(request)) return Response.json({ error: "请先登录" }, { status: 401 });
   const data = input.data;
   if (data.action === "budget") {
     if (data.month > today().slice(0, 7)) return Response.json({ error: "请选择当前或历史月份" }, { status: 400 });

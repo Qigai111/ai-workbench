@@ -59,7 +59,10 @@ function readCosts(start: string, end: string): CostRow[] {
   const dates = usageDates(start, end);
   const rows = new Map<string, RankedRow>();
   const { rows: subscriptions, included } = readSubscriptionCosts(start, end);
-  const accounts = db.prepare(`SELECT id, name, adapter, date(created_at, '+8 hours') AS created_on, date(archived_at, '+8 hours') AS archived_on
+  const accounts = db.prepare(`SELECT id, name, adapter,
+      date(created_at, '+8 hours') AS created_on,
+      date(archived_at, '+8 hours') AS archived_on,
+      (SELECT MIN(usage_date) FROM usage_daily_sub2api WHERE account_id = accounts.id) AS first_date
     FROM accounts WHERE adapter IN ('sub2api', 'newapi', 'oneapi', 'manual') OR EXISTS (
       SELECT 1 FROM usage_daily_sub2api WHERE account_id = accounts.id AND usage_date BETWEEN ? AND ?
     ) ORDER BY id`).all(start, end);
@@ -68,16 +71,21 @@ function readCosts(start: string, end: string): CostRow[] {
     const source = { key: String(account.id), title: String(account.name), kind: "api" as const };
     const actual = new Map(readDays.all(account.id, start, end).map((row) => [String(row.usage_date), row]));
     const covered = included.get(Number(account.id));
+    const createdOn = String(account.created_on);
+    const firstDate = account.first_date == null ? null : String(account.first_date);
+    const trackedFrom = firstDate && firstDate < createdOn ? firstDate : createdOn;
+    const isTrackedSource = account.adapter === "sub2api" || actual.size > 0;
     for (const day of dates) {
       if (covered?.has(day)) continue;
       const record = actual.get(day);
-      if (!record && (account.archived_on && day > String(account.archived_on))) continue;
-      if (!record && String(account.created_on) > end) continue;
+      if (!record && account.archived_on && day > String(account.archived_on)) continue;
+      if (!record && trackedFrom > end) continue;
+      if (!record && !isTrackedSource && day < createdOn) continue;
       const currency = currencyCode(record?.currency as string | null | undefined);
       const amount = record && currency ? record.actual_cost as number | null : null;
-      const reason = amount !== null ? "" : !record && day < String(account.created_on) ? "未接入且无历史记录" :
-        record ? "缺少实扣或币种" : account.adapter === "sub2api" ? "缺少账户日记录" : "该来源未同步实际扣款";
-      addDay(rows, { ...source, currency }, day, amount, reason);
+      const reason = amount !== null ? "" : !record && day < trackedFrom ? "未接入且无历史记录" :
+        record ? "缺少实扣或币种" : isTrackedSource ? "缺少账户日记录" : "该来源未同步实际扣款";
+      addDay(rows, { ...source, currency, ...(!isTrackedSource ? { untracked: true } : {}) }, day, amount, reason);
     }
   }
 

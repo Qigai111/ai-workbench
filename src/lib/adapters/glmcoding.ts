@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { apiUrl, fetchJson, fetchJsonExternal } from "@/lib/adapters/http";
+import { fetchJsonExternal } from "@/lib/adapters/http";
 import { emptyCapabilities, type Adapter, type AdapterResult } from "@/lib/adapters/types";
 import type { Account, GlmCodingSnapshot, GlmQuotaWindow } from "@/lib/types";
 
@@ -66,9 +66,10 @@ export class GlmCodingAdapter implements Adapter {
   }
 
   async fetchUsage(account: Pick<Account, "baseUrl">, secret: string): Promise<AdapterResult> {
+    void account;
     if (!/^[\x21-\x7e]+$/.test(secret)) throw new Error("智谱 API Key 格式无效");
     const options = { headers: { Authorization: secret }, cache: "no-store" } as const;
-    const response = account.baseUrl ? await fetchJson(apiUrl(account.baseUrl, QUOTA_PATH), options) : await fetchJsonExternal(DEFAULT_URL, options);
+    const response = await fetchJsonExternal(DEFAULT_URL, options);
     if (response.status === 401 || response.status === 403) throw new Error("智谱 API Key 无效或无 Coding Plan 订阅");
     if (response.status < 200 || response.status >= 300) throw new Error(`智谱用量接口返回 HTTP ${response.status}`);
     const glmCoding = parseGlmCodingQuota(response.data);

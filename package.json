@@ -20,22 +20,22 @@
     "db:migrate": "tsx scripts/migrate.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "ipaddr.js": "^2.5.0",
     "lucide-react": "^1.73.0",
     "next": "^16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tsx": "^4.20.6",
     "undici": "^8.12.4",
     "zod": "^4.1.12"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^24.10.0",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "eslint": "^9.39.1",
     "eslint-config-next": "^16.4.6",
-    "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "vitest": "^4.0.8"
   }

@@ -27,6 +27,7 @@ export default function AiPage() {
   const [accountForm, setAccountForm] = useState(initialAccount);
   const [modal, setModal] = useState(false);
   const [editingAccount, setEditingAccount] = useState<number | null>(null);
+  const [editingOrigin, setEditingOrigin] = useState<{ adapter: Account["adapter"]; baseUrl: string; hasCredential: boolean } | null>(null);
   const [manualAccount, setManualAccount] = useState<Account | null>(null);
   const [manualForm, setManualForm] = useState({ consumedQuota: "", balanceQuota: "", remainingQuota: "" });
   const [message, setMessage] = useState("");
@@ -58,6 +59,7 @@ export default function AiPage() {
   const editAccount = (account: Account) => {
     setFormError("");
     setEditingAccount(account.id);
+    setEditingOrigin({ adapter: account.adapter, baseUrl: account.baseUrl || "", hasCredential: Boolean(account.credentialHint) });
     setAccountForm({ name: account.name, kind: account.kind, adapter: account.adapter, baseUrl: account.baseUrl || "", currency: account.currency, siteTimezone: account.siteTimezone, credential: "", credentialKind: account.credentialKind || "account_token" });
     setModal(true);
   };
@@ -70,18 +72,32 @@ export default function AiPage() {
     if (saving) return;
     setSaving(true); setFormError("");
     try {
-      const body = accountForm.adapter === "codex" ? { name: accountForm.name, kind: "relay", adapter: "codex" } : { ...accountForm, baseUrl: accountForm.baseUrl || null, credential: accountForm.credential || undefined };
+      const needsSiteUrl = accountForm.adapter === "sub2api" || accountForm.adapter === "newapi" || accountForm.adapter === "oneapi";
+      const body = accountForm.adapter === "codex"
+        ? { name: accountForm.name, kind: "relay", adapter: "codex" }
+        : accountForm.adapter === "manual"
+          ? { name: accountForm.name, kind: "relay", adapter: "manual", baseUrl: null, currency: accountForm.currency, siteTimezone: accountForm.siteTimezone }
+          : { ...accountForm, kind: "relay", baseUrl: needsSiteUrl ? (accountForm.baseUrl || null) : null, credential: accountForm.credential || undefined };
       if (editingAccount) await apiRequest(`/api/accounts/${editingAccount}`, { method: "PATCH", body: JSON.stringify(body) });
       else await apiRequest("/api/accounts", { method: "POST", body: JSON.stringify(body) });
-      setAccountForm(initialAccount); setEditingAccount(null); setModal(false); await accounts.refresh(); setMessage(editingAccount ? "账户已更新" : "AI 账户已添加");
+      setAccountForm(initialAccount); setEditingAccount(null); setEditingOrigin(null); setModal(false); await accounts.refresh(); setMessage(editingAccount ? "账户已更新" : "AI 账户已添加");
     } catch (error) { setFormError(error instanceof Error ? error.message : "保存失败"); }
     finally { setSaving(false); }
   };
 
   const isSub2Api = accountForm.adapter === "sub2api";
   const isCodex = accountForm.adapter === "codex";
+  const isManual = accountForm.adapter === "manual";
   const isPlan = accountForm.adapter === "glmcoding" || accountForm.adapter === "opencodego";
-  const addAccount = () => { setFormError(""); setEditingAccount(null); setAccountForm(initialAccount); setModal(true); };
+  const needsBaseUrl = isSub2Api || accountForm.adapter === "newapi" || accountForm.adapter === "oneapi";
+  const normalizedBaseUrl = !needsBaseUrl
+    ? ""
+    : isSub2Api
+      ? accountForm.baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/i, "")
+      : accountForm.baseUrl.trim().replace(/\/+$/, "");
+  const targetChanged = Boolean(editingOrigin && (accountForm.adapter !== editingOrigin.adapter || normalizedBaseUrl !== editingOrigin.baseUrl));
+  const credentialRequired = !isCodex && !isManual && (!editingAccount || targetChanged || !editingOrigin?.hasCredential);
+  const addAccount = () => { setFormError(""); setEditingAccount(null); setEditingOrigin(null); setAccountForm(initialAccount); setModal(true); };
   return <ClientPage>
     <WorkspaceHeader area="ai">
       <button className="icon-button" onClick={() => void accounts.refresh()} aria-label="刷新列表" title="刷新列表"><RefreshCw size={16} /></button>
@@ -123,15 +139,15 @@ export default function AiPage() {
     </form></Modal>}
     {modal && <Modal title={editingAccount ? "编辑账户" : "添加账户"} onClose={() => { if (!saving) setModal(false); }}><form className="form" onSubmit={createAccount}>
       <div className="field"><label htmlFor="account-name">显示名称</label><input id="account-name" required value={accountForm.name} onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })} placeholder="例如：主力中转站" /></div>
-      <div className="field"><label htmlFor="account-adapter">适配器</label><select id="account-adapter" value={accountForm.adapter} disabled={Boolean(editingAccount && isCodex)} onChange={(event) => setAccountForm({ ...accountForm, adapter: event.target.value as Account["adapter"], credential: "" })}>
+      <div className="field"><label htmlFor="account-adapter">适配器</label><select id="account-adapter" value={accountForm.adapter} disabled={Boolean(editingAccount && isCodex)} onChange={(event) => setAccountForm({ ...accountForm, adapter: event.target.value as Account["adapter"], baseUrl: "", credential: "" })}>
         <option value="newapi">New API</option><option value="oneapi">One API</option><option value="sub2api">Sub2API（模型 Key）</option><option value="opencodego">OpenCode Go</option><option value="glmcoding">GLM Coding Plan</option><option value="codex" disabled={Boolean(editingAccount && !isCodex)}>ChatGPT · Codex</option><option value="manual">手动</option>
       </select></div>
-      {(isSub2Api || accountForm.adapter === "newapi" || accountForm.adapter === "oneapi") && <div className="field"><label htmlFor="account-url">站点地址</label><input id="account-url" type="url" required value={accountForm.baseUrl} onChange={(event) => setAccountForm({ ...accountForm, baseUrl: event.target.value })} placeholder={isSub2Api ? "https://example.com/v1" : "https://example.com"} /></div>}
-      {isCodex ? <div className="notice">保存后，在账户的「明细与管理」里查看服务器授权命令。</div> : <div className="field"><label htmlFor="account-key">{isSub2Api ? "模型 API Key" : isPlan ? "API Key" : "账户访问凭据"}</label><input id="account-key" type="password" required={!editingAccount && accountForm.adapter !== "manual"} autoComplete="new-password" value={accountForm.credential} onChange={(event) => setAccountForm({ ...accountForm, credential: event.target.value })} placeholder={editingAccount ? "留空保留原凭据" : undefined} /></div>}
+      {needsBaseUrl && <div className="field"><label htmlFor="account-url">站点地址</label><input id="account-url" type="url" required value={accountForm.baseUrl} onChange={(event) => setAccountForm({ ...accountForm, baseUrl: event.target.value })} placeholder={isSub2Api ? "https://example.com/v1" : "https://example.com"} /></div>}
+      {isCodex ? <div className="notice">保存后，在账户的「明细与管理」里查看服务器授权命令。</div> : isManual ? <div className="notice">{editingAccount && editingOrigin?.hasCredential ? "切换为手动账户后，原有访问凭据和站点地址将被清除。" : "手动账户不配置访问凭据，可通过卡片手动录入额度。"}</div> : <div className="field"><label htmlFor="account-key">{isSub2Api ? "模型 API Key" : isPlan ? "API Key" : "账户访问凭据"}</label><input id="account-key" type="password" required={credentialRequired} autoComplete="new-password" value={accountForm.credential} onChange={(event) => setAccountForm({ ...accountForm, credential: event.target.value })} placeholder={editingAccount ? (credentialRequired ? "更改站点或适配器后需重新填写凭据" : "留空保留原凭据") : undefined} /></div>}
       {!isSub2Api && !isCodex && <details className="form-options"><summary>高级设置 <ChevronDown size={14} aria-hidden="true" /></summary><div className="form-row">
         <div className="field"><label htmlFor="account-currency">币种</label><input id="account-currency" value={accountForm.currency} onChange={(event) => setAccountForm({ ...accountForm, currency: event.target.value.toUpperCase() })} /></div>
         <div className="field"><label htmlFor="account-timezone">站点时区</label><input id="account-timezone" value={accountForm.siteTimezone} onChange={(event) => setAccountForm({ ...accountForm, siteTimezone: event.target.value })} /></div>
-        <div className="field"><label htmlFor="account-credential-type">凭据类型</label><select id="account-credential-type" value={accountForm.credentialKind} onChange={(event) => setAccountForm({ ...accountForm, credentialKind: event.target.value as typeof accountForm.credentialKind })}><option value="account_token">账户访问凭据</option><option value="model_key">模型调用 Key</option></select></div>
+        {!isManual && <div className="field"><label htmlFor="account-credential-type">凭据类型</label><select id="account-credential-type" value={accountForm.credentialKind} onChange={(event) => setAccountForm({ ...accountForm, credentialKind: event.target.value as typeof accountForm.credentialKind })}><option value="account_token">账户访问凭据</option><option value="model_key">模型调用 Key</option></select></div>}
       </div></details>}
       {formError && <p className="notice" role="alert">{formError}</p>}
       <div className="form-actions"><button type="button" className="button" disabled={saving} onClick={() => setModal(false)}>取消</button><button className="button primary" disabled={saving}>{saving ? "保存中…" : "保存账户"}</button></div>

@@ -1,25 +1,27 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { apiRequest } from "@/components/ClientPage";
 import type { DailyUsage } from "@/lib/types";
 
 export function UsageTrend({ accountId, quotaPerUnit, currency, updatedAt }: { accountId: number; quotaPerUnit: number | null; currency: string; updatedAt?: string }) {
   const [usage, setUsage] = useState<DailyUsage[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
-    let active = true;
-    void fetch(`/api/accounts/${accountId}/usage`, { cache: "no-store" })
-      .then(async (response) => {
-        const result = await response.json() as { usage?: DailyUsage[]; error?: string };
-        if (!response.ok) throw new Error(result.error || "读取历史失败");
-        if (active) { setUsage(result.usage || []); setError(""); }
+    const controller = new AbortController();
+    void apiRequest<{ usage?: DailyUsage[] }>(`/api/accounts/${accountId}/usage`, { cache: "no-store", signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted) { setUsage(result.usage || []); setError(""); }
       })
-      .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "读取历史失败"); });
-    return () => { active = false; };
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "读取历史失败");
+      });
+    return () => { controller.abort(); };
   }, [accountId, updatedAt]);
 
   if (error) return <div className="trend-empty">{error}</div>;
-  const days = usage.filter((day) => day.consumedQuota !== null).reverse();
+  // API returns usage days in chronological order (oldest -> newest).
+  const days = usage.filter((day) => day.consumedQuota !== null);
   if (days.length === 0) return <div className="trend-empty">暂无消耗记录</div>;
   const max = Math.max(1, ...days.map((day) => day.consumedQuota ?? 0));
   return <div className="usage-trend" aria-label="最近 7 日消耗">

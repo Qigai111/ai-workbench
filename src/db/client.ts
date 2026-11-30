@@ -1,16 +1,24 @@
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { dataDirectory } from "@/lib/paths";
+import { workspaceId } from "@/lib/workspace";
 
 const databases = new Map<string, DatabaseSync>();
+
+export function hasWorkspaceDb(): boolean {
+  const id = workspaceId();
+  const root = process.env.AIW_DATA_DIR || join(process.cwd(), "data");
+  const path = id === 1 ? join(root, "workbench.db") : join(root, "workspaces", String(id), "workbench.db");
+  return databases.has(path) || existsSync(path);
+}
 
 export function getDb(): DatabaseSync {
   const path = join(dataDirectory(), "workbench.db");
   const database = databases.get(path);
   if (database) return database;
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec("CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);");
   const migrationPath = join(process.cwd(), "src/db/migrations");
   const migrations = readdirSync(migrationPath).filter((name) => name.endsWith(".sql")).sort();

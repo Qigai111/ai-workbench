@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { closeDb, getDb } from "@/db/client";
 import { closeIdentity, findWorkspaceId } from "@/db/identity";
 import { acquireSyncLock, clearCodexUsage, queueSyncRequest, releaseSyncLock } from "@/db/repositories";
@@ -16,7 +17,8 @@ try {
   inWorkspace(workspace, () => {
     const account = getDb().prepare("SELECT archived_at FROM accounts WHERE id = ? AND adapter = 'codex'").get(accountId);
     if (!account || (action === "login" && account.archived_at !== null)) throw new Error("该工作区没有可操作的 Codex 账户");
-    if (!acquireSyncLock(accountId, 16 * 60)) throw new Error("账户正在同步或授权，请稍后再试");
+    const lockOwner = randomUUID();
+    if (!acquireSyncLock(accountId, 16 * 60, lockOwner)) throw new Error("账户正在同步或授权，请稍后再试");
     try {
       if (action === "login" || hasCodexLogin(accountId)) {
         const { executable, args, cwd, env } = codexCommand(accountId, action === "login" ? ["login", "--device-auth"] : ["logout"]);
@@ -28,7 +30,7 @@ try {
       if (action === "login") queueSyncRequest(accountId);
       console.log(action === "login" ? "Codex 已授权。Worker 将自动读取额度和积分余额。" : "已退出工作台的 Codex 授权并清除额度快照。");
     } finally {
-      releaseSyncLock(accountId);
+      releaseSyncLock(accountId, lockOwner);
     }
   });
 } catch (error) {

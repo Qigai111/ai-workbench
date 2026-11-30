@@ -27,7 +27,7 @@ export function parseMinor(value: string): number {
 
 export interface CashEntry { id: number; paidOn: string; title: string; kind: CashKind; currency: string; amountMinor: number; }
 export interface Budget { currency: string; limitMinor: number; }
-export interface CostRow { key: string; title: string; kind: "api" | "subscription"; currency: string | null; amount: number | null; gap: string; dates: string[]; }
+export interface CostRow { key: string; title: string; kind: "api" | "subscription"; currency: string | null; amount: number | null; gap: string; dates: string[]; untracked?: boolean; }
 export interface BillCurrency {
   currency: string; api: number | null; subscriptions: number | null; cost: number | null; cash: number | null;
   budgetMinor: number | null; remaining: number | null; state: "unset" | "unknown" | "ok" | "near" | "limit" | "over";
@@ -47,7 +47,7 @@ export function summarizeBill(rows: CostRow[], cash: CashEntry[], budgets: Budge
   const sum = (values: number[]) => values.length ? values.reduce((a, b) => a + b, 0) : null;
   return [...codes].sort().map((currency) => {
     const current = rows.filter((row) => row.currency === currency);
-    const partial = rows.some((row) => (row.currency === currency || row.currency === null) && row.gap !== "");
+    const partial = rows.some((row) => !row.untracked && (row.currency === currency || row.currency === null) && row.gap !== "");
     const amountFor = (kind: CostRow["kind"]) => sum(current.flatMap((row) => row.kind === kind && row.amount !== null ? [row.amount] : []));
     const api = amountFor("api"), subscriptions = amountFor("subscription");
     const cost = sum([api, subscriptions].filter((value) => value !== null));

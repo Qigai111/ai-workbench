@@ -1,12 +1,16 @@
 import { cookies } from "next/headers";
 import { sessionUser } from "@/db/identity";
-import { inWorkspace } from "@/lib/workspace";
+import { inWorkspace, workspaceId } from "@/lib/workspace";
 import { assertSameOrigin } from "@/lib/validation";
 
 export const sessionCookie = "aiw_session";
 
 export function requestToken(request: Request): string | undefined {
   return request.headers.get("cookie")?.split(/;\s*/).find((part) => part.startsWith(`${sessionCookie}=`))?.slice(sessionCookie.length + 1);
+}
+
+export function isCurrentSession(request: Request): boolean {
+  return sessionUser(requestToken(request))?.id === workspaceId();
 }
 
 export async function currentUser() {

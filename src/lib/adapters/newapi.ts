@@ -9,9 +9,16 @@ function value(record: Record<string, unknown>, ...keys: string[]): unknown {
   return undefined;
 }
 
+function timestampToIso(raw: number): string | null {
+  if (!Number.isFinite(raw) || raw <= 0) return null;
+  const ms = raw < 10_000_000_000 ? raw * 1000 : raw;
+  const date = new Date(ms);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
 function parseResetAt(record: Record<string, unknown>): string | null {
   const raw = value(record, "reset_at", "reset_time", "resetAt");
-  if (typeof raw === "number") return new Date(raw < 10_000_000_000 ? raw * 1000 : raw).toISOString();
+  if (typeof raw === "number") return timestampToIso(raw);
   if (typeof raw === "string" && raw) {
     const timestamp = Date.parse(raw);
     return Number.isNaN(timestamp) ? raw : new Date(timestamp).toISOString();
@@ -24,7 +31,7 @@ function subscriptionQuota(data: Record<string, unknown>): { remaining: number |
   if (!Array.isArray(subscriptions)) return { remaining: null, resetAt: null };
   let remaining = 0;
   let foundTotal = false;
-  let nextReset = Number.POSITIVE_INFINITY;
+  let nextResetMs = Number.POSITIVE_INFINITY;
   for (const item of subscriptions) {
     if (!item || typeof item !== "object") continue;
     const wrapper = item as Record<string, unknown>;
@@ -37,11 +44,14 @@ function subscriptionQuota(data: Record<string, unknown>): { remaining: number |
       foundTotal = true;
     }
     const reset = numberOf(value(subscription, "next_reset_time", "nextResetTime"));
-    if (reset && reset > 0) nextReset = Math.min(nextReset, reset);
+    if (reset !== null && reset > 0) {
+      const ms = reset < 10_000_000_000 ? reset * 1000 : reset;
+      if (Number.isFinite(new Date(ms).getTime())) nextResetMs = Math.min(nextResetMs, ms);
+    }
   }
   return {
     remaining: foundTotal ? remaining : null,
-    resetAt: Number.isFinite(nextReset) ? new Date(nextReset * 1000).toISOString() : null,
+    resetAt: Number.isFinite(nextResetMs) ? new Date(nextResetMs).toISOString() : null,
   };
 }
 
@@ -100,4 +110,11 @@ export function adapterError(error: unknown): string {
   if (error instanceof DOMException && error.name === "AbortError") return "请求超时（10 秒）";
   if (error instanceof Error) return error.message.slice(0, 300);
   return `同步失败（${nowIso()}）`;
+}
+
+export function sanitizeAdapterError(error: unknown, secret?: string): string {
+  const rawMessage = error instanceof Error ? error.message : `同步失败（${nowIso()}）`;
+  const redacted = (secret ? rawMessage.replaceAll(secret, "[已隐藏]") : rawMessage)
+    .replace(/(?:sk-|Bearer\s*)[A-Za-z0-9._-]{8,}/gi, "[已隐藏]");
+  return redacted.slice(0, 300);
 }

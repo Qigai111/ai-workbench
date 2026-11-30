@@ -131,19 +131,19 @@ it("keeps existing data for the first login and isolates same-numbered records i
   expect((await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, body: { teamAlias: "成员 ０３" } }))).status).toBe(400);
   expect((await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, body: { teamAlias: " x".repeat(34) } }))).status).toBe(400);
   const invalidOrigin = await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, origin: "https://example.com", body: { teamAlias: "bad origin" } }));
-  expect(invalidOrigin.status).toBe(400);
+  expect(invalidOrigin.status).toBe(403);
   expect((await teamUsage(request("/api/team-usage"))).status).toBe(401);
   const leaderboard = await teamUsage(request("/api/team-usage?period=month", { cookie: guestCookie }));
   expect(leaderboard.headers.get("cache-control")).toBe("private, no-store");
   const teamReport = await leaderboard.json();
   expect(teamReport).toMatchObject({ start: `${today.slice(0, 7)}-01`, end: today });
   expect(teamReport.users).toEqual([
-    { label: "New Star", unpricedApiRows: 0, partialRequests: false, partialTokens: false, requests: 3, requestDays: 1, tokens: 9, tokenDays: 1, costs: [{ currency: "USD", apiCost: 25, apiDays: 1, apiMissingRows: 0, subscriptionDailyAverage: null, subscriptionCost: null, subscriptionCount: 0, unpricedSubscriptions: 0, knownTotal: 25, isPartial: false }] },
-    { label: "灯塔", unpricedApiRows: 0, partialRequests: true, partialTokens: false, requests: 5, requestDays: 1, tokens: 23, tokenDays: 1, costs: expect.arrayContaining([
+    { label: "New Star", unpricedApiRows: 0, partialRequests: true, partialTokens: true, requests: 3, requestDays: 1, tokens: 9, tokenDays: 1, costs: [{ currency: "USD", apiCost: 25, apiDays: 1, apiMissingRows: 0, subscriptionDailyAverage: null, subscriptionCost: null, subscriptionCount: 0, unpricedSubscriptions: 0, knownTotal: 25, isPartial: true }] },
+    { label: "灯塔", unpricedApiRows: 0, partialRequests: true, partialTokens: true, requests: 5, requestDays: 1, tokens: 23, tokenDays: 1, costs: expect.arrayContaining([
       expect.objectContaining({ currency: "CNY", apiCost: 275, apiDays: 1, subscriptionCost: null, unpricedSubscriptions: 1, knownTotal: 275, isPartial: true }),
-      expect.objectContaining({ currency: "USD", apiCost: 75, apiDays: 1, subscriptionDailyAverage: 66_666_667, subscriptionCost: 66_666_667, subscriptionCount: 1, knownTotal: 66_666_742, isPartial: false }),
+      expect.objectContaining({ currency: "USD", apiCost: 75, apiDays: 1, subscriptionDailyAverage: 66_666_667, subscriptionCost: 66_666_667, subscriptionCount: 1, knownTotal: 66_666_742, isPartial: true }),
     ]) },
-    expect.objectContaining({ label: "成员 03", partialRequests: false, partialTokens: false, requests: 0, requestDays: 1, tokens: 0, tokenDays: 1, costs: [expect.objectContaining({ currency: "USD", apiCost: 0, knownTotal: 0 })] }),
+    expect.objectContaining({ label: "成员 03", partialRequests: true, partialTokens: true, requests: 0, requestDays: 1, tokens: 0, tokenDays: 1, costs: [expect.objectContaining({ currency: "USD", apiCost: 0, knownTotal: 0 })] }),
     expect.objectContaining({ label: "成员 04", partialRequests: false, partialTokens: false, requests: null, requestDays: 0, tokens: null, tokenDays: 0, costs: [] }),
   ]);
   expect(JSON.stringify(teamReport)).not.toContain("Guest relay");
@@ -409,6 +409,8 @@ it("isolates Codex snapshots by member and mode and rejects revoked, expired and
   expect(download.headers.get("cache-control")).toBe("private, no-store");
   const script = Buffer.from(await download.arrayBuffer());
   expect(script.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+  expect(script.subarray(3, 6)).not.toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+  expect(script.subarray(3).toString("utf8").startsWith("[CmdletBinding()]")).toBe(true);
   expect(script.subarray(3).equals(readFileSync("scripts/codex-connector.windows.ps1"))).toBe(true);
   expect((await manage(owner, mint, "https://fixture.test")).status).toBe(403);
   expect((await manage(guest, { ...mint, userId: 1 })).status).toBe(400);

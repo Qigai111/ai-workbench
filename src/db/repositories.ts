@@ -137,23 +137,51 @@ export function createAccount(input: AccountInput): Account {
   return getAccount(id)!;
 }
 
-export function updateAccount(id: number, input: Partial<AccountInput>): Account | null {
+export function updateAccount(
+  id: number,
+  input: Partial<AccountInput>,
+  options: { clearCredentials?: boolean; clearSub2ApiHistory?: boolean } = {},
+): Account | null {
   const current = getAccount(id);
   if (!current) return null;
-  const encrypted = input.credential ? encryptSecret(input.credential) : null;
+  const nextAdapter = input.adapter || current.adapter;
+  const nextBaseUrl = input.baseUrl === undefined ? current.baseUrl : input.baseUrl;
+  const targetChanged = nextAdapter !== current.adapter || nextBaseUrl !== current.baseUrl;
+  const clearCredentials = Boolean(options.clearCredentials || nextAdapter === "manual");
+  const encrypted = !clearCredentials && input.credential ? encryptSecret(input.credential) : null;
+  const credentialChanged = Boolean(encrypted && input.credential);
   const connection = db();
   connection.exec("BEGIN IMMEDIATE");
   try {
     connection.prepare(`
       UPDATE accounts SET name = ?, kind = ?, adapter = ?, base_url = ?, currency = ?, site_timezone = ? WHERE id = ?
-    `).run(input.name?.trim() || current.name, input.kind || current.kind, input.adapter || current.adapter, input.baseUrl === undefined ? current.baseUrl : input.baseUrl, input.currency || current.currency, input.siteTimezone || current.siteTimezone, id);
-    if (encrypted && input.credential) {
+    `).run(input.name?.trim() || current.name, input.kind || current.kind, nextAdapter, nextBaseUrl, input.currency || current.currency, input.siteTimezone || current.siteTimezone, id);
+    if (clearCredentials) {
+      connection.prepare("DELETE FROM credentials WHERE account_id = ?").run(id);
+      connection.prepare("UPDATE accounts SET quota_per_unit = NULL WHERE id = ?").run(id);
+      connection.prepare("UPDATE sync_requests SET status = 'done', finished_at = ?, result_message = '账户已切换为手动模式' WHERE account_id = ? AND status = 'queued'").run(nowIso(), id);
+    } else if (encrypted && input.credential) {
       connection.prepare("DELETE FROM credentials WHERE account_id = ?").run(id);
       insertCredential(connection, id, input.credential, encrypted, input.credentialKind || current.credentialKind || "account_token");
+    } else if (input.credentialKind && input.credentialKind !== current.credentialKind) {
+      connection.prepare("UPDATE credentials SET kind = ? WHERE account_id = ?").run(input.credentialKind, id);
     }
-    if (encrypted || (input.adapter !== undefined && input.adapter !== current.adapter) || (input.baseUrl !== undefined && input.baseUrl !== current.baseUrl)) {
-      if (current.adapter === "sub2api") connection.prepare("DELETE FROM sub2api_usage WHERE account_id = ?").run(id);
-      if (current.adapter === "glmcoding") connection.prepare("DELETE FROM glm_coding_usage WHERE account_id = ?").run(id);
+    if (targetChanged || credentialChanged || clearCredentials) {
+      if (current.adapter === "sub2api" || nextAdapter === "sub2api") {
+        connection.prepare("DELETE FROM sub2api_usage WHERE account_id = ?").run(id);
+        connection.prepare("DELETE FROM usage_analytics_sync WHERE account_id = ?").run(id);
+      }
+      if (options.clearSub2ApiHistory) {
+        connection.prepare("DELETE FROM usage_daily_sub2api WHERE account_id = ?").run(id);
+      }
+      if (current.adapter === "glmcoding" || nextAdapter === "glmcoding") {
+        connection.prepare("DELETE FROM glm_coding_usage WHERE account_id = ?").run(id);
+      }
+      if (["newapi", "oneapi", "opencodego"].includes(current.adapter) || ["newapi", "oneapi", "opencodego"].includes(nextAdapter)) {
+        connection.prepare("DELETE FROM usage_samples WHERE account_id = ?").run(id);
+        connection.prepare("DELETE FROM usage_daily WHERE account_id = ?").run(id);
+        if (targetChanged) connection.prepare("UPDATE accounts SET quota_per_unit = NULL WHERE id = ?").run(id);
+      }
     }
     connection.exec("COMMIT");
   } catch (error) {
@@ -303,21 +331,64 @@ export function recentSyncRuns(accountId: number, limit = 10): SyncRun[] {
   }));
 }
 
-export function acquireSyncLock(accountId: number, seconds = 60): boolean {
+export function acquireSyncLock(accountId: number, seconds = 60, owner?: string): boolean {
   const now = Date.now();
   const expires = new Date(now + seconds * 1000).toISOString();
-  db().prepare("DELETE FROM sync_locks WHERE expires_at < ?").run(new Date(now).toISOString());
-  const result = db().prepare("INSERT OR IGNORE INTO sync_locks(account_id, expires_at) VALUES (?, ?)").run(accountId, expires);
-  return Number(result.changes) === 1;
+  const connection = db();
+  connection.exec("BEGIN IMMEDIATE");
+  try {
+    connection.prepare("DELETE FROM sync_locks WHERE expires_at < ?").run(new Date(now).toISOString());
+    const result = connection.prepare("INSERT OR IGNORE INTO sync_locks(account_id, expires_at, owner) VALUES (?, ?, ?)").run(accountId, expires, owner ?? null);
+    connection.exec("COMMIT");
+    return Number(result.changes) === 1;
+  } catch (error) {
+    connection.exec("ROLLBACK");
+    throw error;
+  }
 }
 
-export function releaseSyncLock(accountId: number): void {
-  db().prepare("DELETE FROM sync_locks WHERE account_id = ?").run(accountId);
+export function releaseSyncLock(accountId: number, owner?: string): void {
+  if (owner !== undefined) {
+    db().prepare("DELETE FROM sync_locks WHERE account_id = ? AND owner = ?").run(accountId, owner);
+  } else {
+    db().prepare("DELETE FROM sync_locks WHERE account_id = ?").run(accountId);
+  }
 }
 
 export function queueSyncRequest(accountId: number): number {
-  const result = db().prepare("INSERT INTO sync_requests(account_id, requested_at) VALUES (?, ?)").run(accountId, nowIso());
-  return Number(result.lastInsertRowid);
+  const connection = db();
+  connection.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = connection.prepare("SELECT id FROM sync_requests WHERE account_id = ? AND status = 'queued' ORDER BY id DESC LIMIT 1").get(accountId) as Row | undefined;
+    if (existing) {
+      connection.exec("COMMIT");
+      return Number(existing.id);
+    }
+    const result = connection.prepare("INSERT INTO sync_requests(account_id, requested_at) VALUES (?, ?)").run(accountId, nowIso());
+    connection.exec("COMMIT");
+    return Number(result.lastInsertRowid);
+  } catch (error) {
+    connection.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function queueOrReuseSyncRequest(accountId: number): { requestId: number; status: "queued" | "running" } {
+  const connection = db();
+  connection.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = connection.prepare("SELECT id, status FROM sync_requests WHERE account_id = ? AND status IN ('queued', 'running') ORDER BY id DESC LIMIT 1").get(accountId) as Row | undefined;
+    if (existing) {
+      connection.exec("COMMIT");
+      return { requestId: Number(existing.id), status: existing.status === "running" ? "running" : "queued" };
+    }
+    const result = connection.prepare("INSERT INTO sync_requests(account_id, requested_at) VALUES (?, ?)").run(accountId, nowIso());
+    connection.exec("COMMIT");
+    return { requestId: Number(result.lastInsertRowid), status: "queued" };
+  } catch (error) {
+    connection.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 export function latestSyncRequest(id: number): Row | undefined {
@@ -343,6 +414,41 @@ export function requeueSyncRequest(id: number): void {
 
 export function requeueInterruptedSyncRequests(): void {
   db().prepare("UPDATE sync_requests SET status = 'queued', result_message = '上次同步进程中断，已重新排队' WHERE status = 'running'").run();
+}
+
+export function failInterruptedSyncRuns(): void {
+  db().prepare("UPDATE sync_runs SET status = 'error', finished_at = ?, error_message = '上次同步进程中断' WHERE status = 'running'").run(nowIso());
+}
+
+export function pruneSyncHistory(nowMs = Date.now()): void {
+  const thirtyDaysAgo = new Date(nowMs - 30 * 86_400_000).toISOString();
+  const fourteenDaysAgo = new Date(nowMs - 14 * 86_400_000).toISOString();
+  const connection = db();
+  connection.exec("BEGIN IMMEDIATE");
+  try {
+    connection.prepare("DELETE FROM sync_requests WHERE status IN ('done', 'error') AND COALESCE(finished_at, requested_at) < ?").run(thirtyDaysAgo);
+    connection.prepare(`
+      DELETE FROM sync_runs
+      WHERE status != 'running' AND started_at < ?
+        AND id NOT IN (
+          SELECT id FROM (
+            SELECT id, ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY id DESC) AS rn
+            FROM sync_runs
+          ) WHERE rn <= 20
+        )
+    `).run(thirtyDaysAgo);
+    connection.prepare(`
+      DELETE FROM usage_samples
+      WHERE sampled_at < ?
+        AND id NOT IN (
+          SELECT MAX(id) FROM usage_samples GROUP BY account_id
+        )
+    `).run(fourteenDaysAgo);
+    connection.exec("COMMIT");
+  } catch (error) {
+    connection.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 export function markDailyUsageStatus(accountId: number, status: string): void {
@@ -373,6 +479,7 @@ export function subscriptionCatalog(): SubscriptionCatalog {
 }
 
 export function createSubscription(input: Omit<Subscription, "id" | "createdAt" | "archivedAt" | "manualUpdatedAt" | "pricingUpdatedAt">): Subscription {
+  checkLinkedAccount(input.accountId);
   checkSubscriptionAccount(input.includedAccountId);
   const result = db().prepare(`INSERT INTO subscriptions(account_id, name, price_minor, currency, billing_cycle, renew_date, auto_renew, manual_used, notes, created_at, included_account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(input.accountId, input.name.trim(), input.priceMinor, input.currency, input.billingCycle, input.renewDate, input.autoRenew ? 1 : 0, input.manualUsed, input.notes, nowIso(), input.includedAccountId ?? null);
@@ -393,6 +500,12 @@ export interface SubscriptionInput {
   notes: string;
 }
 
+function checkLinkedAccount(id: number | null | undefined) {
+  if (id != null && !db().prepare("SELECT 1 FROM accounts WHERE id = ? AND archived_at IS NULL").get(id)) {
+    throw new Error("关联额度账户不存在或已归档");
+  }
+}
+
 function checkSubscriptionAccount(id: number | null | undefined) {
   if (id != null && !db().prepare("SELECT 1 FROM accounts WHERE id = ? AND adapter = 'sub2api' AND archived_at IS NULL").get(id)) {
     throw new Error("套餐内额度只能关联当前工作区的有效 Sub2API 账户");
@@ -402,7 +515,8 @@ function checkSubscriptionAccount(id: number | null | undefined) {
 export function updateSubscription(id: number, input: Partial<SubscriptionInput>, touchManualUsage = true): Subscription | null {
   const current = db().prepare("SELECT * FROM subscriptions WHERE id = ? AND archived_at IS NULL").get(id) as Row | undefined;
   if (!current) return null;
-  if (input.includedAccountId !== current.included_account_id) checkSubscriptionAccount(input.includedAccountId);
+  if (input.accountId !== undefined && input.accountId !== current.account_id) checkLinkedAccount(input.accountId);
+  if (input.includedAccountId !== undefined && input.includedAccountId !== current.included_account_id) checkSubscriptionAccount(input.includedAccountId);
   const manualChanged = input.manualUsed !== undefined && input.manualUsed !== String(current.manual_used);
   const price = input.priceMinor === undefined ? current.price_minor : input.priceMinor;
   const currency = input.currency ?? current.currency;

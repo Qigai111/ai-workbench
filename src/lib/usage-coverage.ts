@@ -4,6 +4,8 @@ export interface OverviewAccount {
   id: number;
   name: string;
   createdDate: string;
+  archivedDate?: string | null;
+  active?: boolean;
   firstDate?: string | null;
   days: AnalyticsDay[];
 }
@@ -37,23 +39,26 @@ function reconciles(day: AnalyticsDay, metric: UsageMetric) {
 
 export function summarizeCoverage(accounts: OverviewAccount[], start: string, end: string) {
   const dates = usageDates(start, end);
-  const slots = accounts.length * dates.length;
-  let tracked = 0, reported = 0, priced = 0, verified = 0;
+  let slots = 0, tracked = 0, reported = 0, priced = 0, verified = 0;
   const reconciled = { requests: 0, tokens: 0, actualCost: 0 };
-  const gaps = accounts.flatMap(({ id, name, createdDate, firstDate, days }) => {
+  const gaps = accounts.flatMap(({ id, name, createdDate, archivedDate, active = true, firstDate, days }) => {
+    const byDate = new Map(days.map((day) => [day.date, day]));
+    // Accounts switched away from Sub2API only contribute to periods where they still have historical rows.
+    if (!active && !dates.some((date) => byDate.has(date))) return [];
     // Backfilled rows can predate account creation in the workbench.
     const trackedFrom = days.reduce((earliest, day) => day.date < earliest ? day.date : earliest,
       firstDate && firstDate < createdDate ? firstDate : createdDate);
-    const byDate = new Map(days.map((day) => [day.date, day]));
     const issues: Partial<Record<keyof typeof coverageIssues, string[]>> = {};
     const mark = (issue: keyof typeof coverageIssues, date: string) => (issues[issue] ??= []).push(date);
     for (const date of dates) {
+      const day = byDate.get(date);
+      if (archivedDate && date > archivedDate && !day) continue;
+      slots++;
       if (date < trackedFrom) {
         mark("beforeTracking", date);
         continue;
       }
       tracked++;
-      const day = byDate.get(date);
       if (!day) {
         mark("missingDay", date);
         continue;

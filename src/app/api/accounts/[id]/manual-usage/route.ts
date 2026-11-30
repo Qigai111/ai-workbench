@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { withWorkspace } from "@/lib/auth";
+import { isCurrentSession, withWorkspace } from "@/lib/auth";
+import { readAuthBody } from "@/lib/auth-body";
 import { saveManualAccountUsage } from "@/db/repositories";
-import { assertSameOrigin } from "@/lib/validation";
+import { assertSameOrigin, formatClientError, SameOriginError } from "@/lib/validation";
 import { z } from "zod";
 
 const schema = z.object({
@@ -13,11 +14,13 @@ const schema = z.object({
 export const POST = withWorkspace(async (request, { params }: { params: Promise<{ id: string }> }) => {
   try {
     assertSameOrigin(request);
-    const input = schema.parse(await request.json());
+    const input = schema.parse(await readAuthBody(request, 4096));
+    if (!isCurrentSession(request)) return NextResponse.json({ error: "请先登录" }, { status: 401 });
     const accountId = Number((await params).id);
     saveManualAccountUsage(accountId, input);
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "保存额度失败" }, { status: 400 });
+    if (error instanceof SameOriginError) return NextResponse.json({ error: "请求来源无效" }, { status: 403 });
+    return NextResponse.json({ error: formatClientError(error, "请填写有效的非负整数额度") }, { status: 400 });
   }
 });

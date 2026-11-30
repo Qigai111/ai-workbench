@@ -22,8 +22,8 @@ type Settings = z.infer<typeof settingsSchema>;
 function targetOrigin(value: string) {
   const url = URL.parse(value);
   if (!url || url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
-    (url.protocol !== "https:" && !(url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname)))) {
-    throw new Error("请输入 Workbench 的 HTTPS 根地址，隔离测试可用 http://127.0.0.1:端口");
+    (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) {
+    throw new Error("请输入 Workbench 的 HTTPS 根地址，隔离测试可用 http://127.0.0.1:端口 或 http://localhost:端口");
   }
   return url.origin;
 }

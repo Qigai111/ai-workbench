@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "@/db/client";
 import { readMonthBill, saveCashEntry, setMonthlyBudget } from "@/db/finance";
-import { archiveSubscription, createAccount, createSubscription, updateSubscription } from "@/db/repositories";
+import { archiveAccount, archiveSubscription, createAccount, createSubscription, updateAccount, updateSubscription } from "@/db/repositories";
 import { readTeamUsage } from "@/db/team-usage";
-import { saveUsageScan } from "@/db/usage-analytics";
+import { listOverviewUsageAccounts, readAnalyticsDays, saveUsageScan } from "@/db/usage-analytics";
 import { minorToCost, parseMinor } from "@/lib/finance";
-import { usageDates } from "@/lib/usage-analytics";
+import { dateInTimezone } from "@/lib/time";
+import { ANALYTICS_TIMEZONE, usageDates } from "@/lib/usage-analytics";
+import { summarizeUsage } from "@/lib/usage-overview";
 
 let directory: string;
 const plan = { name: "Coding", accountId: null, priceMinor: 3000, currency: "USD", billingCycle: "monthly", renewDate: null,
@@ -100,4 +102,114 @@ it("does not treat dates before an account existed as missing usage", () => {
   saveUsageScan(account.id, [{ date: day, requests: 2, tokens: 10, actualCost: 0, currency: "USD" }], day, new Date().toISOString());
   expect(readTeamUsage("2026-11-01", day)).toMatchObject({ partialRequests: false, partialTokens: false, requests: 2, tokens: 10,
     costs: [{ currency: "USD", isPartial: false }] });
+});
+
+it("detects backfill gaps in monthly bills and team usage even when account was created after the period or changed adapter", () => {
+  vi.setSystemTime(new Date("2026-11-02T12:00:00.000Z"));
+  const account = createAccount({ name: "Backfilled", kind: "relay", adapter: "sub2api" });
+  saveUsageScan(account.id, [{ date: "2026-10-20", requests: 5, tokens: 500, actualCost: cost(400), currency: "USD" }], "2026-11-02", new Date().toISOString());
+  setMonthlyBudget("2026-10", "USD", 1000);
+
+  const octoberBill = readMonthBill("2026-10", "2026-11-02");
+  expect(octoberBill.currencies).toMatchObject([{ currency: "USD", api: cost(400), partial: true, remaining: null, state: "unknown" }]);
+  expect(octoberBill.rows).toContainEqual(expect.objectContaining({ title: "Backfilled", currency: null, dates: expect.arrayContaining(["2026-10-01", "2026-10-21", "2026-10-31"]) }));
+
+  const octoberTeam = readTeamUsage("2026-10-01", "2026-10-31");
+  expect(octoberTeam).toMatchObject({ partialRequests: true, partialTokens: true, requests: 5, tokens: 500,
+    costs: [{ currency: "USD", apiCost: cost(400), isPartial: true }] });
+
+  // Switching adapter to manual later still checks historical Sub2API gaps in October.
+  updateAccount(account.id, { adapter: "manual", baseUrl: null }, { clearCredentials: true });
+  expect(readTeamUsage("2026-10-01", "2026-10-31")).toMatchObject({ partialRequests: true, partialTokens: true,
+    costs: [{ currency: "USD", apiCost: cost(400), isPartial: true }] });
+});
+
+it("keeps untracked manual/newapi/oneapi accounts transparent without permanently breaking monthly budgets", () => {
+  const sub2api = createAccount({ name: "Tracked Sub2API", kind: "relay", adapter: "sub2api" });
+  createAccount({ name: "Manual Relay", kind: "relay", adapter: "manual" });
+  createAccount({ name: "NewAPI Relay", kind: "relay", adapter: "newapi", baseUrl: "https://newapi.example" });
+  createAccount({ name: "OneAPI Relay", kind: "relay", adapter: "oneapi", baseUrl: "https://oneapi.example" });
+  const days = usageDates("2026-11-01", "2026-11-03").map((date) => ({ date, requests: 1, tokens: 10, currency: "USD", actualCost: cost(100) }));
+  saveUsageScan(sub2api.id, days, "2026-11-03", new Date().toISOString());
+  setMonthlyBudget("2026-11", "USD", 500);
+  createSubscription({ ...plan, currency: "CNY", priceMinor: 3000 });
+  setMonthlyBudget("2026-11", "CNY", 600);
+
+  const bill = readMonthBill("2026-11", "2026-11-03");
+  expect(bill.currencies).toMatchObject([
+    { currency: "CNY", subscriptions: cost(300), cost: cost(300), partial: false, remaining: cost(300), state: "ok" },
+    { currency: "USD", api: cost(300), cost: cost(300), partial: false, remaining: cost(200), state: "ok" },
+  ]);
+  expect(bill.rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({ title: "Manual Relay", untracked: true, gap: "该来源未同步实际扣款" }),
+    expect.objectContaining({ title: "NewAPI Relay", untracked: true, gap: "该来源未同步实际扣款" }),
+    expect.objectContaining({ title: "OneAPI Relay", untracked: true, gap: "该来源未同步实际扣款" }),
+  ]));
+});
+
+it("aligns mid-month archived Sub2API spend between homepage usage overview and monthly bill without flagging post-archive dates", () => {
+  const relay = createAccount({ name: "Archived Mid-Month", kind: "relay", adapter: "sub2api" });
+  saveUsageScan(relay.id, [
+    { date: "2026-11-01", requests: 2, tokens: 20, actualCost: cost(200), currency: "USD" },
+    { date: "2026-11-02", requests: 3, tokens: 30, actualCost: cost(300), currency: "USD" },
+  ], "2026-11-02", "2026-11-02T12:00:00Z");
+  vi.setSystemTime(new Date("2026-11-02T14:00:00Z"));
+  archiveAccount(relay.id);
+
+  const today = "2026-11-05";
+  const bill = readMonthBill("2026-11", today);
+  const overviewAccounts = listOverviewUsageAccounts("2026-10-01", today);
+  const usage = summarizeUsage(today, overviewAccounts.map(({ id, name, adapter, createdAt, archivedAt, firstDate }) => ({
+    id,
+    name,
+    createdDate: dateInTimezone(new Date(createdAt), ANALYTICS_TIMEZONE),
+    archivedDate: archivedAt ? dateInTimezone(new Date(archivedAt), ANALYTICS_TIMEZONE) : null,
+    active: adapter === "sub2api",
+    firstDate,
+    days: readAnalyticsDays(id, "2026-10-01", today),
+  })));
+  const monthPeriod = usage.periods.find((p) => p.period === "month")!;
+  expect(monthPeriod.costs).toEqual([["USD", cost(500)]]);
+  expect(bill.currencies).toMatchObject([{ currency: "USD", api: cost(500), partial: false }]);
+  expect(monthPeriod.coverage.gaps.flatMap((g) => g.issues.missingDay ?? [])).toEqual([]);
+});
+
+it("detects tail-only backfill gaps in team usage and prevents switched-away adapters from polluting subsequent bills or overview coverage", () => {
+  vi.setSystemTime(new Date("2026-11-02T12:00:00.000Z"));
+  const tailOnly = createAccount({ name: "Tail Backfill", kind: "relay", adapter: "sub2api" });
+  saveUsageScan(tailOnly.id, [{ date: "2026-10-31", requests: 4, tokens: 400, actualCost: cost(200), currency: "USD" }], "2026-11-02", new Date().toISOString());
+
+  // Backfilling only the last day of October must still mark October partial in team usage, while leaving September unaffected and Oct 31 complete.
+  expect(readTeamUsage("2026-10-01", "2026-10-31")).toMatchObject({
+    partialRequests: true,
+    partialTokens: true,
+    requests: 4,
+    tokens: 400,
+    costs: [{ currency: "USD", apiCost: cost(200), isPartial: true }],
+  });
+  expect(readTeamUsage("2026-09-01", "2026-09-30")).toMatchObject({ partialRequests: false, partialTokens: false, costs: [] });
+  expect(readTeamUsage("2026-10-31", "2026-10-31")).toMatchObject({
+    partialRequests: false,
+    partialTokens: false,
+    costs: [{ currency: "USD", apiCost: cost(200), isPartial: false }],
+  });
+
+  // Switching an account with October Sub2API rows to glmcoding must NOT pollute November bills or trigger November missingDay overview gaps.
+  updateAccount(tailOnly.id, { adapter: "glmcoding", baseUrl: null }, { clearCredentials: true });
+  const novBill = readMonthBill("2026-11", "2026-11-05");
+  expect(novBill.rows.map((r) => r.title)).not.toContain("Tail Backfill");
+
+  const overviewAccounts = listOverviewUsageAccounts("2026-10-01", "2026-11-05");
+  const usage = summarizeUsage("2026-11-05", overviewAccounts.map(({ id, name, adapter, createdAt, archivedAt, firstDate }) => ({
+    id,
+    name,
+    createdDate: dateInTimezone(new Date(createdAt), ANALYTICS_TIMEZONE),
+    archivedDate: archivedAt ? dateInTimezone(new Date(archivedAt), ANALYTICS_TIMEZONE) : null,
+    active: adapter === "sub2api",
+    firstDate,
+    days: readAnalyticsDays(id, "2026-10-01", "2026-11-05"),
+  })));
+  const novPeriod = usage.periods.find((p) => p.period === "month")!;
+  expect(novPeriod.coverage.gaps).toEqual([]);
+  expect(usage.previousMonth.coverage.reported).toBe(1);
 });

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hasWorkspaceDb } from "@/db/client";
 import { listWorkspaceUsers, sessionUser } from "@/db/identity";
 import { readTeamUsage } from "@/db/team-usage";
 import { requestToken } from "@/lib/auth";
@@ -6,7 +7,18 @@ import { inWorkspace } from "@/lib/workspace";
 import { ANALYTICS_TIMEZONE, usageDates, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
 import { todayInTimezone } from "@/lib/time";
 import { isCalendarDate } from "@/lib/validation";
-import type { TeamReport } from "@/lib/team-spend";
+import type { TeamReport, TeamUsageSummary } from "@/lib/team-spend";
+
+const emptySummary: TeamUsageSummary = {
+  unpricedApiRows: 0,
+  partialRequests: false,
+  partialTokens: false,
+  requests: null,
+  requestDays: 0,
+  tokens: null,
+  tokenDays: 0,
+  costs: [],
+};
 
 export async function GET(request: Request) {
   const user = sessionUser(requestToken(request));
@@ -26,7 +38,7 @@ export async function GET(request: Request) {
   const periodDays = usageDates(start, end).length;
   const users = listWorkspaceUsers().map(({ id, teamAlias }) => inWorkspace(id, () => ({
     label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
-    ...readTeamUsage(start, end),
+    ...(hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary),
   })));
 
   const coverage = new Map<string, boolean>();

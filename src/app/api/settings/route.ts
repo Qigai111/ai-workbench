@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { withWorkspace } from "@/lib/auth";
+import { isCurrentSession, withWorkspace } from "@/lib/auth";
+import { readAuthBody } from "@/lib/auth-body";
 import { getSettings, updateSettings } from "@/db/repositories";
-import { assertSameOrigin } from "@/lib/validation";
+import { assertSameOrigin, formatClientError, SameOriginError } from "@/lib/validation";
 import { z } from "zod";
 
 const settingsSchema = z.object({ syncIntervalMinutes: z.coerce.number().int().min(1).max(1440) });
@@ -13,10 +14,12 @@ export const GET = withWorkspace(() => {
 export const PATCH = withWorkspace(async (request) => {
   try {
     assertSameOrigin(request);
-    const body = settingsSchema.parse(await request.json());
+    const body = settingsSchema.parse(await readAuthBody(request, 4096));
+    if (!isCurrentSession(request)) return NextResponse.json({ error: "请先登录" }, { status: 401 });
     const settings = updateSettings({ syncIntervalMinutes: String(body.syncIntervalMinutes) });
     return NextResponse.json({ settings: { timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", ...settings } });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "请求无效" }, { status: 400 });
+    if (error instanceof SameOriginError) return NextResponse.json({ error: "请求来源无效" }, { status: 403 });
+    return NextResponse.json({ error: formatClientError(error, "同步间隔须为 1–1440 分钟的整数") }, { status: 400 });
   }
 });
