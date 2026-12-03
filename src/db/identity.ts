@@ -61,6 +61,10 @@ function identity() {
   return db;
 }
 
+export function getIdentityDb() {
+  return identity();
+}
+
 export function closeIdentity() {
   identityDb?.close();
   identityDb = undefined;
@@ -146,6 +150,7 @@ export async function setLogin(username: string, password: string, reset = false
       if (!result.changes) throw new Error("找不到用户");
       db.prepare("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
+      db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(`user:${username}`);
     } else {
       if (db.prepare("SELECT 1 FROM users WHERE username = ?").get(username)) throw new Error("用户名已存在");
@@ -293,6 +298,7 @@ export async function changeCredentials(token: string | undefined, input: { user
     db.prepare("UPDATE users SET username = ?, salt = ?, password_hash = ? WHERE id = ?").run(username, salt.toString("hex"), digest.toString("hex"), session.id);
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(session.id);
     db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
+    db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("DELETE FROM login_limits WHERE bucket IN (?, ?)").run(`user:${session.username}`, `user:${username}`);
     db.exec("COMMIT");
     return "ok";

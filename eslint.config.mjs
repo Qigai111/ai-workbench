@@ -5,5 +5,5 @@ import nextTs from "eslint-config-next/typescript";
 export default defineConfig([
   ...nextVitals,
   ...nextTs,
-  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts", "data/**", "backups/**"]),
+  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts", "data/**", "backups/**", "scripts/agy-quota-sync/lib/**"]),
 ]);

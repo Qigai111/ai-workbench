@@ -1,5 +1,6 @@
 import { hasWorkspaceDb } from "@/db/client";
 import { workspaceIds } from "@/db/identity";
+import { pruneSharedQuotaHistory } from "@/db/shared-quota";
 import {
   claimSyncRequest,
   failInterruptedSyncRuns,
@@ -35,6 +36,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   const failures = new Map<string, number>();
   const initialized = new Set<number>();
   const lastPrunedAt = new Map<number, number>();
+  let lastSharedQuotaPrunedAt = 0;
   let tickRunning = false;
 
   const syncKey = (accountId: number) => `${workspaceId()}:${accountId}`;
@@ -142,6 +144,17 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
           });
         } catch (error) {
           onError(`worker workspace ${id} automatic sync failed`, error);
+        }
+      }
+      if (!isShuttingDown()) {
+        const currentNow = now();
+        if (currentNow - lastSharedQuotaPrunedAt >= PRUNE_INTERVAL_MS) {
+          try {
+            pruneSharedQuotaHistory(currentNow);
+            lastSharedQuotaPrunedAt = currentNow;
+          } catch (error) {
+            onError("worker shared quota pruning failed", error);
+          }
         }
       }
     } finally {

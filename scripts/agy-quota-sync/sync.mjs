@@ -1,0 +1,636 @@
+#!/usr/bin/env node
+/**
+ * Cross-platform read-only Antigravity usage & quota sync client for AI Workbench.
+ * Reuses vendored MIT modules from `WhiteBr1ck/agy-powertools` (`./lib/*.mjs`).
+ * Requires Node.js >= 22.13 (built-in `node:sqlite`). Zero external npm dependencies.
+ */
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir, hostname, platform, tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { requestEvents } from "./lib/analytics.mjs";
+import { atomicWriteJson } from "./lib/atomic-fs.mjs";
+import { readDatabase } from "./lib/database.mjs";
+import { createPricingStore, estimateCost } from "./lib/pricing.mjs";
+
+const REPORT_PATH = "/api/shared-quota/report";
+const TOKEN_RE = /^aiw_sq_[A-Za-z0-9_-]{43}$/;
+const DEVICE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const BUCKET_MS = 15 * 60 * 1000;
+const DEFAULT_LOOKBACK_DAYS = 8;
+const MAX_BUCKETS = 1500;
+const QUOTA_FILE_MAX_AGE_MS = 15 * 60 * 1000;
+
+const HELP = `ai-workbench agy-quota-sync — Antigravity 团队共享额度只读同步客户端
+
+用法:
+  node sync.mjs setup <WorkbenchUrl> [--device <设备名>] [--source both|cli|desktop]
+  node sync.mjs sync [--days 8] [--source both|cli|desktop] [--quota-file <路径>] [--quiet] [--dry-run]
+  node sync.mjs set-url <新WorkbenchUrl>
+  node sync.mjs status
+  node sync.mjs install-timer [--interval 10]     (Linux systemd 用户定时任务)
+
+说明:
+  - 仅只读扫描本地 ~/.gemini/antigravity-cli 与 ~/.gemini/antigravity 对话库；
+  - 仅上传按 15 分钟聚合的请求数/Token/等效 USD 与可选总池剩余百分比，不上传对话内容或凭据；
+  - 备案前可使用 SSH 隧道地址 http://127.0.0.1:13100，备案后运行 set-url 切到 https://域名 即可。
+`;
+
+function checkSqliteSupport() {
+  try {
+    const mod = process.getBuiltinModule?.("node:sqlite") || createRequire(import.meta.url)("node:sqlite");
+    return Boolean(mod?.DatabaseSync);
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeWorkbenchUrl(raw) {
+  let url;
+  try {
+    url = new URL(String(raw || "").trim());
+  } catch {
+    throw new Error("Workbench 地址格式无效，请输入如 http://127.0.0.1:13100 或 https://example.com");
+  }
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("Workbench 地址只能填写根地址（不含路径、参数或认证信息）");
+  }
+  const localHttp = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !localHttp) {
+    throw new Error("为保护上传密钥，仅允许 https:// 地址或本机 http://127.0.0.1 / localhost 隧道地址");
+  }
+  return url.origin;
+}
+
+export function defaultConfigPath({ env = process.env, home = homedir(), osPlatform = platform() } = {}) {
+  if (env.AIW_SHARED_QUOTA_CONFIG) return resolve(env.AIW_SHARED_QUOTA_CONFIG);
+  if (osPlatform === "win32") {
+    const base = env.LOCALAPPDATA || join(home, "AppData", "Local");
+    return join(base, "AI Workbench", "agy-quota-sync", "config.json");
+  }
+  const xdg = env.XDG_CONFIG_HOME || join(home, ".config");
+  return join(xdg, "ai-workbench", "agy-quota-sync.json");
+}
+
+function defaultDeviceId() {
+  const host = String(hostname() || "host")
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40) || "host";
+  const prefix = platform() === "win32" ? "win" : platform() === "darwin" ? "mac" : "linux";
+  return `${prefix}-${host}`.slice(0, 64);
+}
+
+function defaultQuotaBridgePath() {
+  return join(tmpdir(), "agy-quota-snapshot.json");
+}
+
+function readJsonSafe(filePath) {
+  try {
+    return JSON.parse(readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function saveConfig(configPath, config) {
+  mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
+  atomicWriteJson(configPath, config, { pretty: true, mode: 0o600 });
+  if (platform() !== "win32") {
+    try {
+      chmodSync(configPath, 0o600);
+    } catch {
+      // Ignore on filesystems that do not support POSIX chmod.
+    }
+  }
+}
+
+export function quotaPoolOfModel(modelLabel = "", hasArgonPool = false) {
+  const raw = String(modelLabel || "");
+  if (/claude|anthropic|gpt|openai|\b3p\b/i.test(raw)) return "claude";
+  if (hasArgonPool && /argon/i.test(raw)) return "argon";
+  if (/gemini|orchestrator/i.test(raw)) return "gemini";
+  return null;
+}
+
+function poolOfQuotaKey(key = "") {
+  const kl = String(key || "").toLowerCase();
+  if (kl.includes("argon")) return "argon";
+  if (/(claude|anthropic|gpt|openai|\b3p\b)/i.test(kl)) return "claude";
+  if (kl.includes("gemini")) return "gemini";
+  return null;
+}
+
+export function resolveAntigravityTargets(source = "both", { home = homedir(), env = process.env } = {}) {
+  const appEnv = String(env.ANTIGRAVITY_APP_DATA_DIR || "").trim();
+  const appIsCli = basename(appEnv).toLowerCase() === "antigravity-cli";
+  const cliDir = resolve(
+    env.ANTIGRAVITY_CLI_DATA_DIR || env.AGY_DATA_DIR || (appIsCli ? appEnv : join(home, ".gemini", "antigravity-cli")),
+  );
+  const desktopDir = resolve(
+    (!appEnv || appIsCli) ? join(home, ".gemini", "antigravity") : appEnv,
+  );
+  const list = source === "cli"
+    ? [{ source: "cli", dir: cliDir }]
+    : source === "desktop"
+      ? [{ source: "desktop", dir: desktopDir }]
+      : cliDir === desktopDir
+        ? [{ source: "cli", dir: cliDir }]
+        : [{ source: "cli", dir: cliDir }, { source: "desktop", dir: desktopDir }];
+  return list.filter((item) => existsSync(join(item.dir, "conversations")));
+}
+
+function fileStat(path) {
+  try {
+    return statSync(path);
+  } catch {
+    return null;
+  }
+}
+
+export function collectUsageBuckets(targets, { minTimestampMs, maxTimestampMs, rates, hasArgonPool = false }) {
+  const uniqueEvents = new Map();
+  const skipThreshold = minTimestampMs > 660_000 ? minTimestampMs - 660_000 : 0;
+  let scannedDbs = 0;
+
+  for (const { dir } of targets) {
+    const convDir = join(dir, "conversations");
+    let files;
+    try {
+      files = readdirSync(convDir).filter((name) => /^[\w-]+\.db$/.test(name)).sort();
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      const dbPath = join(convDir, file);
+      const dbSt = fileStat(dbPath);
+      const walSt = fileStat(`${dbPath}-wal`);
+      const maxMtime = Math.max(dbSt?.mtimeMs || 0, walSt && walSt.size > 0 ? walSt.mtimeMs : 0);
+      if (skipThreshold > 0 && maxMtime > 0 && maxMtime < skipThreshold) continue;
+      scannedDbs++;
+      const convId = file.slice(0, -3);
+      const db = readDatabase(dir, convId, { force: true });
+      if (!db) continue;
+      for (const ev of requestEvents(db, convId)) {
+        if (uniqueEvents.has(ev.id)) continue;
+        if (!Number.isFinite(ev.timestampMs)) continue;
+        const billedAt = ev.timestampMs + (Number.isFinite(ev.durationMs) && ev.durationMs > 0 ? ev.durationMs : 0);
+        if (billedAt < minTimestampMs || billedAt > maxTimestampMs) continue;
+        uniqueEvents.set(ev.id, { ...ev, billedAt });
+      }
+    }
+  }
+
+  const byKey = new Map();
+  for (const ev of uniqueEvents.values()) {
+    const model = String(ev.model || "").trim().slice(0, 80);
+    if (!model) continue;
+    const modelPool = quotaPoolOfModel(model, hasArgonPool);
+    if (!modelPool) continue;
+    const bucketStartMs = Math.floor(ev.billedAt / BUCKET_MS) * BUCKET_MS;
+    const key = `${bucketStartMs}|${modelPool}|${model}`;
+    const entry = byKey.get(key) || {
+      bucketStartMs,
+      modelPool,
+      model,
+      requests: 0,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+    };
+    entry.requests += 1;
+    entry.inputTokens += Math.max(0, Math.round(ev.inputTokens || 0));
+    entry.cacheReadTokens += Math.max(0, Math.round(ev.cacheReadTokens || 0));
+    entry.outputTokens += Math.max(0, Math.round(ev.outputTokens || 0));
+    const usd = estimateCost(ev, rates, { pricingMode: "standard" });
+    if (Number.isFinite(usd) && usd > 0) entry.costUsd += usd;
+    byKey.set(key, entry);
+  }
+
+  const buckets = [...byKey.values()]
+    .map((item) => ({ ...item, costUsd: Math.round(item.costUsd * 1_000_000) / 1_000_000 }))
+    .sort((a, b) => b.bucketStartMs - a.bucketStartMs)
+    .slice(0, MAX_BUCKETS);
+
+  return { buckets, scannedDbs, eventsCount: uniqueEvents.size };
+}
+
+function normalizePercentFromEntry(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (typeof raw.remainingPercent === "number" && Number.isFinite(raw.remainingPercent)) {
+    return Math.max(0, Math.min(100, raw.remainingPercent));
+  }
+  if (typeof raw.remaining_pct === "number" && Number.isFinite(raw.remaining_pct)) {
+    return Math.max(0, Math.min(100, raw.remaining_pct));
+  }
+  const frac = raw.remaining_fraction ?? raw.remainingFraction ?? raw.fraction ?? raw.lastRemainingFraction;
+  if (typeof frac === "number" && Number.isFinite(frac)) {
+    return Math.max(0, Math.min(100, frac <= 1 ? frac * 100 : frac));
+  }
+  const rem = raw.remaining ?? raw.lastRemaining;
+  if (typeof rem === "number" && Number.isFinite(rem) && rem >= 0 && rem <= 100) {
+    return rem <= 1 ? rem * 100 : rem;
+  }
+  return null;
+}
+
+export function parseQuotaSnapshotsFromBridge(data, nowMs) {
+  if (!data || typeof data !== "object") return [];
+  const rawTs = typeof data.sampledAt === "string"
+    ? Date.parse(data.sampledAt)
+    : typeof data.ts === "number"
+      ? (data.ts < 1e12 ? data.ts * 1000 : data.ts)
+      : nowMs;
+  if (!Number.isFinite(rawTs) || nowMs - rawTs > QUOTA_FILE_MAX_AGE_MS || rawTs > nowMs + 120_000) {
+    return [];
+  }
+
+  const out = new Map();
+  const addEntry = (key, raw) => {
+    if (!raw || typeof raw !== "object" || raw.disabled === true) return;
+    const modelPool = raw.modelPool || poolOfQuotaKey(key);
+    if (!modelPool) return;
+    const remPct = normalizePercentFromEntry(raw);
+    if (remPct === null) return;
+    let resetMs = null;
+    if (typeof raw.resetAt === "string" && Number.isFinite(Date.parse(raw.resetAt))) {
+      resetMs = Date.parse(raw.resetAt);
+    } else if (typeof raw.reset_time === "string" && Number.isFinite(Date.parse(raw.reset_time))) {
+      resetMs = Date.parse(raw.reset_time);
+    } else if (typeof raw.resetTimeMs === "number" && Number.isFinite(raw.resetTimeMs)) {
+      resetMs = raw.resetTimeMs;
+    } else if (typeof raw.reset_in_seconds === "number" && Number.isFinite(raw.reset_in_seconds)) {
+      resetMs = rawTs + raw.reset_in_seconds * 1000;
+    }
+    if (!Number.isFinite(resetMs)) return;
+    const resetSec = (resetMs - rawTs) / 1000;
+    const kl = String(key || "").toLowerCase();
+    const windowKind = raw.windowKind === "5h" || raw.windowKind === "weekly"
+      ? raw.windowKind
+      : (kl.includes("weekly") || kl.includes("week") || kl.includes("7d") || resetSec > 90_000 ? "weekly" : "5h");
+    const dedupeKey = `${modelPool}:${windowKind}`;
+    const candidate = {
+      modelPool,
+      windowKind,
+      remainingPercent: Math.round(remPct * 100) / 100,
+      resetAt: new Date(resetMs).toISOString(),
+    };
+    const prev = out.get(dedupeKey);
+    if (!prev || candidate.remainingPercent < prev.remainingPercent) {
+      out.set(dedupeKey, candidate);
+    }
+  };
+
+  if (Array.isArray(data.quota)) {
+    for (const item of data.quota) addEntry(item?.key || item?.id || "", item);
+  } else if (data.quota && typeof data.quota === "object") {
+    for (const [k, v] of Object.entries(data.quota)) addEntry(k, v);
+  }
+  return [...out.values()];
+}
+
+function collectPowertoolsQuota(targets, nowMs) {
+  const out = new Map();
+  for (const { source, dir } of targets) {
+    if (source !== "desktop") continue;
+    const samplesPath = join(dir, "plugin_data", "agy-powertools", "quota-samples.json");
+    const samples = readJsonSafe(samplesPath);
+    if (!Array.isArray(samples)) continue;
+    for (const s of samples) {
+      if (!s || s.active === false || typeof s.id !== "string" || !Number.isFinite(s.resetTimeMs)) continue;
+      if (s.resetTimeMs <= nowMs) continue;
+      const lastAt = Number(s.lastAt || s.updatedAt || 0);
+      if (lastAt > 0 && nowMs - lastAt > QUOTA_FILE_MAX_AGE_MS * 4) continue;
+      const modelPool = poolOfQuotaKey(s.id);
+      if (!modelPool) continue;
+      const remPct = normalizePercentFromEntry(s);
+      if (remPct === null) continue;
+      const windowKind = /weekly|week|7d/i.test(s.id) || (s.resetTimeMs - nowMs) > 90_000_000 ? "weekly" : "5h";
+      const key = `${modelPool}:${windowKind}`;
+      const prev = out.get(key);
+      if (!prev || lastAt > prev.lastAt) {
+        out.set(key, {
+          lastAt,
+          snap: {
+            modelPool,
+            windowKind,
+            remainingPercent: Math.round(remPct * 100) / 100,
+            resetAt: new Date(s.resetTimeMs).toISOString(),
+          },
+        });
+      }
+    }
+  }
+  return [...out.values()].map((item) => item.snap);
+}
+
+async function readHiddenToken(promptText) {
+  if (!process.stdin.isTTY) {
+    const chunks = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    return Buffer.concat(chunks).toString("utf8").trim();
+  }
+  process.stderr.write(promptText);
+  return new Promise((resolveToken, rejectToken) => {
+    const stdin = process.stdin;
+    let buf = "";
+    const cleanup = () => {
+      try {
+        stdin.setRawMode(false);
+      } catch {
+        // Ignore
+      }
+      stdin.pause();
+      stdin.removeListener("data", onData);
+    };
+    const onData = (chunk) => {
+      const text = chunk.toString("utf8");
+      for (const ch of text) {
+        if (ch === "\u0003") {
+          cleanup();
+          process.stderr.write("\n");
+          rejectToken(new Error("已取消输入"));
+          return;
+        }
+        if (ch === "\r" || ch === "\n") {
+          cleanup();
+          process.stderr.write("\n");
+          resolveToken(buf.trim());
+          return;
+        }
+        if (ch === "\u007f" || ch === "\b") {
+          buf = buf.slice(0, -1);
+        } else {
+          buf += ch;
+        }
+      }
+    };
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on("data", onData);
+  });
+}
+
+function parseArgs(argv) {
+  const cmd = argv[0] || "help";
+  const positionals = [];
+  const flags = {};
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "-h" || arg === "--help") {
+      flags.help = true;
+    } else if (arg === "--quiet" || arg === "-q") {
+      flags.quiet = true;
+    } else if (arg === "--dry-run") {
+      flags.dryRun = true;
+    } else if (arg === "--token-stdin") {
+      flags.tokenStdin = true;
+    } else if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      if (eq > 0) {
+        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+      } else if (i + 1 < argv.length) {
+        flags[arg.slice(2)] = argv[++i];
+      } else {
+        flags[arg.slice(2)] = true;
+      }
+    } else {
+      positionals.push(arg);
+    }
+  }
+  return { cmd, positionals, flags };
+}
+
+async function runSync(config, configPath, flags) {
+  const nowMs = Date.now();
+  const days = Math.max(1, Math.min(30, Number(flags.days || config.lookbackDays || DEFAULT_LOOKBACK_DAYS) || DEFAULT_LOOKBACK_DAYS));
+  const source = ["cli", "desktop", "both"].includes(flags.source) ? flags.source : (config.source || "both");
+  const targets = resolveAntigravityTargets(source);
+
+  const quotaFile = flags["quota-file"] || config.quotaFile || defaultQuotaBridgePath();
+  const bridgeQuota = parseQuotaSnapshotsFromBridge(readJsonSafe(quotaFile), nowMs);
+  const ptQuota = collectPowertoolsQuota(targets, nowMs);
+
+  const mergedQuotaMap = new Map();
+  for (const snap of ptQuota) mergedQuotaMap.set(`${snap.modelPool}:${snap.windowKind}`, snap);
+  for (const snap of bridgeQuota) mergedQuotaMap.set(`${snap.modelPool}:${snap.windowKind}`, snap);
+  const quota = [...mergedQuotaMap.values()];
+  const hasArgonPool = quota.some((q) => q.modelPool === "argon");
+
+  const pricingDir = join(dirname(configPath), "pricing-cache");
+  const rates = createPricingStore(pricingDir).get().rates;
+
+  const { buckets, scannedDbs, eventsCount } = collectUsageBuckets(targets, {
+    minTimestampMs: nowMs - days * 86400_000,
+    maxTimestampMs: nowMs,
+    rates,
+    hasArgonPool,
+  });
+
+  const payload = {
+    version: 1,
+    deviceId: config.deviceId,
+    sampledAt: new Date(nowMs).toISOString(),
+    quota,
+    buckets,
+  };
+
+  if (flags.dryRun) {
+    console.log(JSON.stringify({
+      workbenchUrl: config.workbenchUrl,
+      targets: targets.map((t) => t.dir),
+      scannedDbs,
+      eventsCount,
+      bucketsCount: buckets.length,
+      quotaCount: quota.length,
+      payload,
+    }, null, 2));
+    return;
+  }
+
+  let response;
+  try {
+    response = await fetch(`${config.workbenchUrl}${REPORT_PATH}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (flags.quiet) {
+      return;
+    }
+    throw new Error(`无法连接 ${config.workbenchUrl}（若当前走 SSH 隧道，请确认隧道已开启）：${reason}`);
+  }
+
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const msg = body?.error || `HTTP ${response.status}`;
+    throw new Error(`上报被工作台拒绝：${msg}`);
+  }
+
+  saveConfig(configPath, {
+    ...config,
+    lastSyncAt: payload.sampledAt,
+    lastResult: {
+      bucketsStored: body?.bucketsStored ?? buckets.length,
+      quotaUpdated: body?.quotaUpdated ?? quota.length,
+    },
+  });
+
+  if (!flags.quiet) {
+    console.log(
+      `同步成功: 上传 ${buckets.length} 个 15 分钟桶 (扫描 ${scannedDbs} 个库 / ${eventsCount} 条请求), 总池快照 ${quota.length} 项 -> ${config.workbenchUrl}`,
+    );
+  }
+}
+
+function installLinuxSystemdTimer(intervalMinutes) {
+  if (platform() !== "linux") {
+    throw new Error("install-timer 仅用于 Linux systemd；Windows 请运行 sync-win.ps1 -Action install-task");
+  }
+  const scriptPath = fileURLToPath(import.meta.url);
+  const nodePath = process.execPath;
+  const unitDir = join(homedir(), ".config", "systemd", "user");
+  mkdirSync(unitDir, { recursive: true });
+  const servicePath = join(unitDir, "aiw-agy-quota-sync.service");
+  const timerPath = join(unitDir, "aiw-agy-quota-sync.timer");
+
+  const quoteSystemdArg = (value) => `"${String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  const serviceBody = `[Unit]
+Description=AI Workbench Antigravity Shared Quota Sync
+
+[Service]
+Type=oneshot
+ExecStart=${quoteSystemdArg(nodePath)} ${quoteSystemdArg(scriptPath)} sync --quiet
+`;
+  const timerBody = `[Unit]
+Description=Run AI Workbench Antigravity Shared Quota Sync every ${intervalMinutes} minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=${intervalMinutes}min
+RandomizedDelaySec=20s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+`;
+  writeFileSync(servicePath, serviceBody, "utf8");
+  writeFileSync(timerPath, timerBody, "utf8");
+  execFileSync("systemctl", ["--user", "daemon-reload"], { stdio: "inherit" });
+  execFileSync("systemctl", ["--user", "enable", "--now", "aiw-agy-quota-sync.timer"], { stdio: "inherit" });
+  console.log(`已安装并启用 systemd 用户定时任务（每 ${intervalMinutes} 分钟静默同步一次）。`);
+}
+
+async function main() {
+  if (!checkSqliteSupport()) {
+    console.error("错误: 当前 Node.js 不支持内置 node:sqlite，请安装 Node.js >= 22.13 (https://nodejs.org/)。");
+    process.exitCode = 1;
+    return;
+  }
+
+  const { cmd, positionals, flags } = parseArgs(process.argv.slice(2));
+  if (flags.help || cmd === "help" || cmd === "-h" || cmd === "--help") {
+    process.stdout.write(HELP);
+    return;
+  }
+
+  const configPath = defaultConfigPath();
+
+  if (cmd === "setup") {
+    const url = normalizeWorkbenchUrl(positionals[0] || flags.url);
+    const deviceId = String(flags.device || defaultDeviceId()).trim();
+    if (!DEVICE_RE.test(deviceId)) {
+      throw new Error("设备标识仅允许字母、数字、点、短横线或下划线（1–64 位）");
+    }
+    const source = ["cli", "desktop", "both"].includes(flags.source) ? flags.source : "both";
+    let token = String(process.env.AIW_SHARED_QUOTA_TOKEN || "").trim();
+    if (!token) {
+      token = await readHiddenToken("请粘贴在 AI Workbench 网页端生成的上传密钥 (不会回显): ");
+    }
+    if (!TOKEN_RE.test(token)) {
+      throw new Error("上传密钥格式无效，应以 aiw_sq_ 开头（请从「团队空间 → 共享额度」重新复制）");
+    }
+    const config = {
+      version: 1,
+      workbenchUrl: url,
+      deviceId,
+      source,
+      token,
+      lookbackDays: DEFAULT_LOOKBACK_DAYS,
+      updatedAt: new Date().toISOString(),
+    };
+    saveConfig(configPath, config);
+    console.log(`配对配置已保存至 ${configPath}（设备标识: ${deviceId}）`);
+    await runSync(config, configPath, flags);
+    return;
+  }
+
+  const config = readJsonSafe(configPath);
+  if (cmd === "status") {
+    if (!config) {
+      console.log(`尚未配对。配置文件路径: ${configPath}`);
+      return;
+    }
+    const targets = resolveAntigravityTargets(config.source || "both");
+    console.log(`Workbench 地址 : ${config.workbenchUrl}`);
+    console.log(`设备标识       : ${config.deviceId}`);
+    console.log(`扫描范围       : ${config.source || "both"} (检测到 ${targets.length} 个对话库目录)`);
+    for (const t of targets) console.log(`  - ${t.source}: ${t.dir}`);
+    console.log(`上次同步       : ${config.lastSyncAt || "尚未成功同步"}`);
+    console.log(`配置文件       : ${configPath}`);
+    return;
+  }
+
+  if (cmd === "set-url") {
+    if (!config) throw new Error("尚未配对，请先运行 setup");
+    const nextUrl = normalizeWorkbenchUrl(positionals[0] || flags.url);
+    const updated = { ...config, workbenchUrl: nextUrl, updatedAt: new Date().toISOString() };
+    saveConfig(configPath, updated);
+    console.log(`Workbench 地址已更新为 ${nextUrl}`);
+    await runSync(updated, configPath, flags);
+    return;
+  }
+
+  if (cmd === "sync") {
+    if (!config?.workbenchUrl || !config?.token) {
+      if (flags.quiet) return;
+      throw new Error("尚未完成配对，请先运行 setup");
+    }
+    await runSync(config, configPath, flags);
+    return;
+  }
+
+  if (cmd === "install-timer") {
+    const mins = Math.max(2, Math.min(120, Math.round(Number(flags.interval || 10) || 10)));
+    installLinuxSystemdTimer(mins);
+    return;
+  }
+
+  throw new Error(`未知命令: ${cmd}（运行 --help 查看用法）`);
+}
+
+const isEntrypoint = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+
+if (isEntrypoint) {
+  main().catch((error) => {
+    console.error(`错误: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  });
+}

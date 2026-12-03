@@ -1,0 +1,435 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as signIn } from "@/app/api/auth/login/route";
+import { GET as overview } from "@/app/api/overview/route";
+import { GET as getSharedQuota, POST as mutateSharedQuota } from "@/app/api/shared-quota/route";
+import { POST as postReport } from "@/app/api/shared-quota/report/route";
+import { GET as downloadReporter } from "@/app/api/shared-quota/download/route";
+import { closeDb } from "@/db/client";
+import { closeIdentity, getIdentityDb, setLogin, updateTeamAlias } from "@/db/identity";
+import { pruneSharedQuotaHistory } from "@/db/shared-quota";
+import { BUCKET_MS, computeCanonicalBucketCostUsd } from "@/lib/shared-quota";
+
+const origin = "http://127.0.0.1:3100";
+const password = "fixture-only-password";
+let directory: string;
+
+beforeEach(() => {
+  directory = mkdtempSync(join(tmpdir(), "aiw-sq-"));
+  vi.stubEnv("AIW_DATA_DIR", directory);
+});
+
+afterEach(() => {
+  closeIdentity();
+  closeDb();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  rmSync(directory, { recursive: true, force: true });
+});
+
+function req(path: string, options: { method?: string; cookie?: string; body?: object; origin?: string; headers?: Record<string, string> } = {}) {
+  return new Request(origin + path, {
+    method: options.method,
+    headers: {
+      host: "127.0.0.1:3100",
+      origin: options.origin ?? origin,
+      cookie: options.cookie ?? "",
+      "content-type": "application/json",
+      ...options.headers,
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+}
+
+async function cookieFor(username: string, loginPassword = password) {
+  const response = await signIn(req("/api/auth/login", { method: "POST", body: { username, password: loginPassword } }));
+  expect(response.status).toBe(200);
+  return response.headers.get("set-cookie")!.split(";")[0];
+}
+
+function alignBucket(ms: number) {
+  return Math.floor(ms / BUCKET_MS) * BUCKET_MS;
+}
+
+describe("shared quota pricing & attribution", () => {
+  it("normalizes pricing to canonical server standard rates and falls back cleanly for unknown models", () => {
+    // Gemini 4 Neon standard: input $3, cache $0.15, output $15 per 1M
+    const neonCost = computeCanonicalBucketCostUsd({
+      model: "Gemini 4 Neon (XHigh)",
+      inputTokens: 1_000_000,
+      cacheReadTokens: 2_000_000,
+      outputTokens: 500_000,
+      costUsd: 0.01, // tampered or promo client value must be overridden by server standard rate
+    });
+    expect(neonCost).toBeCloseTo(3 + 0.3 + 7.5, 6);
+
+    const unknownCost = computeCanonicalBucketCostUsd({
+      model: "gemini-9-future-ultra",
+      inputTokens: 100_000,
+      cacheReadTokens: 0,
+      outputTokens: 10_000,
+      costUsd: 1.2345,
+    });
+    expect(unknownCost).toBe(1.2345);
+  });
+
+  it("attributes 5h & weekly quota per model pool, handles jitter/resets, detects stale members, and recalculates retroactively", async () => {
+    vi.setSystemTime(new Date("2026-12-02T12:00:00.000Z"));
+    const aliceId = await setLogin("alice", password);
+    const bobId = await setLogin("bob", password);
+    const outsiderId = await setLogin("outsider", password);
+    updateTeamAlias(aliceId, "星河");
+    updateTeamAlias(bobId, "灯塔");
+    expect(outsiderId).toBeGreaterThan(bobId);
+
+    const [aliceCookie, bobCookie, outsiderCookie] = await Promise.all([
+      cookieFor("alice"),
+      cookieFor("bob"),
+      cookieFor("outsider"),
+    ]);
+
+    // Unauthenticated & cross-origin checks
+    expect((await getSharedQuota(req("/api/shared-quota"))).status).toBe(401);
+    expect((await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie: aliceCookie,
+      origin: "https://evil.example",
+      body: { action: "create_pool", name: "Gemini 共享" },
+    }))).status).toBe(403);
+
+    // Alice creates pool with Bob
+    const createRes = await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie: aliceCookie,
+      body: { action: "create_pool", name: "Gemini 共享套餐", memberUserIds: [bobId], cnyRate: 7.0 },
+    }));
+    expect(createRes.status).toBe(201);
+    const { poolId } = await createRes.json();
+
+    // Outsider sees zero pools and cannot issue a token or add themselves
+    const outsiderView = await (await getSharedQuota(req("/api/shared-quota", { cookie: outsiderCookie }))).json();
+    expect(outsiderView.pools).toEqual([]);
+    expect((await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie: outsiderCookie,
+      body: { action: "issue_token", poolId },
+    }))).status).toBe(403);
+
+    // Bob (non-owner member) cannot remove members or archive, but CAN issue own upload token
+    expect((await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie: bobCookie,
+      body: { action: "archive_pool", poolId },
+    }))).status).toBe(403);
+
+    const aliceTokenRes = await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie: aliceCookie,
+      body: { action: "issue_token", poolId },
+    }));
+    expect(aliceTokenRes.status).toBe(201);
+    const aliceToken = (await aliceTokenRes.json()).token as string;
+
+    const bobTokenRes = await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie: bobCookie,
+      body: { action: "issue_token", poolId },
+    }));
+    expect(bobTokenRes.status).toBe(201);
+    const bobToken = (await bobTokenRes.json()).token as string;
+
+    // Cycle 1: 5h resets at 15:00Z (started 10:00Z), weekly resets Dec 8 12:00Z (started Dec 1 12:00Z)
+    const now1 = Date.parse("2026-12-02T12:00:00.000Z");
+    const b1 = alignBucket(Date.parse("2026-12-02T11:30:00.000Z"));
+
+    // Alice uploads $30 Gemini (1M input $3 + 1.8M output $27 on Gemini 4 Neon) + $20 Claude (must NOT pollute Gemini ratio!)
+    // plus real-time pool quota: Gemini 5h remaining 60% (used 40%), weekly remaining 50% (used 50%).
+    const rep1 = await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${aliceToken}` },
+      body: {
+        version: 1,
+        deviceId: "linux-workstation",
+        sampledAt: new Date(now1).toISOString(),
+        quota: [
+          { modelPool: "gemini", windowKind: "5h", remainingPercent: 60, resetAt: "2026-12-02T15:00:00.000Z" },
+          { modelPool: "gemini", windowKind: "weekly", remainingPercent: 50, resetAt: "2026-12-08T12:00:00.000Z" },
+          { modelPool: "claude", windowKind: "5h", remainingPercent: 80, resetAt: "2026-12-02T15:00:00.000Z" },
+        ],
+        buckets: [
+          {
+            bucketStartMs: b1,
+            modelPool: "gemini",
+            model: "Gemini 4 Neon",
+            requests: 10,
+            inputTokens: 1_000_000,
+            cacheReadTokens: 0,
+            outputTokens: 1_800_000,
+            costUsd: 1,
+          },
+          {
+            bucketStartMs: b1,
+            modelPool: "claude",
+            model: "Claude Sonnet 5.5",
+            requests: 5,
+            inputTokens: 5_000_000,
+            cacheReadTokens: 0,
+            outputTokens: 1_000_000,
+            costUsd: 20,
+          },
+        ],
+      },
+    }));
+    expect(rep1.status).toBe(201);
+
+    // Before Bob syncs: pool must warn incomplete (pendingMembers includes 灯塔) and withhold estimatedFullCycleUsd
+    const midView = await (await getSharedQuota(req("/api/shared-quota", { cookie: aliceCookie }))).json();
+    const midGem5h = midView.pools[0].modelPools[0].active5h;
+    expect(midGem5h.isComplete).toBe(false);
+    expect(midGem5h.pendingMembers).toEqual(["灯塔"]);
+    expect(midGem5h.estimatedFullCycleUsd).toBeNull();
+
+    // 2 minutes later: Bob uploads $10 Gemini from Windows desktop (and jittered resetAt +45s must NOT duplicate cycle!)
+    const now2 = Date.parse("2026-12-02T12:02:00.000Z");
+    const rep2 = await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobToken}` },
+      body: {
+        version: 1,
+        deviceId: "win-desktop",
+        sampledAt: new Date(now2).toISOString(),
+        quota: [
+          { modelPool: "gemini", windowKind: "5h", remainingPercent: 60, resetAt: "2026-12-02T15:00:45.000Z" },
+        ],
+        buckets: [
+          {
+            bucketStartMs: b1,
+            modelPool: "gemini",
+            model: "Gemini 4 Neon",
+            requests: 4,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 666_667, // $10.000005 -> ~$10
+            costUsd: 10,
+          },
+        ],
+      },
+    }));
+    expect(rep2.status).toBe(201);
+
+    // Re-uploading the exact same bucket idempotently must NOT double-count
+    const rep2Dup = await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobToken}` },
+      body: {
+        version: 1,
+        deviceId: "win-desktop",
+        sampledAt: new Date(now2 + 10_000).toISOString(),
+        buckets: [
+          {
+            bucketStartMs: b1,
+            modelPool: "gemini",
+            model: "Gemini 4 Neon",
+            requests: 4,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 666_667,
+            costUsd: 10,
+          },
+        ],
+      },
+    }));
+    expect(rep2Dup.status).toBe(201);
+
+    // Now check attribution: Alice $30 (75%), Bob $10 (25%), total $40 on 40% used -> Alice 30% of pool, Bob 10% of pool, full cycle ~$100!
+    vi.setSystemTime(new Date(now2 + 20_000));
+    const syncedView = await (await getSharedQuota(req("/api/shared-quota", { cookie: bobCookie }))).json();
+    const gemPool = syncedView.pools[0].modelPools.find((p: { modelPool: string }) => p.modelPool === "gemini");
+    expect(gemPool.history).toHaveLength(0); // jitter did NOT create duplicate cycle
+    expect(gemPool.active5h.isComplete).toBe(true);
+    expect(gemPool.active5h.totalCostUsd).toBeCloseTo(40, 2);
+    expect(gemPool.active5h.estimatedFullCycleUsd).toBeCloseTo(100, 1);
+
+    const aliceShare = gemPool.active5h.members.find((m: { userId: number }) => m.userId === aliceId);
+    const bobShare = gemPool.active5h.members.find((m: { userId: number }) => m.userId === bobId);
+    expect(aliceShare.sharePercent).toBeCloseTo(75, 1);
+    expect(aliceShare.attributedQuotaPercent).toBeCloseTo(30, 1);
+    expect(bobShare.sharePercent).toBeCloseTo(25, 1);
+    expect(bobShare.attributedQuotaPercent).toBeCloseTo(10, 1);
+
+    // Claude pool is isolated from Gemini: Alice 100%, Bob 0%
+    const claudePool = syncedView.pools[0].modelPools.find((p: { modelPool: string }) => p.modelPool === "claude");
+    expect(claudePool.active5h.totalCostUsd).toBeCloseTo(20, 2);
+    expect(claudePool.active5h.members.find((m: { userId: number }) => m.userId === aliceId).attributedQuotaPercent).toBe(20);
+
+    // Overview API exposes home summary card for Alice & Bob, NOT for outsider
+    const aliceOverview = await (await overview(req("/api/overview", { cookie: aliceCookie }))).json();
+    expect(aliceOverview.sharedQuotas).toHaveLength(1);
+    expect(aliceOverview.sharedQuotas[0].active5h.myAttributedQuotaPercent).toBeCloseTo(30, 1);
+    const outsiderOverview = await (await overview(req("/api/overview", { cookie: outsiderCookie }))).json();
+    expect(outsiderOverview.sharedQuotas).toEqual([]);
+
+    // Advance past 5h reset to 16:30Z: Alice starts a new 5h cycle (resets 21:00Z, remaining 80% -> used 20%)
+    const now3 = Date.parse("2026-12-02T16:30:00.000Z");
+    vi.setSystemTime(new Date(now3));
+    const b2 = alignBucket(Date.parse("2026-12-02T16:00:00.000Z"));
+    await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${aliceToken}` },
+      body: {
+        version: 1,
+        deviceId: "linux-workstation",
+        sampledAt: new Date(now3).toISOString(),
+        quota: [
+          { modelPool: "gemini", windowKind: "5h", remainingPercent: 80, resetAt: "2026-12-02T21:00:00.000Z" },
+        ],
+        buckets: [
+          {
+            bucketStartMs: b2,
+            modelPool: "gemini",
+            model: "Gemini 4 Neon",
+            requests: 2,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 666_667, // $10
+            costUsd: 10,
+          },
+        ],
+      },
+    }));
+
+    // Old 15:00Z cycle is now archived in history and marked incomplete because Bob hasn't synced since 15:00Z!
+    const afterReset = await (await getSharedQuota(req("/api/shared-quota", { cookie: aliceCookie }))).json();
+    const gemAfterReset = afterReset.pools[0].modelPools.find((p: { modelPool: string }) => p.modelPool === "gemini");
+    expect(gemAfterReset.history).toHaveLength(1);
+    expect(gemAfterReset.history[0].isComplete).toBe(false);
+
+    // Bob comes online at 16:35Z and uploads retroactive late bucket at 14:30Z (from old cycle) + nothing in new cycle
+    const now4 = Date.parse("2026-12-02T16:35:00.000Z");
+    vi.setSystemTime(new Date(now4));
+    await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobToken}` },
+      body: {
+        version: 1,
+        deviceId: "win-desktop",
+        sampledAt: new Date(now4).toISOString(),
+        buckets: [
+          {
+            bucketStartMs: alignBucket(Date.parse("2026-12-02T14:30:00.000Z")),
+            modelPool: "gemini",
+            model: "Gemini 4 Neon",
+            requests: 4,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 1_333_333, // +$20 for Bob in Cycle 1 -> Alice $30 / Bob $30 (50/50!)
+            costUsd: 20,
+          },
+        ],
+      },
+    }));
+
+    const retroView = await (await getSharedQuota(req("/api/shared-quota", { cookie: aliceCookie }))).json();
+    const archivedCycle1 = retroView.pools[0].modelPools[0].history[0];
+    expect(archivedCycle1.isComplete).toBe(true);
+    expect(archivedCycle1.members.find((m: { userId: number }) => m.userId === aliceId).sharePercent).toBeCloseTo(50, 1);
+    expect(archivedCycle1.members.find((m: { userId: number }) => m.userId === bobId).sharePercent).toBeCloseTo(50, 1);
+  });
+
+  it("revokes upload tokens on manual revoke, password reset, archive, and serves valid ZIP download", async () => {
+    vi.setSystemTime(new Date("2026-12-02T12:00:00.000Z"));
+    await setLogin("owner", password);
+    const cookie = await cookieFor("owner");
+
+    const createRes = await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie,
+      body: { action: "create_pool", name: "测试池" },
+    }));
+    const { poolId } = await createRes.json();
+
+    const tok1 = (await (await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie,
+      body: { action: "issue_token", poolId },
+    }))).json()).token as string;
+
+    // Rotating token invalidates tok1
+    const tok2 = (await (await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie,
+      body: { action: "issue_token", poolId },
+    }))).json()).token as string;
+
+    const samplePayload = {
+      version: 1,
+      deviceId: "linux-dev",
+      sampledAt: new Date("2026-12-02T12:00:00.000Z").toISOString(),
+      buckets: [],
+    };
+    expect((await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${tok1}` },
+      body: samplePayload,
+    }))).status).toBe(401);
+
+    expect((await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${tok2}` },
+      body: samplePayload,
+    }))).status).toBe(201);
+
+    // Admin password reset revokes tok2
+    await setLogin("owner", "new-password-123", true);
+    expect((await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${tok2}` },
+      body: samplePayload,
+    }))).status).toBe(401);
+
+    // Re-login and test ZIP download
+    const newCookie = await cookieFor("owner", "new-password-123");
+    expect((await downloadReporter(req("/api/shared-quota/download"))).status).toBe(401);
+    const zipRes = await downloadReporter(req("/api/shared-quota/download", { cookie: newCookie }));
+    expect(zipRes.status).toBe(200);
+    expect(zipRes.headers.get("content-type")).toBe("application/zip");
+    const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+    // PKZIP local header magic PK\x03\x04 and expected bundled entries
+    expect(zipBuf.subarray(0, 4).toString("hex")).toBe("504b0304");
+    expect(zipBuf.includes("ai-workbench-agy-quota-sync/sync.mjs")).toBe(true);
+    expect(zipBuf.includes("ai-workbench-agy-quota-sync/sync-win.ps1")).toBe(true);
+    expect(zipBuf.includes("ai-workbench-agy-quota-sync/setup-win.bat")).toBe(true);
+    expect(zipBuf.includes("ai-workbench-agy-quota-sync/lib/pricing.mjs")).toBe(true);
+    expect(zipBuf.includes("ai-workbench-agy-quota-sync/lib/updater.mjs")).toBe(false);
+    expect(zipBuf.includes("ai-workbench-agy-quota-sync/lib/uploader.mjs")).toBe(false);
+
+    // Pruning removes buckets & cycles older than 90 days while retaining recent rows
+    const idDb = getIdentityDb();
+    const ownerId = Number(idDb.prepare("SELECT id FROM users WHERE username = 'owner'").get()?.id);
+    const oldMs = Date.parse("2026-08-01T00:00:00.000Z");
+    const recentMs = Date.parse("2026-12-01T00:00:00.000Z");
+    idDb.prepare(`INSERT INTO shared_quota_buckets
+      (pool_id, user_id, device_id, bucket_start_ms, model_pool, model, requests, input_tokens, cache_read_tokens, output_tokens, cost_usd, client_cost_usd, updated_at)
+      VALUES (?, ?, 'dev', ?, 'gemini', 'Gemini 4 Neon', 1, 100, 0, 100, 0.01, 0.01, '2026-08-01T00:00:00.000Z')`)
+      .run(poolId, ownerId, alignBucket(oldMs));
+    idDb.prepare(`INSERT INTO shared_quota_buckets
+      (pool_id, user_id, device_id, bucket_start_ms, model_pool, model, requests, input_tokens, cache_read_tokens, output_tokens, cost_usd, client_cost_usd, updated_at)
+      VALUES (?, ?, 'dev', ?, 'gemini', 'Gemini 4 Neon', 1, 100, 0, 100, 0.01, 0.01, '2026-12-01T00:00:00.000Z')`)
+      .run(poolId, ownerId, alignBucket(recentMs));
+    idDb.prepare(`INSERT INTO shared_quota_cycles
+      (pool_id, model_pool, window_kind, cycle_start_ms, reset_at_ms, remaining_pct, used_pct, sampled_at, sampled_at_ms)
+      VALUES (?, 'gemini', '5h', ?, ?, 50, 50, '2026-08-01T00:00:00.000Z', ?)`)
+      .run(poolId, oldMs - 5 * 3600_000, oldMs, oldMs);
+    idDb.prepare(`INSERT INTO shared_quota_cycles
+      (pool_id, model_pool, window_kind, cycle_start_ms, reset_at_ms, remaining_pct, used_pct, sampled_at, sampled_at_ms)
+      VALUES (?, 'gemini', '5h', ?, ?, 50, 50, '2026-12-01T00:00:00.000Z', ?)`)
+      .run(poolId, recentMs - 5 * 3600_000, recentMs, recentMs);
+
+    const pruned = pruneSharedQuotaHistory(Date.parse("2026-12-02T12:00:00.000Z"));
+    expect(pruned).toEqual({ bucketsDeleted: 1, cyclesDeleted: 1 });
+    expect(idDb.prepare("SELECT COUNT(*) AS n FROM shared_quota_buckets WHERE pool_id = ?").get(poolId)?.n).toBe(1);
+    expect(idDb.prepare("SELECT COUNT(*) AS n FROM shared_quota_cycles WHERE pool_id = ?").get(poolId)?.n).toBe(1);
+  });
+});

@@ -5,7 +5,7 @@ export const workspaces = {
   ] },
   finance: { label: "订阅与账单", href: "/finance", views: [] },
   team: { label: "团队空间", href: "/resources", views: [
-    { label: "资料与动态", href: "/resources" }, { label: "团队排行", href: "/team" },
+    { label: "资料与动态", href: "/resources" }, { label: "团队排行", href: "/team" }, { label: "共享额度", href: "/team/quota" },
   ] },
   settings: { label: "设置", href: "/settings", views: [
     { label: "资料与安全", href: "/settings" }, { label: "同步与备份", href: "/settings/system" },
