@@ -1,30 +1,32 @@
-.help { margin: 0 0 12px; color: var(--muted); font-size: 14px; line-height: 1.55; }
-.list { display: grid; gap: 10px; margin: 0 0 14px; padding: 0; list-style: none; }
-.row { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: var(--card-shadow); }
-.modelHeading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-.modelHeading h3 { min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.help { margin: 0 0 14px; color: var(--muted); font-size: 14.5px; line-height: 1.58; }
+.list { display: grid; gap: 12px; margin: 0 0 14px; padding: 0; list-style: none; }
+.row { min-width: 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-soft); transition: border-color 0.15s ease; }
+.row:hover { border-color: var(--line-strong); }
+.modelHeading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; }
+.modelHeading h3 { min-width: 0; margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
 .modelHeading > span, .metrics dt, .fields dt, .row small { color: var(--muted); font-size: 14px; line-height: 1.5; }
-.metrics, .fields { display: grid; gap: 8px; margin: 10px 0 0; }
-.metrics { grid-template-columns: repeat(3, minmax(0, 1fr)) repeat(2, minmax(0, 1.7fr)); }
-.metrics > div, .fields > div { min-width: 0; padding: 8px 10px; border-radius: 7px; background: var(--bg); }
-.metrics > .ratio { background: var(--accent-soft); }
-.metrics dd, .fields dd { margin: 3px 0 0; font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.metrics, .fields { display: grid; gap: 10px; margin: 12px 0 0; }
+.metrics { grid-template-columns: repeat(3, minmax(0, 1fr)) repeat(2, minmax(0, 1.65fr)); }
+.metrics > div, .fields > div { min-width: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--panel); border: 1px solid var(--line); }
+.metrics > .ratio { background: var(--accent-soft); border-color: var(--accent-line); }
+.metrics dd, .fields dd { margin: 4px 0 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .metrics dd > span, .row small { display: block; }
-.row small { margin-top: 3px; font-weight: 400; }
+.row small { margin-top: 4px; font-weight: 400; font-size: 13.5px; }
 .costSample + .costSample { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--accent-line); }
-.breakdown { margin-top: 8px; }
-.breakdown summary { width: fit-content; max-width: 100%; min-height: 40px; padding: 5px 2px; color: var(--cyan); font-size: 14px; cursor: pointer; }
-.fields { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 4px; }
+.breakdown { margin-top: 10px; }
+.breakdown summary { width: fit-content; max-width: 100%; min-height: 40px; padding: 6px 2px; color: var(--cyan); font-size: 14.5px; font-weight: 500; cursor: pointer; }
+.fields { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 6px; }
 .screenReader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-@media (max-width: 760px) {
+@media (max-width: 960px) {
   .metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .metrics > div { grid-column: span 2; }
   .metrics > .ratio { grid-column: span 3; }
   .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 380px) {
-  .row { padding: 10px; }
-  .metrics > div, .fields > div { padding-inline: 7px; }
+@media (max-width: 520px) {
+  .row { padding: 12px; }
+  .metrics { grid-template-columns: minmax(0, 1fr); }
+  .metrics > div, .metrics > .ratio { grid-column: auto; }
 }
