@@ -7,12 +7,14 @@ import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
 import { ResourceCard } from "@/components/ResourceCard";
+import { SharedQuotaCard } from "@/components/SharedQuotaCard";
 import { Sub2ApiDetails } from "@/components/Sub2ApiUsage";
 import { UsageTrend } from "@/components/UsageTrend";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
+import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import type { Account } from "@/lib/types";
 
-interface AccountResponse { accounts: Account[]; }
+interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; }
 
 const initialAccount = { name: "", kind: "relay" as Account["kind"], adapter: "newapi" as Account["adapter"], baseUrl: "", currency: "USD", siteTimezone: "Asia/Shanghai", credential: "", credentialKind: "account_token" as "account_token" | "model_key" };
 
@@ -23,7 +25,7 @@ function capabilityLabel(key: string, adapter: Account["adapter"]): string {
 }
 
 export default function AiPage() {
-  const accounts = useApi<AccountResponse>("/api/accounts", { accounts: [] });
+  const accounts = useApi<AccountResponse>("/api/accounts", { accounts: [], sharedQuotas: [] });
   const [accountForm, setAccountForm] = useState(initialAccount);
   const [modal, setModal] = useState(false);
   const [editingAccount, setEditingAccount] = useState<number | null>(null);
@@ -105,7 +107,9 @@ export default function AiPage() {
     </WorkspaceHeader>
     {accounts.error && <div className="notice page-error" role="alert">{accounts.error}</div>}
     <div className="page-grid"><section aria-label="中转站与套餐账户">
-      {accounts.data.accounts.length ? <div className="resource-grid">{accounts.data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)}>
+      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length ? <div className="resource-grid">
+        {(accounts.data.sharedQuotas ?? []).map((pool) => <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} />)}
+        {accounts.data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)}>
         {account.adapter === "sub2api" ? <Sub2ApiDetails usage={account.sub2apiUsage} /> : account.adapter !== "glmcoding" && account.adapter !== "codex" && <div className="trend-wrap"><div className="trend-heading">最近 7 日消耗</div><UsageTrend accountId={account.id} quotaPerUnit={account.quotaPerUnit} currency={account.currency} updatedAt={account.usage?.updatedAt} /></div>}
         {account.adapter === "codex" && <>
           <p className="secondary">在运行工作台的服务器上完成设备授权。将命令里的 <code>用户名</code> 换成你的工作台登录名。</p>

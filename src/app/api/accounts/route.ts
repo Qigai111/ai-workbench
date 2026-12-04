@@ -12,10 +12,12 @@ import {
   sub2apiBaseUrl,
 } from "@/lib/validation";
 import { createAccount, listAccounts, queueSyncRequest } from "@/db/repositories";
+import { readHomeSharedQuotas } from "@/db/shared-quota";
 import { isSub2ApiKey } from "@/lib/sub2api";
+import { workspaceId } from "@/lib/workspace";
 
 export const GET = withWorkspace(() => {
-  return NextResponse.json({ accounts: listAccounts() });
+  return NextResponse.json({ accounts: listAccounts(), sharedQuotas: readHomeSharedQuotas(workspaceId()) });
 });
 
 export const POST = withWorkspace(async (request) => {

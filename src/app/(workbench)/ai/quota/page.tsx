@@ -1,0 +1,898 @@
+"use client";
+
+import { useState, useSyncExternalStore } from "react";
+import { Download, Plus, RefreshCw, SlidersHorizontal, Users } from "lucide-react";
+import { apiRequest, useApi } from "@/components/ClientPage";
+import { formatQuotaTime } from "@/components/CodexQuota";
+import { Modal } from "@/components/Modal";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import {
+  DEFAULT_CNY_RATE,
+  modelPoolLabels,
+  windowKindLabels,
+  type CycleAttribution,
+  type ModelPool,
+  type SharedQuotaPoolReport,
+  type WindowKind,
+} from "@/lib/shared-quota";
+import { formatUsageCount } from "@/lib/usage-format";
+import styles from "./quota.module.css";
+
+interface WorkspaceUserOption {
+  id: number;
+  label: string;
+}
+
+interface SharedQuotaPayload {
+  currentUserId: number;
+  now: string;
+  workspaceUsers: WorkspaceUserOption[];
+  pools: SharedQuotaPoolReport[];
+}
+
+const ENDPOINT = "/api/shared-quota";
+const subscribeToOrigin = () => () => {};
+const SEGMENT_CLASSES = [styles.seg0, styles.seg1, styles.seg2, styles.seg3, styles.seg4];
+
+function validWorkbenchOrigin(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
+    return null;
+  }
+  return /^[a-z0-9:.\[\]-]+$/i.test(url.host) ? url.origin : null;
+}
+
+function fmtUsd(value: number) {
+  if (value > 0 && value < 0.01) return `$${value.toFixed(4)}`;
+  return `$${value.toFixed(2)}`;
+}
+
+function fmtCny(usd: number, rate: number) {
+  const cny = usd * rate;
+  return cny >= 100 ? `¥${cny.toFixed(0)}` : `¥${cny.toFixed(1)}`;
+}
+
+function fmtCountdown(resetAt: string | null, nowMs: number) {
+  if (!resetAt) return "重置时间未知";
+  const diffSec = Math.round((Date.parse(resetAt) - nowMs) / 1000);
+  if (!Number.isFinite(diffSec)) return "重置时间未知";
+  if (diffSec <= 0) return "已到重置时间";
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  if (days > 0) return `${days} 天 ${hours} 小时后重置`;
+  if (hours > 0) return `${hours} 小时 ${mins} 分钟后重置`;
+  return `${Math.max(1, mins)} 分钟后重置`;
+}
+
+function fmtRelativeSync(iso: string | null, nowMs: number) {
+  if (!iso) return "尚未上报";
+  const diffSec = Math.max(0, Math.round((nowMs - Date.parse(iso)) / 1000));
+  if (!Number.isFinite(diffSec)) return "未知";
+  if (diffSec < 60) return "刚刚同步";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  return `${Math.floor(diffSec / 86400)} 天前`;
+}
+
+function remainingSeverity(remainingPct: number | null) {
+  if (remainingPct === null) return "";
+  if (remainingPct <= 15) return "critical";
+  if (remainingPct <= 35) return "warning";
+  return "";
+}
+
+function CycleCard({
+  cycle,
+  currentUserId,
+  cnyRate,
+  nowMs,
+  onOpenManual,
+}: {
+  cycle: CycleAttribution;
+  currentUserId: number;
+  cnyRate: number;
+  nowMs: number;
+  onOpenManual: (windowKind: WindowKind) => void;
+}) {
+  const severity = remainingSeverity(cycle.remainingPercent);
+  const usedPct = cycle.usedPercent;
+  const remainingPct = cycle.remainingPercent;
+
+  return (
+    <section className={styles.cycleCard} aria-label={`${modelPoolLabels[cycle.modelPool]} ${windowKindLabels[cycle.windowKind]}`}>
+      <div className={styles.cycleHead}>
+        <div>
+          <h2>{windowKindLabels[cycle.windowKind]}</h2>
+          <p className={styles.cycleMeta}>
+            {cycle.isFallbackWindow
+              ? "按最近滚动窗口统计 · 尚未收到本轮总池剩余额度"
+              : `${fmtCountdown(cycle.resetAt, nowMs)}（${cycle.resetAt ? formatQuotaTime(cycle.resetAt) : "未知"}）`}
+          </p>
+        </div>
+        <div className={styles.pillRow}>
+          {cycle.isFallbackWindow && <span className="tag warn">待推送总池额度</span>}
+          {!cycle.isFallbackWindow && cycle.estimatedFullCycleUsd !== null && (
+            <span className="tag cyan" title="按当前全员上报等效金额 ÷ 总池已用百分比反推">
+              估算满额 ≈ {fmtUsd(cycle.estimatedFullCycleUsd)}
+            </span>
+          )}
+          <button
+            type="button"
+            className="button small"
+            onClick={() => onOpenManual(cycle.windowKind)}
+            title="手动校准当前剩余百分比与重置时间"
+          >
+            校准
+          </button>
+        </div>
+      </div>
+
+      <div className={styles.quotaSummary}>
+        <div className={styles.quotaNumbers}>
+          <div>
+            {remainingPct !== null && usedPct !== null ? (
+              <span className={`${styles.quotaPrimary} ${severity ? styles[severity] : ""}`}>
+                剩余 {remainingPct.toFixed(1)}%
+              </span>
+            ) : (
+              <span className={styles.quotaPrimary}>总额度未知</span>
+            )}
+            {usedPct !== null && <span className={styles.quotaSub}> · 已用 {usedPct.toFixed(1)}%</span>}
+          </div>
+          <span className={styles.quotaSub}>
+            已上报合计 {fmtUsd(cycle.totalCostUsd)}（{fmtCny(cycle.totalCostUsd, cnyRate)}）
+          </span>
+        </div>
+
+        <div className={styles.segmentedBar} role="img" aria-label="成员占用比例条">
+          {usedPct !== null && cycle.totalCostUsd > 0 ? (
+            cycle.members.map((member, index) => {
+              const width = member.attributedQuotaPercent ?? 0;
+              if (width <= 0) return null;
+              return (
+                <div
+                  key={member.userId}
+                  className={`${styles.segment} ${SEGMENT_CLASSES[index % SEGMENT_CLASSES.length]}`}
+                  style={{ width: `${Math.min(100, width)}%` }}
+                  title={`${member.label}：约占总套餐 ${width.toFixed(1)}%（占已用 ${(member.sharePercent ?? 0).toFixed(1)}%）`}
+                />
+              );
+            })
+          ) : cycle.totalCostUsd > 0 ? (
+            cycle.members.map((member, index) => {
+              const width = member.sharePercent ?? 0;
+              if (width <= 0) return null;
+              return (
+                <div
+                  key={member.userId}
+                  className={`${styles.segment} ${SEGMENT_CLASSES[index % SEGMENT_CLASSES.length]}`}
+                  style={{ width: `${Math.min(100, width)}%` }}
+                  title={`${member.label}：占当前已上报金额 ${width.toFixed(1)}%`}
+                />
+              );
+            })
+          ) : usedPct !== null && usedPct > 0 ? (
+            <div className="plan-bar-fill" style={{ width: `${Math.min(100, usedPct)}%` }} />
+          ) : null}
+        </div>
+
+        <p className={styles.quotaSub}>
+          {cycle.sampledAt
+            ? `总池采样 ${formatQuotaTime(cycle.sampledAt)}（北京时间） · 周期起点 ${formatQuotaTime(cycle.cycleStartAt)}`
+            : `统计区间自 ${formatQuotaTime(cycle.cycleStartAt)} 起`}
+        </p>
+      </div>
+
+      {!cycle.isComplete && cycle.pendingMembers.length > 0 && (
+        <div className="notice" role="status">
+          <strong>待校准：</strong>
+          {cycle.pendingMembers.join("、")} 近期未同步，当前占比仅反映已同步成员；对方补传后将自动重算。
+        </div>
+      )}
+
+      {cycle.members.length === 0 ? (
+        <p className="empty">暂无成员</p>
+      ) : (
+        <ul className={styles.memberList} role="list">
+          {cycle.members.map((member, index) => {
+            const swatchClass = SEGMENT_CLASSES[index % SEGMENT_CLASSES.length];
+            const syncClass = member.syncStatus === "synced"
+              ? styles.syncOk
+              : member.syncStatus === "stale"
+                ? styles.syncWarn
+                : styles.syncMuted;
+            const syncLabel = member.syncStatus === "synced"
+              ? `已同步 · ${fmtRelativeSync(member.lastSyncedAt, nowMs)}`
+              : member.syncStatus === "stale"
+                ? `待同步 · ${fmtRelativeSync(member.lastSyncedAt, nowMs)}`
+                : "尚未上报";
+
+            const rowContent = (
+              <div className={styles.memberRow}>
+                <div>
+                  <div className={styles.memberIdentity}>
+                    <span className={`${styles.swatch} ${swatchClass}`} aria-hidden="true" />
+                    <span className={styles.memberName}>
+                      {member.label}
+                      {member.userId === currentUserId ? "（你）" : ""}
+                    </span>
+                    <span className={`secondary-text ${syncClass}`}>{syncLabel}</span>
+                  </div>
+                  <div className={styles.memberSub}>
+                    <span>{fmtUsd(member.costUsd)}（{fmtCny(member.costUsd, cnyRate)}）</span>
+                    <span>{formatUsageCount(member.requests)} 次请求</span>
+                    <span>{formatUsageCount(member.totalTokens)} tok</span>
+                  </div>
+                </div>
+                <div className={styles.memberMetric}>
+                  <div className={styles.memberQuota}>
+                    {member.attributedQuotaPercent !== null
+                      ? `约占 ${member.attributedQuotaPercent.toFixed(1)}%`
+                      : member.sharePercent !== null
+                        ? `${member.sharePercent.toFixed(1)}%`
+                        : "—"}
+                  </div>
+                  <div className={styles.memberShare}>
+                    {member.attributedQuotaPercent !== null && member.sharePercent !== null
+                      ? `占已用 ${member.sharePercent.toFixed(1)}%`
+                      : member.sharePercent !== null
+                        ? "金额占比"
+                        : "本轮无用量"}
+                  </div>
+                </div>
+              </div>
+            );
+
+            return (
+              <li key={member.userId}>
+                {member.models.length > 0 ? (
+                  <details className={styles.memberDetails}>
+                    <summary>{rowContent}</summary>
+                    <div className={styles.modelBreakdown}>
+                      {member.models.map((item) => (
+                        <div className={styles.modelLine} key={item.model}>
+                          <span>{item.model}</span>
+                          <span>
+                            {fmtUsd(item.costUsd)} · {formatUsageCount(item.requests)} 次 · {formatUsageCount(item.totalTokens)} tok
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : (
+                  rowContent
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export default function SharedQuotaPage() {
+  const state = useApi<SharedQuotaPayload>(ENDPOINT, {
+    currentUserId: 0,
+    now: "",
+    workspaceUsers: [],
+    pools: [],
+  });
+
+  const [selectedPoolId, setSelectedPoolId] = useState<number | null>(null);
+  const [selectedModelPool, setSelectedModelPool] = useState<ModelPool>("gemini");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [issuedToken, setIssuedToken] = useState<{ poolId: number; token: string } | null>(null);
+  const [setupAddress, setSetupAddress] = useState<string | null>(null);
+  const [sshTarget, setSshTarget] = useState("");
+
+  // Modal states
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newPoolName, setNewPoolName] = useState("Gemini 共享套餐");
+  const [newPoolRate, setNewPoolRate] = useState(String(DEFAULT_CNY_RATE));
+  const [newPoolMembers, setNewPoolMembers] = useState<number[]>([]);
+
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [addMemberUserId, setAddMemberUserId] = useState("");
+
+  const [manualTarget, setManualTarget] = useState<{ poolId: number; modelPool: ModelPool; windowKind: WindowKind } | null>(null);
+  const [manualRemaining, setManualRemaining] = useState("80");
+  const [manualResetLocal, setManualResetLocal] = useState("");
+
+  const browserOrigin = useSyncExternalStore(subscribeToOrigin, () => window.location.origin, () => "");
+  const setupUrl = setupAddress ?? browserOrigin;
+  const validOrigin = validWorkbenchOrigin(setupUrl);
+
+  const nowMs = state.data.now ? Date.parse(state.data.now) : 0;
+  const activePool = state.data.pools.find((p) => p.id === selectedPoolId) ?? state.data.pools[0] ?? null;
+  const activeModelView = activePool
+    ? (activePool.modelPools.find((mp) => mp.modelPool === selectedModelPool) ?? activePool.modelPools[0] ?? null)
+    : null;
+
+  async function runAction<T = { ok?: boolean }>(payload: object, okMessage: string): Promise<T | null> {
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await apiRequest<T>(ENDPOINT, { method: "POST", body: JSON.stringify(payload) });
+      setMessage(okMessage);
+      await state.refresh();
+      return result;
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "操作失败");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreatePool(event: React.FormEvent) {
+    event.preventDefault();
+    const rate = Number(newPoolRate);
+    const result = await runAction<{ ok: boolean; poolId: number }>(
+      {
+        action: "create_pool",
+        name: newPoolName.trim(),
+        memberUserIds: newPoolMembers,
+        cnyRate: Number.isFinite(rate) ? rate : DEFAULT_CNY_RATE,
+      },
+      "共享额度池已创建。请在下方生成上传密钥并完成本机同步配对。",
+    );
+    if (result?.poolId) {
+      setSelectedPoolId(result.poolId);
+      setCreateOpen(false);
+      setNewPoolMembers([]);
+    }
+  }
+
+  async function handleIssueToken(poolId: number) {
+    setIssuedToken(null);
+    const result = await runAction<{ token?: string }>(
+      { action: "issue_token", poolId },
+      "上传密钥已生成（仅显示一次），请复制到本机同步工具的配对提示中。",
+    );
+    if (result?.token) setIssuedToken({ poolId, token: result.token });
+  }
+
+  async function handleRevokeToken(poolId: number) {
+    setIssuedToken(null);
+    await runAction({ action: "revoke_token", poolId }, "你的上传密钥已撤销。");
+  }
+
+  async function handleAddMember(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activePool || !addMemberUserId) return;
+    const ok = await runAction(
+      { action: "add_member", poolId: activePool.id, userId: Number(addMemberUserId) },
+      "成员已加入共享池。",
+    );
+    if (ok) setAddMemberUserId("");
+  }
+
+  async function handleRemoveMember(targetUserId: number, label: string) {
+    if (!activePool) return;
+    if (!window.confirm(`确定将「${label}」移出共享池吗？对方的上传密钥会同步失效。`)) return;
+    await runAction({ action: "remove_member", poolId: activePool.id, userId: targetUserId }, `已移出 ${label}。`);
+  }
+
+  async function handleArchivePool() {
+    if (!activePool) return;
+    if (!window.confirm(`确定归档共享池「${activePool.name}」吗？所有成员的上报密钥将立即停用。`)) return;
+    const ok = await runAction({ action: "archive_pool", poolId: activePool.id }, "共享池已归档。");
+    if (ok) setSelectedPoolId(null);
+  }
+
+  function openManualModal(windowKind: WindowKind) {
+    if (!activePool || !activeModelView) return;
+    const currentCycle = windowKind === "5h" ? activeModelView.active5h : activeModelView.activeWeekly;
+    setManualRemaining(currentCycle?.remainingPercent != null ? String(currentCycle.remainingPercent) : "80");
+    const defaultMs = currentCycle?.resetAt
+      ? Date.parse(currentCycle.resetAt)
+      : (nowMs || Date.now()) + (windowKind === "5h" ? 5 * 3600_000 : 7 * 86400_000);
+    const localDate = new Date(defaultMs);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    setManualResetLocal(
+      `${localDate.getFullYear()}-${pad(localDate.getMonth() + 1)}-${pad(localDate.getDate())}T${pad(localDate.getHours())}:${pad(localDate.getMinutes())}`,
+    );
+    setManualTarget({ poolId: activePool.id, modelPool: activeModelView.modelPool, windowKind });
+  }
+
+  async function handleManualQuota(event: React.FormEvent) {
+    event.preventDefault();
+    if (!manualTarget) return;
+    const remaining = Number(manualRemaining);
+    const parsedReset = Date.parse(manualResetLocal);
+    if (!Number.isFinite(remaining) || remaining < 0 || remaining > 100 || !Number.isFinite(parsedReset)) {
+      setMessage("请输入 0–100 的剩余百分比和有效的重置时间。");
+      return;
+    }
+    const ok = await runAction(
+      {
+        action: "record_manual_quota",
+        poolId: manualTarget.poolId,
+        modelPool: manualTarget.modelPool,
+        windowKind: manualTarget.windowKind,
+        remainingPercent: remaining,
+        resetAt: new Date(parsedReset).toISOString(),
+      },
+      "总池额度已校准并重新计算分摊比例。",
+    );
+    if (ok) setManualTarget(null);
+  }
+
+  async function copyText(text: string, feedback: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage(feedback);
+    } catch {
+      setMessage("无法自动复制，请手动选中复制。");
+    }
+  }
+
+  const windowsSetupCmd = validOrigin
+    ? `Unblock-File -LiteralPath .\\sync-win.ps1 -ErrorAction SilentlyContinue; powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\\sync-win.ps1 -Action setup -WorkbenchUrl '${validOrigin}'`
+    : "";
+  const unixSetupCmd = validOrigin
+    ? `./sync.sh setup "${validOrigin}"`
+    : "";
+  const windowsTunnelCmd = sshTarget.trim() && /^(?:[a-z0-9_][a-z0-9_.-]*@)?[a-z0-9][a-z0-9.-]*$/i.test(sshTarget.trim())
+    ? `ssh.exe -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13100:127.0.0.1:3100 '${sshTarget.trim()}'`
+    : "";
+
+  const otherWorkspaceUsers = state.data.workspaceUsers.filter((u) => u.id !== state.data.currentUserId);
+  const addableMembers = activePool
+    ? state.data.workspaceUsers.filter((u) => !activePool.members.some((m) => m.userId === u.id))
+    : [];
+
+  return (
+    <>
+      <WorkspaceHeader area="ai">
+        <button type="button" className="button primary small" onClick={() => setCreateOpen(true)}>
+          <Plus size={15} aria-hidden="true" /> 新建共享池
+        </button>
+        <button type="button" className="button small" onClick={() => void state.refresh()}>
+          <RefreshCw size={14} aria-hidden="true" /> 刷新
+        </button>
+      </WorkspaceHeader>
+
+      {state.error && <div className="notice page-error" role="alert">{state.error}</div>}
+      {message && <p className="notice page-error" role="status">{message}</p>}
+      {state.loading && <p className="empty" role="status">正在读取共享额度…</p>}
+
+      {!state.loading && state.data.pools.length === 0 && (
+        <section className={styles.emptyHero}>
+          <h2>还没有共享额度池</h2>
+          <p>
+            和几位同伴共用同一个 Antigravity / Gemini 套餐时，创建共享额度池并添加共用成员（仅池内成员可见）。每人通过本机只读同步工具定时上传 15 分钟分桶用量，工作台会按真实 5 小时和周重置周期自动换算各人占用比例。
+          </p>
+          <div className="detail-actions">
+            <button type="button" className="button primary" onClick={() => setCreateOpen(true)}>
+              <Plus size={16} aria-hidden="true" /> 创建第一个共享额度池
+            </button>
+          </div>
+        </section>
+      )}
+
+      {!state.loading && activePool && activeModelView && (
+        <div className={styles.stack}>
+          <div className={styles.poolBar}>
+            <div className={styles.poolMeta}>
+              {state.data.pools.length > 1 ? (
+                <select
+                  className="analytics-input"
+                  aria-label="选择共享额度池"
+                  value={activePool.id}
+                  onChange={(event) => setSelectedPoolId(Number(event.target.value))}
+                >
+                  {state.data.pools.map((pool) => (
+                    <option key={pool.id} value={pool.id}>{pool.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className={styles.poolTitle}>{activePool.name}</span>
+              )}
+              <span className="tag">{activePool.members.length} 位成员</span>
+              <span className="secondary-text">参考汇率 1 USD = ¥{activePool.cnyRate}</span>
+            </div>
+
+            <div className="detail-actions">
+              {activePool.role === "owner" && (
+                <>
+                  <button type="button" className="button small" onClick={() => setMembersOpen(true)}>
+                    <Users size={14} aria-hidden="true" /> 管理成员
+                  </button>
+                  <button type="button" className="button small danger" disabled={busy} onClick={() => void handleArchivePool()}>
+                    归档共享池
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="filters" role="group" aria-label="模型额度池">
+            {activePool.modelPools.map((mp) => (
+              <button
+                key={mp.modelPool}
+                type="button"
+                className={`filter${activeModelView.modelPool === mp.modelPool ? " active" : ""}`}
+                aria-pressed={activeModelView.modelPool === mp.modelPool}
+                onClick={() => setSelectedModelPool(mp.modelPool)}
+              >
+                {modelPoolLabels[mp.modelPool]}
+              </button>
+            ))}
+          </div>
+
+          <div className={styles.windowGrid}>
+            {activeModelView.active5h && (
+              <CycleCard
+                cycle={activeModelView.active5h}
+                currentUserId={state.data.currentUserId}
+                cnyRate={activePool.cnyRate}
+                nowMs={nowMs}
+                onOpenManual={openManualModal}
+              />
+            )}
+            {activeModelView.activeWeekly && (
+              <CycleCard
+                cycle={activeModelView.activeWeekly}
+                currentUserId={state.data.currentUserId}
+                cnyRate={activePool.cnyRate}
+                nowMs={nowMs}
+                onOpenManual={openManualModal}
+              />
+            )}
+          </div>
+
+          {activeModelView.history.length > 0 && (
+            <section className={styles.panelCard}>
+              <details className="resource-details" style={{ marginTop: 0, borderTop: 0 }}>
+                <summary>
+                  <span>历史周期分摊（共 {activeModelView.history.length} 轮）</span>
+                  <span className="secondary-text">按重置时间自动归档</span>
+                </summary>
+                <div className={styles.historyList} style={{ marginTop: 12 }}>
+                  {activeModelView.history.map((item) => (
+                    <div className={styles.historyItem} key={`${item.windowKind}-${item.cycleId ?? item.cycleStartAt}`}>
+                      <div className={styles.historyHead}>
+                        <strong>
+                          {windowKindLabels[item.windowKind]} · {formatQuotaTime(item.cycleStartAt)} ~ {item.resetAt ? formatQuotaTime(item.resetAt) : "未知"}
+                        </strong>
+                        <span className="secondary-text">
+                          总已用 {item.usedPercent !== null ? `${item.usedPercent.toFixed(1)}%` : "未知"} · 合计 {fmtUsd(item.totalCostUsd)}
+                          {!item.isComplete ? " · 含未补齐成员" : ""}
+                        </span>
+                      </div>
+                      <div className={styles.historyShares}>
+                        {item.members.map((m) => (
+                          <span key={m.userId}>
+                            {m.label}：{m.attributedQuotaPercent !== null ? `占套餐 ${m.attributedQuotaPercent.toFixed(1)}%` : "—"}（{fmtUsd(m.costUsd)}
+                            {m.sharePercent !== null ? ` / ${m.sharePercent.toFixed(1)}%` : ""}）
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            </section>
+          )}
+
+          <section className={styles.panelCard} aria-labelledby="shared-quota-sync-heading">
+            <div className={styles.panelHead}>
+              <div>
+                <h2 id="shared-quota-sync-heading">本机自动上报与配对（仅本人密钥）</h2>
+                <p className="resource-sub">
+                  基于 <code>agy-cost-check</code> 同款只读解析器扫描本地 Antigravity CLI / 桌面端数据库，仅上报 15 分钟聚合用量与总池剩余百分比，不上传对话内容或登录凭据。
+                </p>
+              </div>
+              <a className="button small primary" href={`${ENDPOINT}/download`}>
+                <Download size={14} aria-hidden="true" /> 下载跨平台同步包 (.zip)
+              </a>
+            </div>
+
+            <div className={styles.setupGrid}>
+              <div className={styles.setupBox}>
+                <h3>1. 你的个人上传密钥</h3>
+                <p className="secondary-text">
+                  {activePool.myToken.expiresAt
+                    ? `密钥${activePool.myToken.active ? "有效至" : "已过期于"} ${formatQuotaTime(activePool.myToken.expiresAt)}`
+                    : "尚未生成上传密钥"}
+                  {activePool.myToken.lastSyncedAt ? ` · 最近同步 ${formatQuotaTime(activePool.myToken.lastSyncedAt)}` : ""}
+                </p>
+
+                <div className="detail-actions">
+                  <button
+                    type="button"
+                    className="button small primary"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!activePool.myToken.active || window.confirm("重新生成上传密钥会立即使旧密钥失效。确定生成吗？")) {
+                        void handleIssueToken(activePool.id);
+                      }
+                    }}
+                  >
+                    {activePool.myToken.active ? "重新生成上传密钥" : "生成上传密钥"}
+                  </button>
+                  {activePool.myToken.expiresAt && (
+                    <button type="button" className="button small danger" disabled={busy} onClick={() => void handleRevokeToken(activePool.id)}>
+                      撤销密钥
+                    </button>
+                  )}
+                </div>
+
+                {issuedToken?.poolId === activePool.id && (
+                  <div className="field">
+                    <label htmlFor="shared-quota-token">一次性显示密钥，请复制到客户端配对提示</label>
+                    <input
+                      id="shared-quota-token"
+                      readOnly
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={issuedToken.token}
+                      onFocus={(event) => event.target.select()}
+                    />
+                    <div className="detail-actions">
+                      <button type="button" className="button small" onClick={() => void copyText(issuedToken.token, "上传密钥已复制。")}>
+                        复制密钥
+                      </button>
+                      <button type="button" className="button small" onClick={() => setIssuedToken(null)}>
+                        隐藏
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activePool.myToken.devices.length > 0 && (
+                  <div>
+                    <p className="secondary-text" style={{ marginBottom: 4 }}>已上报设备：</p>
+                    <div className={styles.pillRow}>
+                      {activePool.myToken.devices.map((dev) => (
+                        <span className="tag" key={dev.deviceId}>
+                          {dev.deviceId} · {fmtRelativeSync(dev.lastUpdatedAt, nowMs)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className={styles.setupBox}>
+                <h3>2. 客户端配对与定时同步</h3>
+                <div className="field">
+                  <label htmlFor="shared-quota-url">客户端访问的 Workbench 地址（备案前填 SSH 隧道，备案后换 HTTPS 域名）</label>
+                  <input
+                    id="shared-quota-url"
+                    type="url"
+                    spellCheck={false}
+                    value={setupUrl}
+                    onChange={(event) => setSetupAddress(event.target.value)}
+                    placeholder="http://127.0.0.1:13100 或 https://aiw.example.com"
+                  />
+                </div>
+                {!validOrigin && <p className="secondary-text">请输入 HTTPS 根地址或本机 127.0.0.1 / localhost 隧道地址。</p>}
+
+                {validOrigin && (
+                  <>
+                    <div className="field">
+                      <label htmlFor="win-setup-cmd">Windows（解压后在目录内运行，支持自动注册每 10 分钟定时任务）</label>
+                      <textarea id="win-setup-cmd" className="connector-command" rows={2} readOnly value={windowsSetupCmd} onFocus={(e) => e.currentTarget.select()} />
+                      <div className="detail-actions">
+                        <button type="button" className="button small" onClick={() => void copyText(windowsSetupCmd, "Windows 配对命令已复制。")}>
+                          复制 Windows 命令
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="unix-setup-cmd">Linux / macOS（配对后可运行 <code>./sync.sh install-timer</code> 注册 systemd 定时任务）</label>
+                      <textarea id="unix-setup-cmd" className="connector-command" rows={2} readOnly value={unixSetupCmd} onFocus={(e) => e.currentTarget.select()} />
+                      <div className="detail-actions">
+                        <button type="button" className="button small" onClick={() => void copyText(unixSetupCmd, "Linux/macOS 配对命令已复制。")}>
+                          复制终端命令
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <details className="connector-tunnel">
+                  <summary>备案前通过 SSH 隧道连接 / 备案后无缝切公网域名</summary>
+                  <p className="secondary-text" style={{ marginTop: 6 }}>
+                    断网或隧道未开时，定时同步会静默跳过；连通后自动补传最近 8 天的 15 分钟桶并回算比例。后续域名备案完成后，只需执行 <code>set-url https://你的域名</code> 即可切换，无需重配密钥。
+                  </p>
+                  <div className="field" style={{ marginTop: 8 }}>
+                    <label htmlFor="sq-ssh-target">SSH 登录目标（如 ubuntu@your-server）</label>
+                    <input
+                      id="sq-ssh-target"
+                      value={sshTarget}
+                      onChange={(event) => setSshTarget(event.target.value)}
+                      placeholder="ubuntu@server.example.com"
+                      autoComplete="off"
+                    />
+                  </div>
+                  {windowsTunnelCmd && (
+                    <div className="detail-actions" style={{ marginTop: 8 }}>
+                      <button
+                        type="button"
+                        className="button small"
+                        onClick={() => {
+                          setSetupAddress("http://127.0.0.1:13100");
+                          void copyText(windowsTunnelCmd, "Windows SSH 隧道命令已复制，地址已设为 http://127.0.0.1:13100。");
+                        }}
+                      >
+                        复制 Windows 隧道命令
+                      </button>
+                    </div>
+                  )}
+                </details>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {createOpen && (
+        <Modal title="新建共享额度池" onClose={() => setCreateOpen(false)}>
+          <form className="form" onSubmit={(e) => void handleCreatePool(e)}>
+            <div className="field">
+              <label htmlFor="pool-name">共享池名称</label>
+              <input
+                id="pool-name"
+                required
+                maxLength={48}
+                value={newPoolName}
+                onChange={(e) => setNewPoolName(e.target.value)}
+                placeholder="例如：Gemini 共享套餐"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="pool-rate">参考汇率（USD → CNY）</label>
+              <input
+                id="pool-rate"
+                type="number"
+                step="0.01"
+                min="3"
+                max="15"
+                value={newPoolRate}
+                onChange={(e) => setNewPoolRate(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label>选择共同使用的工作台成员（创建后仍可随时增删）</label>
+              {otherWorkspaceUsers.length === 0 ? (
+                <p className="secondary-text">当前工作台只有你一位用户。后续在服务器用 <code>npm run user -- add &lt;用户名&gt;</code> 开通成员账号后，点「管理成员」加入即可。</p>
+              ) : (
+                <div className={styles.memberPicker}>
+                  {otherWorkspaceUsers.map((user) => {
+                    const checked = newPoolMembers.includes(user.id);
+                    return (
+                      <label className="check-label" key={user.id}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setNewPoolMembers((prev) =>
+                              e.target.checked ? [...prev, user.id] : prev.filter((id) => id !== user.id),
+                            );
+                          }}
+                        />
+                        {user.label}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="form-actions">
+              <button type="button" className="button" onClick={() => setCreateOpen(false)}>取消</button>
+              <button type="submit" className="button primary" disabled={busy || !newPoolName.trim()}>创建共享池</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {membersOpen && activePool && (
+        <Modal title={`管理成员 · ${activePool.name}`} onClose={() => setMembersOpen(false)}>
+          <div className="form">
+            <ul className={styles.memberManageList} role="list">
+              {activePool.members.map((member) => (
+                <li key={member.userId}>
+                  <div>
+                    <strong>{member.label}{member.userId === state.data.currentUserId ? "（你）" : ""}</strong>
+                    <span className="secondary-text"> · {member.role === "owner" ? "管理员" : "成员"}</span>
+                  </div>
+                  {member.role !== "owner" && (
+                    <button
+                      type="button"
+                      className="button small danger"
+                      disabled={busy}
+                      onClick={() => void handleRemoveMember(member.userId, member.label)}
+                    >
+                      移出
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+
+            {addableMembers.length > 0 ? (
+              <form className="form-row" style={{ alignItems: "end" }} onSubmit={(e) => void handleAddMember(e)}>
+                <div className="field">
+                  <label htmlFor="add-member-select">添加工作台成员</label>
+                  <select
+                    id="add-member-select"
+                    value={addMemberUserId}
+                    onChange={(e) => setAddMemberUserId(e.target.value)}
+                  >
+                    <option value="">请选择成员…</option>
+                    {addableMembers.map((u) => (
+                      <option key={u.id} value={u.id}>{u.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <button type="submit" className="button primary" disabled={busy || !addMemberUserId}>加入共享池</button>
+              </form>
+            ) : (
+              <p className="secondary-text">所有工作台用户都已加入该共享池。如需新增成员，请在服务器运行 <code>npm run user -- add &lt;用户名&gt;</code>。</p>
+            )}
+
+            <div className="form-actions">
+              <button type="button" className="button" onClick={() => setMembersOpen(false)}>完成</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {manualTarget && (
+        <Modal
+          title={`校准总池额度 · ${modelPoolLabels[manualTarget.modelPool]} · ${windowKindLabels[manualTarget.windowKind]}`}
+          onClose={() => setManualTarget(null)}
+        >
+          <form className="form" onSubmit={(e) => void handleManualQuota(e)}>
+            <p className="secondary-text">
+              <SlidersHorizontal size={14} style={{ verticalAlign: "-2px", marginRight: 4 }} aria-hidden="true" />
+              当 CLI 状态栏或桌面端尚未推送总池百分比时，可手动填入当前官方页面看到的剩余百分比和重置时间。
+            </p>
+            <div className="form-row">
+              <div className="field">
+                <label htmlFor="manual-rem">当前剩余百分比（0–100%）</label>
+                <input
+                  id="manual-rem"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="100"
+                  required
+                  value={manualRemaining}
+                  onChange={(e) => setManualRemaining(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="manual-reset">下次重置时间（本地时间）</label>
+                <input
+                  id="manual-reset"
+                  type="datetime-local"
+                  required
+                  value={manualResetLocal}
+                  onChange={(e) => setManualResetLocal(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="form-actions">
+              <button type="button" className="button" onClick={() => setManualTarget(null)}>取消</button>
+              <button type="submit" className="button primary" disabled={busy}>保存并重算</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </>
+  );
+}

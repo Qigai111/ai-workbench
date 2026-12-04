@@ -558,7 +558,7 @@ async function main() {
       token = await readHiddenToken("请粘贴在 AI Workbench 网页端生成的上传密钥 (不会回显): ");
     }
     if (!TOKEN_RE.test(token)) {
-      throw new Error("上传密钥格式无效，应以 aiw_sq_ 开头（请从「团队空间 → 共享额度」重新复制）");
+      throw new Error("上传密钥格式无效，应以 aiw_sq_ 开头（请从「账户与用量 → 共享额度」重新复制）");
     }
     const config = {
       version: 1,
