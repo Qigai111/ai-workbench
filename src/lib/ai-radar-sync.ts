@@ -1,0 +1,206 @@
+import {
+  ensureBaselineSubscriptionPrices,
+  mergePriceAiOffers,
+  recordRadarSyncResult,
+  replaceLeaderboardCategory,
+  upsertModelReleases,
+} from "@/db/ai-radar";
+import {
+  LEADERBOARD_CATEGORIES,
+  PRICEAI_HOME_URL,
+  type LeaderboardCategory,
+  type RadarSyncKey,
+} from "@/lib/ai-radar";
+import { AntiBotGateError, fetchPublicUrl, type PublicFetchResult } from "@/lib/ai-radar-fetch";
+import {
+  parseArenaLeaderboardJson,
+  parseOpenRouterModelsJson,
+  parsePriceAiPayload,
+} from "@/lib/ai-radar-parsers";
+
+export type RadarFetcher = (
+  url: string,
+  options?: { accept?: string; timeoutMs?: number },
+) => Promise<PublicFetchResult>;
+
+export interface RadarSyncSummary {
+  leaderboard?: { ok: boolean; count: number; error?: string };
+  releases?: { ok: boolean; count: number; newlyAdded: number; error?: string };
+  priceai?: { ok: boolean; count: number; error?: string };
+}
+
+const ARENA_API_BASE = "https://api.wulong.dev/arena-ai-leaderboards/v1/leaderboard";
+const ARENA_CDN_LATEST = "https://cdn.jsdelivr.net/gh/oolong-tea-2026/arena-ai-leaderboards@main/data/latest.json";
+const ARENA_CDN_DATA = "https://cdn.jsdelivr.net/gh/oolong-tea-2026/arena-ai-leaderboards@main/data";
+const ARENA_RAW_LATEST = "https://raw.githubusercontent.com/oolong-tea-2026/arena-ai-leaderboards/main/data/latest.json";
+const ARENA_RAW_DATA = "https://raw.githubusercontent.com/oolong-tea-2026/arena-ai-leaderboards/main/data";
+const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
+
+function extractLatestDate(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const candidates = [obj.date, obj.latest_date, obj.latestDate, obj.updated_at, obj.fetched_at];
+  for (const val of candidates) {
+    if (typeof val === "string") {
+      const m = val.match(/\d{4}-\d{2}-\d{2}/);
+      if (m) return m[0];
+    }
+  }
+  return null;
+}
+
+async function fetchArenaCategory(
+  category: LeaderboardCategory,
+  fetcher: RadarFetcher,
+  cachedDates: { cdn?: string | null; raw?: string | null },
+) {
+  const errors: string[] = [];
+
+  // 1. Primary public JSON API (wulong.dev mirror of LMArena)
+  try {
+    const res = await fetcher(`${ARENA_API_BASE}?name=${category}`, { accept: "application/json" });
+    const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, "LMArena (Arena AI)");
+    if (parsed.length > 0) return parsed;
+    errors.push("wulong API 返回空榜单");
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : "wulong API 请求失败");
+  }
+
+  // 2. Fallback: jsDelivr CDN (reliable from mainland China)
+  try {
+    if (cachedDates.cdn === undefined) {
+      const latestRes = await fetcher(ARENA_CDN_LATEST, { accept: "application/json" });
+      cachedDates.cdn = extractLatestDate(JSON.parse(latestRes.body));
+    }
+    if (cachedDates.cdn) {
+      const res = await fetcher(`${ARENA_CDN_DATA}/${cachedDates.cdn}/${category}.json`, { accept: "application/json" });
+      const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, "LMArena (jsDelivr 镜像)");
+      if (parsed.length > 0) return parsed;
+    }
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : "jsDelivr 镜像请求失败");
+  }
+
+  // 3. Fallback: GitHub Raw
+  try {
+    if (cachedDates.raw === undefined) {
+      const latestRes = await fetcher(ARENA_RAW_LATEST, { accept: "application/json" });
+      cachedDates.raw = extractLatestDate(JSON.parse(latestRes.body));
+    }
+    if (cachedDates.raw) {
+      const res = await fetcher(`${ARENA_RAW_DATA}/${cachedDates.raw}/${category}.json`, { accept: "application/json" });
+      const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, "LMArena (GitHub 镜像)");
+      if (parsed.length > 0) return parsed;
+    }
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : "GitHub 镜像请求失败");
+  }
+
+  throw new Error(errors[0] || "无法拉取榜单数据");
+}
+
+async function syncLeaderboards(fetcher: RadarFetcher): Promise<{ ok: boolean; count: number; error?: string }> {
+  const cachedDates: { cdn?: string | null; raw?: string | null } = {};
+  let totalSaved = 0;
+  let lastError = "";
+
+  for (const cat of LEADERBOARD_CATEGORIES) {
+    try {
+      const rows = await fetchArenaCategory(cat, fetcher, cachedDates);
+      totalSaved += replaceLeaderboardCategory(cat, rows);
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : "榜单拉取失败";
+    }
+  }
+
+  if (totalSaved > 0) {
+    recordRadarSyncResult("leaderboard", { ok: true, itemCount: totalSaved });
+    return { ok: true, count: totalSaved };
+  }
+  const msg = lastError || "未能获取榜单数据";
+  recordRadarSyncResult("leaderboard", { ok: false, error: msg });
+  return { ok: false, count: 0, error: msg };
+}
+
+async function syncReleases(fetcher: RadarFetcher): Promise<{ ok: boolean; count: number; newlyAdded: number; error?: string }> {
+  try {
+    const res = await fetcher(OPENROUTER_MODELS_URL, { accept: "application/json" });
+    const parsed = parseOpenRouterModelsJson(JSON.parse(res.body));
+    if (!parsed.length) {
+      throw new Error("OpenRouter 模型列表解析为空");
+    }
+    const { total, newlyAdded } = upsertModelReleases(parsed);
+    recordRadarSyncResult("releases", { ok: true, itemCount: total });
+    return { ok: true, count: total, newlyAdded };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "拉取新模型目录失败";
+    recordRadarSyncResult("releases", { ok: false, error: msg });
+    return { ok: false, count: 0, newlyAdded: 0, error: msg };
+  }
+}
+
+async function syncPriceAi(fetcher: RadarFetcher): Promise<{ ok: boolean; count: number; error?: string }> {
+  ensureBaselineSubscriptionPrices();
+  const customUrl = process.env.AIW_PRICEAI_JSON_URL?.trim();
+  const candidates = [
+    ...(customUrl ? [customUrl] : []),
+    `${PRICEAI_HOME_URL}/api/explorer`,
+    `${PRICEAI_HOME_URL}/official`,
+    PRICEAI_HOME_URL,
+  ];
+
+  let lastError = "";
+  for (const url of candidates) {
+    try {
+      const res = await fetcher(url, { accept: "application/json, text/html;q=0.9, */*;q=0.1" });
+      const offers = parsePriceAiPayload(res.body, res.contentType, PRICEAI_HOME_URL);
+      if (offers.length > 0) {
+        const count = mergePriceAiOffers(offers);
+        recordRadarSyncResult("priceai", { ok: true, itemCount: count });
+        return { ok: true, count };
+      }
+      lastError = "页面已连通，但未解析到结构化报价字段（已保留官方正价基准）";
+    } catch (error) {
+      if (error instanceof AntiBotGateError) {
+        lastError = error.message;
+        break;
+      }
+      lastError = error instanceof Error ? error.message : "PriceAI 请求失败";
+    }
+  }
+
+  recordRadarSyncResult("priceai", { ok: false, error: lastError || "暂未拉取到 PriceAI 实时报价" });
+  return { ok: false, count: 0, error: lastError || "暂未拉取到 PriceAI 实时报价" };
+}
+
+let inFlightSync: Promise<RadarSyncSummary> | null = null;
+
+export async function syncAiRadar(
+  scope: "all" | RadarSyncKey = "all",
+  deps?: { fetcher?: RadarFetcher },
+): Promise<RadarSyncSummary> {
+  const fetcher = deps?.fetcher ?? fetchPublicUrl;
+
+  const run = async (): Promise<RadarSyncSummary> => {
+    const summary: RadarSyncSummary = {};
+    if (scope === "all" || scope === "releases") {
+      summary.releases = await syncReleases(fetcher);
+    }
+    if (scope === "all" || scope === "leaderboard") {
+      summary.leaderboard = await syncLeaderboards(fetcher);
+    }
+    if (scope === "all" || scope === "priceai") {
+      summary.priceai = await syncPriceAi(fetcher);
+    }
+    return summary;
+  };
+
+  if (deps?.fetcher) {
+    return run();
+  }
+  if (inFlightSync) return inFlightSync;
+  inFlightSync = run().finally(() => {
+    inFlightSync = null;
+  });
+  return inFlightSync;
+}

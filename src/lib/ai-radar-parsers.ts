@@ -1,0 +1,484 @@
+import {
+  normalizeModelMatchKey,
+  OFFICIAL_SUBSCRIPTION_BASELINE,
+  PRICEAI_HOME_URL,
+  type LeaderboardCategory,
+  type PricingCategory,
+} from "@/lib/ai-radar";
+
+export interface ParsedLeaderboardRow {
+  modelKey: string;
+  modelName: string;
+  vendor: string;
+  license: string;
+  rank: number;
+  score: number | null;
+  ci: number | null;
+  votes: number | null;
+  sourceName: string;
+  fetchedAt: string;
+}
+
+export interface ParsedModelRelease {
+  modelId: string;
+  name: string;
+  vendor: string;
+  releasedAt: string;
+  contextLength: number | null;
+  promptPricePerM: number | null;
+  completionPricePerM: number | null;
+  modalities: string;
+  description: string;
+  sourceUrl: string;
+}
+
+export interface ParsedPriceAiOffer {
+  slug: string;
+  service: string;
+  planName: string;
+  category: PricingCategory;
+  officialPriceUsd?: number | null;
+  officialPriceCny?: number | null;
+  channelLowCny: number | null;
+  channelNote: string;
+  stockStatus: string;
+  sourceName: string;
+  sourceUrl: string;
+}
+
+const VENDOR_MAP: Record<string, string> = {
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  google: "Google",
+  deepseek: "DeepSeek",
+  "z-ai": "Zhipu GLM",
+  zhipu: "Zhipu GLM",
+  qwen: "Qwen",
+  alibaba: "Alibaba",
+  moonshotai: "Moonshot",
+  moonshot: "Moonshot",
+  "x-ai": "xAI",
+  xai: "xAI",
+  "meta-llama": "Meta",
+  meta: "Meta",
+  mistralai: "Mistral",
+  mistral: "Mistral",
+  minimax: "MiniMax",
+  tencent: "Tencent",
+  baidu: "Baidu",
+  stepfun: "StepFun",
+  bytedance: "ByteDance",
+  "bytedance-seed": "ByteDance",
+  xiaomi: "Xiaomi",
+  nvidia: "NVIDIA",
+  cohere: "Cohere",
+  perplexity: "Perplexity",
+  amazon: "Amazon",
+  microsoft: "Microsoft",
+  "01-ai": "01.AI",
+};
+
+export function inferVendorName(rawVendor: string | null | undefined, modelIdentifier: string): string {
+  const clean = String(rawVendor ?? "").trim();
+  if (clean) {
+    const mapped = VENDOR_MAP[clean.toLowerCase()];
+    return mapped ?? clean;
+  }
+  const lower = modelIdentifier.toLowerCase();
+  const slashPrefix = lower.includes("/") ? lower.split("/", 1)[0] : "";
+  if (slashPrefix && VENDOR_MAP[slashPrefix]) return VENDOR_MAP[slashPrefix];
+  if (/(^|[-_/])(gpt|o1|o3|o4|chatgpt)/.test(lower)) return "OpenAI";
+  if (/claude/.test(lower)) return "Anthropic";
+  if (/gemini|gemma|veo|imagen/.test(lower)) return "Google";
+  if (/deepseek/.test(lower)) return "DeepSeek";
+  if (/glm/.test(lower)) return "Zhipu GLM";
+  if (/qwen|qwq/.test(lower)) return "Qwen";
+  if (/grok/.test(lower)) return "xAI";
+  if (/kimi/.test(lower)) return "Moonshot";
+  if (/llama/.test(lower)) return "Meta";
+  if (/mistral|codestral|pixtral|devstral/.test(lower)) return "Mistral";
+  if (/minimax/.test(lower)) return "MiniMax";
+  if (/hunyuan|hy\d/.test(lower)) return "Tencent";
+  if (/doubao|seed/.test(lower)) return "ByteDance";
+  if (/ernie/.test(lower)) return "Baidu";
+  if (/step-/.test(lower)) return "StepFun";
+  return "";
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const num = Number(value.trim());
+    if (Number.isFinite(num)) return num;
+  }
+  return null;
+}
+
+export function parseArenaLeaderboardJson(
+  raw: unknown,
+  _category: LeaderboardCategory,
+  sourceName: string,
+  fallbackFetchedAt = new Date().toISOString(),
+): ParsedLeaderboardRow[] {
+  let list: unknown[] = [];
+  let fetchedAt = fallbackFetchedAt;
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.models)) list = obj.models;
+    else if (Array.isArray(obj.data)) list = obj.data;
+    else if (Array.isArray(obj.entries)) list = obj.entries;
+    const meta = obj.meta && typeof obj.meta === "object" ? (obj.meta as Record<string, unknown>) : null;
+    const rawTs = typeof meta?.fetched_at === "string"
+      ? meta.fetched_at
+      : typeof obj.fetched_at === "string"
+        ? obj.fetched_at
+        : typeof obj.updated_at === "string"
+          ? obj.updated_at
+          : "";
+    if (rawTs && Number.isFinite(Date.parse(rawTs))) {
+      fetchedAt = new Date(Date.parse(rawTs)).toISOString();
+    }
+  }
+
+  const seen = new Set<string>();
+  const rows: ParsedLeaderboardRow[] = [];
+
+  for (let i = 0; i < list.length && rows.length < 60; i += 1) {
+    const item = list[i];
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const modelName = String(rec.model ?? rec.name ?? rec.model_name ?? "").trim();
+    if (!modelName) continue;
+    const modelKey = normalizeModelMatchKey(modelName) || modelName.toLowerCase();
+    if (seen.has(modelKey)) continue;
+    seen.add(modelKey);
+
+    const rankVal = toFiniteNumber(rec.rank);
+    const scoreVal = toFiniteNumber(rec.score ?? rec.elo_rating ?? rec.elo ?? rec.rating);
+    const ciVal = toFiniteNumber(rec.ci ?? rec.ci_95 ?? rec.confidence_interval);
+    const votesVal = toFiniteNumber(rec.votes);
+    const rawLicense = String(rec.license ?? "").trim().toLowerCase();
+    const license = rawLicense.includes("open") || rawLicense.includes("apache") || rawLicense.includes("mit")
+      ? "open"
+      : rawLicense
+        ? "proprietary"
+        : "";
+
+    rows.push({
+      modelKey,
+      modelName: modelName.slice(0, 120),
+      vendor: inferVendorName(String(rec.vendor ?? rec.organization ?? rec.provider ?? ""), modelName),
+      license,
+      rank: rankVal && rankVal >= 1 ? Math.round(rankVal) : rows.length + 1,
+      score: scoreVal !== null ? Math.round(scoreVal * 10) / 10 : null,
+      ci: ciVal !== null ? Math.round(Math.abs(ciVal) * 10) / 10 : null,
+      votes: votesVal !== null && votesVal >= 0 ? Math.round(votesVal) : null,
+      sourceName,
+      fetchedAt,
+    });
+  }
+
+  return rows.sort((a, b) => a.rank - b.rank || (b.score ?? 0) - (a.score ?? 0));
+}
+
+function parsePerMillionPrice(raw: unknown): number | null {
+  const perToken = toFiniteNumber(raw);
+  if (perToken === null || perToken < 0) return null;
+  const perM = perToken * 1_000_000;
+  if (!Number.isFinite(perM) || perM > 10_000) return null;
+  return Math.round(perM * 1000) / 1000;
+}
+
+function formatModalities(arch: Record<string, unknown> | null): string {
+  const tags = new Set<string>();
+  const inputs = Array.isArray(arch?.input_modalities) ? arch.input_modalities : [];
+  for (const mod of inputs) {
+    const s = String(mod).toLowerCase();
+    if (s === "text") tags.add("文本");
+    else if (s === "image") tags.add("识图");
+    else if (s === "audio") tags.add("音频");
+    else if (s === "video") tags.add("视频");
+    else if (s === "file") tags.add("文档");
+  }
+  if (!tags.size && typeof arch?.modality === "string") {
+    const m = arch.modality.toLowerCase();
+    if (m.includes("text")) tags.add("文本");
+    if (m.includes("image")) tags.add("识图");
+    if (m.includes("audio")) tags.add("音频");
+  }
+  return [...tags].join(" / ") || "文本";
+}
+
+export function parseOpenRouterModelsJson(raw: unknown): ParsedModelRelease[] {
+  if (!raw || typeof raw !== "object") return [];
+  const data = (raw as { data?: unknown }).data;
+  if (!Array.isArray(data)) return [];
+
+  const out: ParsedModelRelease[] = [];
+  const seen = new Set<string>();
+
+  for (const item of data) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const modelId = String(rec.id ?? "").trim();
+    if (!modelId || !modelId.includes("/") || seen.has(modelId)) continue;
+    if (modelId.startsWith("openrouter/") || /:(nitro|floor|extended|online)$/i.test(modelId)) continue;
+
+    const createdSec = toFiniteNumber(rec.created);
+    if (!createdSec || createdSec < 1_600_000_000) continue;
+    const releasedMs = createdSec > 1e12 ? createdSec : createdSec * 1000;
+    const releasedAt = new Date(releasedMs).toISOString();
+
+    const rawName = String(rec.name ?? modelId).trim();
+    const cleanedName = rawName.includes(": ") ? rawName.split(": ").slice(1).join(": ").trim() : rawName;
+    const pricing = rec.pricing && typeof rec.pricing === "object" ? (rec.pricing as Record<string, unknown>) : null;
+    const arch = rec.architecture && typeof rec.architecture === "object" ? (rec.architecture as Record<string, unknown>) : null;
+    const ctx = toFiniteNumber(rec.context_length);
+
+    seen.add(modelId);
+    out.push({
+      modelId: modelId.slice(0, 140),
+      name: (cleanedName || modelId).slice(0, 120),
+      vendor: inferVendorName("", modelId),
+      releasedAt,
+      contextLength: ctx && ctx > 0 ? Math.round(ctx) : null,
+      promptPricePerM: parsePerMillionPrice(pricing?.prompt),
+      completionPricePerM: parsePerMillionPrice(pricing?.completion),
+      modalities: formatModalities(arch),
+      description: String(rec.description ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
+      sourceUrl: `https://openrouter.ai/${modelId}`,
+    });
+  }
+
+  return out
+    .sort((a, b) => Date.parse(b.releasedAt) - Date.parse(a.releasedAt) || a.modelId.localeCompare(b.modelId))
+    .slice(0, 180);
+}
+
+interface PlanMatcher {
+  slug: string;
+  service: string;
+  planName: string;
+  category: PricingCategory;
+  pattern: RegExp;
+}
+
+const PLAN_MATCHERS: readonly PlanMatcher[] = [
+  { slug: "chatgpt_pro", service: "ChatGPT", planName: "Pro 旗舰版", category: "chat", pattern: /chatgpt\s*pro|gpt[\s-]*pro/i },
+  { slug: "chatgpt_team", service: "ChatGPT", planName: "Team / Business 席位", category: "chat", pattern: /chatgpt\s*(team|business)|gpt[\s-]*team/i },
+  { slug: "chatgpt_plus", service: "ChatGPT", planName: "Plus 个人版", category: "chat", pattern: /chatgpt\s*(plus|会员|成品|代充|独享|共享)|openai\s*plus/i },
+  { slug: "claude_max", service: "Claude", planName: "Max 5x / 20x 档", category: "coding", pattern: /claude\s*max/i },
+  { slug: "claude_pro", service: "Claude", planName: "Pro 个人版", category: "coding", pattern: /claude\s*(pro|code|会员|成品|代充)/i },
+  { slug: "gemini_ultra", service: "Gemini", planName: "Google AI Ultra", category: "multimodal", pattern: /gemini\s*ultra|google\s*ai\s*ultra/i },
+  { slug: "gemini_pro", service: "Gemini", planName: "Google AI Pro（含 2TB 云盘）", category: "multimodal", pattern: /gemini\s*(pro|advanced|one|会员|代充|车位|成品)|google\s*(one|ai\s*pro)/i },
+  { slug: "cursor_pro", service: "Cursor", planName: "Pro 个人版", category: "coding", pattern: /cursor\s*(pro|会员|账号|代充|独享)/i },
+  { slug: "windsurf_pro", service: "Windsurf", planName: "Pro 个人版", category: "coding", pattern: /windsurf/i },
+  { slug: "github_copilot_pro", service: "GitHub Copilot", planName: "Pro 个人版", category: "coding", pattern: /copilot/i },
+  { slug: "grok_super", service: "Grok", planName: "SuperGrok / X Premium+", category: "chat", pattern: /super\s*grok|grok/i },
+  { slug: "perplexity_pro", service: "Perplexity", planName: "Pro 会员", category: "search", pattern: /perplexity/i },
+  { slug: "glm_coding_plan", service: "智谱 GLM", planName: "GLM Coding Plan（包月套餐）", category: "coding", pattern: /glm\s*coding|智谱/i },
+  { slug: "trae_pro", service: "TRAE", planName: "个人版 / Pro", category: "coding", pattern: /\btrae\b/i },
+];
+
+const baselineBySlug = new Map(OFFICIAL_SUBSCRIPTION_BASELINE.map((item) => [item.slug, item]));
+
+function matchPlan(text: string): PlanMatcher | null {
+  for (const matcher of PLAN_MATCHERS) {
+    if (matcher.pattern.test(text)) return matcher;
+  }
+  return null;
+}
+
+function safeHttpLink(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  try {
+    const u = new URL(raw.trim(), PRICEAI_HOME_URL);
+    if (u.protocol === "http:" || u.protocol === "https:") return u.toString();
+  } catch {
+    // Ignore invalid links.
+  }
+  return fallback;
+}
+
+function extractCnyPrice(rec: Record<string, unknown>): number | null {
+  const directKeys = ["price_cny", "priceCny", "lowest_price_cny", "min_price_cny", "cny_price", "cnyPrice"];
+  for (const key of directKeys) {
+    const num = toFiniteNumber(rec[key]);
+    if (num !== null && num >= 1 && num <= 20_000) return Math.round(num * 100) / 100;
+  }
+  const currency = String(rec.currency ?? "").toUpperCase();
+  const genericKeys = ["min_price", "minPrice", "lowest_price", "lowestPrice", "price", "sale_price"];
+  for (const key of genericKeys) {
+    const num = toFiniteNumber(rec[key]);
+    if (num !== null && num >= 1 && num <= 20_000) {
+      if (!currency || currency === "CNY" || currency === "RMB" || currency === "¥") {
+        return Math.round(num * 100) / 100;
+      }
+      if (currency === "USD") {
+        return Math.round(num * 7.2 * 100) / 100;
+      }
+    }
+  }
+  return null;
+}
+
+function collectOfferObjects(node: unknown, out: Map<string, ParsedPriceAiOffer>, fallbackUrl: string, depth = 0): void {
+  if (!node || depth > 8) return;
+  if (Array.isArray(node)) {
+    for (const child of node.slice(0, 500)) {
+      collectOfferObjects(child, out, fallbackUrl, depth + 1);
+    }
+    return;
+  }
+  if (typeof node !== "object") return;
+  const rec = node as Record<string, unknown>;
+
+  const titleCandidate = [rec.title, rec.name, rec.product_name, rec.productName, rec.service, rec.plan, rec.plan_name, rec.normalized_model]
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .join(" ");
+
+  if (titleCandidate) {
+    const matched = matchPlan(titleCandidate);
+    const cny = extractCnyPrice(rec);
+    const stockRaw = String(rec.stock_status ?? rec.stockStatus ?? rec.status ?? "").toLowerCase();
+    const outOfStock = stockRaw === "out_of_stock" || stockRaw === "sold_out" || rec.in_stock === false || rec.stock === 0;
+    if (matched && cny !== null && !outOfStock) {
+      const existing = out.get(matched.slug);
+      if (!existing || existing.channelLowCny === null || cny < existing.channelLowCny) {
+        const shop = String(rec.shop_name ?? rec.shopName ?? rec.channel ?? rec.vendor ?? "").trim();
+        const delivery = String(rec.delivery_type ?? rec.deliveryType ?? rec.type ?? "").trim();
+        const noteParts = [
+          `PriceAI 有货参考底价 ¥${cny}`,
+          delivery ? `形态：${delivery.slice(0, 24)}` : "",
+          shop ? `来源：${shop.slice(0, 28)}` : "",
+        ].filter(Boolean);
+        const baseline = baselineBySlug.get(matched.slug);
+        out.set(matched.slug, {
+          slug: matched.slug,
+          service: baseline?.service ?? matched.service,
+          planName: baseline?.planName ?? matched.planName,
+          category: baseline?.category ?? matched.category,
+          officialPriceUsd: baseline?.officialPriceUsd ?? null,
+          officialPriceCny: baseline?.officialPriceCny ?? null,
+          channelLowCny: cny,
+          channelNote: noteParts.join(" · "),
+          stockStatus: "有货",
+          sourceName: "PriceAI 实时同步",
+          sourceUrl: safeHttpLink(rec.source_url ?? rec.sourceUrl ?? rec.url ?? rec.buy_url, fallbackUrl),
+        });
+      }
+    }
+  }
+
+  for (const value of Object.values(rec)) {
+    if (value && typeof value === "object") {
+      collectOfferObjects(value, out, fallbackUrl, depth + 1);
+    }
+  }
+}
+
+function tryExtractEmbeddedJsonFromHtml(html: string): unknown[] {
+  const blobs: unknown[] = [];
+
+  // 1. Standard Next.js __NEXT_DATA__ script tag
+  const nextDataMatch = html.match(/<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (nextDataMatch?.[1]) {
+    try {
+      blobs.push(JSON.parse(nextDataMatch[1]));
+    } catch {
+      // Ignore invalid JSON.
+    }
+  }
+
+  // 2. Next.js App Router RSC payload chunks: self.__next_f.push([1,"..."])
+  const rscRegex = /self\.__next_f\.push\(\[\d+\s*,\s*"((?:\\.|[^"\\])*)"\]\)/g;
+  let match: RegExpExecArray | null;
+  let combinedRsc = "";
+  while ((match = rscRegex.exec(html)) !== null) {
+    try {
+      const decoded = JSON.parse(`"${match[1]}"`) as string;
+      combinedRsc += `${decoded}\n`;
+    } catch {
+      // Ignore malformed chunk.
+    }
+    if (combinedRsc.length > 1_500_000) break;
+  }
+
+  // Extract JSON objects/arrays that look like product/price records inside decoded RSC text.
+  if (combinedRsc) {
+    const jsonCandidateRe = /\{[^{}]{10,800}?"(?:price_cny|priceCny|min_price|lowest_price|price)"\s*:\s*[\d."]+[^}]{0,600}?\}/g;
+    let jm: RegExpExecArray | null;
+    while ((jm = jsonCandidateRe.exec(combinedRsc)) !== null) {
+      try {
+        blobs.push(JSON.parse(jm[0]));
+      } catch {
+        // Ignore partial chunk.
+      }
+      if (blobs.length >= 250) break;
+    }
+  }
+
+  return blobs;
+}
+
+export function parsePriceAiPayload(
+  rawBody: string,
+  contentType: string,
+  sourceUrl = PRICEAI_HOME_URL,
+): ParsedPriceAiOffer[] {
+  const offers = new Map<string, ParsedPriceAiOffer>();
+  const trimmed = rawBody.trim();
+  if (!trimmed) return [];
+
+  if (contentType.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      collectOfferObjects(parsed, offers, sourceUrl);
+    } catch {
+      // Fall through to HTML parsing if not pure JSON.
+    }
+  }
+
+  if (offers.size === 0 && /<html|<script|<body|<div/i.test(trimmed)) {
+    const blobs = tryExtractEmbeddedJsonFromHtml(trimmed);
+    for (const blob of blobs) {
+      collectOfferObjects(blob, offers, sourceUrl);
+    }
+  }
+
+  // Gentle text fallback if HTML rendered plain cards like "ChatGPT Plus ... ¥39.9"
+  if (offers.size === 0 && /¥|￥/.test(trimmed)) {
+    const stripped = trimmed
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+    for (const matcher of PLAN_MATCHERS) {
+      const idx = stripped.search(matcher.pattern);
+      if (idx === -1) continue;
+      const snippet = stripped.slice(idx, idx + 180);
+      const priceMatch = snippet.match(/[¥￥]\s*(\d+(?:\.\d{1,2})?)/);
+      if (!priceMatch) continue;
+      const cny = Number(priceMatch[1]);
+      if (!Number.isFinite(cny) || cny < 1 || cny > 20_000) continue;
+      const baseline = baselineBySlug.get(matcher.slug);
+      offers.set(matcher.slug, {
+        slug: matcher.slug,
+        service: baseline?.service ?? matcher.service,
+        planName: baseline?.planName ?? matcher.planName,
+        category: baseline?.category ?? matcher.category,
+        officialPriceUsd: baseline?.officialPriceUsd ?? null,
+        officialPriceCny: baseline?.officialPriceCny ?? null,
+        channelLowCny: cny,
+        channelNote: `PriceAI 页面抓取参考价 ¥${cny}`,
+        stockStatus: "有货",
+        sourceName: "PriceAI 实时同步",
+        sourceUrl,
+      });
+    }
+  }
+
+  return [...offers.values()];
+}

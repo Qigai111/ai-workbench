@@ -1,5 +1,6 @@
 import { closeDb } from "@/db/client";
 import { closeIdentity } from "@/db/identity";
+import { syncAiRadar } from "@/lib/ai-radar-sync";
 import { syncNewsFeeds } from "@/lib/news-sync";
 import { createWorkerLoop } from "@/lib/sync/worker-loop";
 
@@ -8,6 +9,7 @@ let inFlight: Promise<void> | null = null;
 const loop = createWorkerLoop({
   isShuttingDown: () => shuttingDown,
   syncNews: () => syncNewsFeeds(),
+  syncRadar: () => syncAiRadar("all"),
 });
 
 function runTick(): Promise<void> {

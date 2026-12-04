@@ -110,7 +110,7 @@ function saveConfig(configPath, config) {
 
 export function quotaPoolOfModel(modelLabel = "", hasArgonPool = false) {
   const raw = String(modelLabel || "");
-  if (/claude|anthropic|gpt|openai|\b3p\b/i.test(raw)) return "claude";
+  if (/claude|anthropic|gpt|openai|\b3p\b/i.test(raw)) return null;
   if (hasArgonPool && /argon/i.test(raw)) return "argon";
   if (/gemini|orchestrator/i.test(raw)) return "gemini";
   return null;
@@ -119,7 +119,7 @@ export function quotaPoolOfModel(modelLabel = "", hasArgonPool = false) {
 function poolOfQuotaKey(key = "") {
   const kl = String(key || "").toLowerCase();
   if (kl.includes("argon")) return "argon";
-  if (/(claude|anthropic|gpt|openai|\b3p\b)/i.test(kl)) return "claude";
+  if (/(claude|anthropic|gpt|openai|\b3p\b)/i.test(kl)) return null;
   if (kl.includes("gemini")) return "gemini";
   return null;
 }
@@ -253,7 +253,7 @@ export function parseQuotaSnapshotsFromBridge(data, nowMs) {
   const addEntry = (key, raw) => {
     if (!raw || typeof raw !== "object" || raw.disabled === true) return;
     const modelPool = raw.modelPool || poolOfQuotaKey(key);
-    if (!modelPool) return;
+    if (!modelPool || modelPool === "claude") return;
     const remPct = normalizePercentFromEntry(raw);
     if (remPct === null) return;
     let resetMs = null;

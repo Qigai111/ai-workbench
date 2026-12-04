@@ -1,0 +1,243 @@
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readAiRadarPayload } from "@/db/ai-radar";
+import { closeIdentity, setLogin } from "@/db/identity";
+import { AntiBotGateError } from "@/lib/ai-radar-fetch";
+import {
+  parseArenaLeaderboardJson,
+  parseOpenRouterModelsJson,
+  parsePriceAiPayload,
+} from "@/lib/ai-radar-parsers";
+import { syncAiRadar, type RadarFetcher } from "@/lib/ai-radar-sync";
+
+let tempDir = "";
+const prevEnv: Record<string, string | undefined> = {};
+
+beforeEach(async () => {
+  prevEnv.AIW_DATA_DIR = process.env.AIW_DATA_DIR;
+  prevEnv.AIW_MASTER_KEY = process.env.AIW_MASTER_KEY;
+  tempDir = mkdtempSync(join(tmpdir(), "aiw-radar-"));
+  process.env.AIW_DATA_DIR = tempDir;
+  process.env.AIW_MASTER_KEY = randomBytes(32).toString("base64");
+  closeIdentity();
+  await setLogin("owner", "owner-pass-123");
+});
+
+afterEach(() => {
+  closeIdentity();
+  for (const [k, v] of Object.entries(prevEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+});
+
+describe("AI radar parsers", () => {
+  it("parses Arena AI leaderboard JSON and infers vendors & licenses", () => {
+    const parsed = parseArenaLeaderboardJson(
+      {
+        meta: { leaderboard: "text", fetched_at: "2026-12-04T02:00:00Z" },
+        models: [
+          { rank: 1, model: "gemini-4-carbon", vendor: "Google", license: "proprietary", score: 1528, ci: 7, votes: 14200 },
+          { rank: 2, model: "claude-opus-5-5", vendor: "", license: "proprietary", score: 1516, ci: 8, votes: 11800 },
+          { rank: 3, model: "deepseek-v4-pro", vendor: null, license: "MIT Open", score: 1495, ci: 9, votes: 9500 },
+        ],
+      },
+      "text",
+      "LMArena",
+    );
+    expect(parsed).toHaveLength(3);
+    expect(parsed[0]).toMatchObject({ rank: 1, vendor: "Google", score: 1528, license: "proprietary" });
+    expect(parsed[1]).toMatchObject({ rank: 2, vendor: "Anthropic", score: 1516 });
+    expect(parsed[2]).toMatchObject({ rank: 3, vendor: "DeepSeek", license: "open" });
+  });
+
+  it("parses OpenRouter models, converts per-token pricing to per-1M USD, and filters router aliases", () => {
+    const parsed = parseOpenRouterModelsJson({
+      data: [
+        {
+          id: "openrouter/auto",
+          name: "Auto Router",
+          created: 1796300000,
+          context_length: 128000,
+          pricing: { prompt: "0", completion: "0" },
+        },
+        {
+          id: "anthropic/claude-opus-5-5:nitro",
+          name: "Claude Opus 5.5 (Nitro)",
+          created: 1796300000,
+          context_length: 200000,
+          pricing: { prompt: "0.000004", completion: "0.00002" },
+        },
+        {
+          id: "anthropic/claude-opus-5-5",
+          name: "Anthropic: Claude Opus 5.5",
+          created: 1796300000,
+          context_length: 200000,
+          pricing: { prompt: "0.000004", completion: "0.00002" },
+          architecture: { input_modalities: ["text", "image"] },
+          description: "Frontier coding and reasoning model.",
+        },
+        {
+          id: "deepseek/deepseek-v4-flash",
+          name: "DeepSeek: DeepSeek V4 Flash",
+          created: 1796350000,
+          context_length: 131072,
+          pricing: { prompt: "0.00000014", completion: "0.00000028" },
+          architecture: { input_modalities: ["text"] },
+        },
+      ],
+    });
+
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toMatchObject({
+      modelId: "deepseek/deepseek-v4-flash",
+      name: "DeepSeek V4 Flash",
+      vendor: "DeepSeek",
+      promptPricePerM: 0.14,
+      completionPricePerM: 0.28,
+    });
+    expect(parsed[1]).toMatchObject({
+      modelId: "anthropic/claude-opus-5-5",
+      name: "Claude Opus 5.5",
+      vendor: "Anthropic",
+      promptPricePerM: 4,
+      completionPricePerM: 20,
+      modalities: "文本 / 识图",
+    });
+  });
+
+  it("parses PriceAI JSON, Next.js RSC embedded payloads, and HTML fallback while blocking unsafe links and OOS items", () => {
+    const fromJson = parsePriceAiPayload(
+      JSON.stringify({
+        items: [
+          { title: "ChatGPT Plus 正规代充", price_cny: 128, stock_status: "in_stock", shop_name: "A店", source_url: "https://priceai.cc/item/1" },
+          { title: "ChatGPT Plus 拼车共享", price_cny: 39.9, stock_status: "in_stock", shop_name: "B店", source_url: "javascript:alert(1)" },
+          { title: "ChatGPT Plus 特价断货", price_cny: 9.9, stock_status: "out_of_stock", shop_name: "C店" },
+          { title: "Claude Pro 独享成品号", price_cny: 118, stock_status: "in_stock" },
+        ],
+      }),
+      "application/json",
+    );
+
+    const gpt = fromJson.find((o) => o.slug === "chatgpt_plus");
+    expect(gpt).toMatchObject({
+      channelLowCny: 39.9,
+      stockStatus: "有货",
+      sourceUrl: "https://priceai.cc", // javascript: link rejected cleanly
+    });
+    expect(fromJson.find((o) => o.slug === "claude_pro")?.channelLowCny).toBe(118);
+
+    const rscChunk = JSON.stringify('{"title":"Cursor Pro 独享月卡","price_cny":112,"stock_status":"in_stock"}');
+    const htmlWithRsc = `<html><body><script>self.__next_f.push([1,${rscChunk}])</script></body></html>`;
+    const fromRsc = parsePriceAiPayload(htmlWithRsc, "text/html");
+    expect(fromRsc.find((o) => o.slug === "cursor_pro")?.channelLowCny).toBe(112);
+
+    const plainHtml = `<html><body><div>Gemini Pro 家庭车位 最低 ¥28.5 /月</div></body></html>`;
+    const fromHtml = parsePriceAiPayload(plainHtml, "text/html");
+    expect(fromHtml.find((o) => o.slug === "gemini_pro")?.channelLowCny).toBe(28.5);
+  });
+});
+
+describe("AI radar sync orchestration & SQLite persistence", () => {
+  it("syncs releases, leaderboards with CDN fallback & rank deltas, and PriceAI while handling anti-bot gracefully", async () => {
+    let runNumber = 1;
+    const mockFetcher: RadarFetcher = async (url) => {
+      if (url.includes("openrouter.ai")) {
+        const models = [
+          {
+            id: "google/gemini-4-carbon",
+            name: "Google: Gemini 4 Carbon",
+            created: 1796200000,
+            context_length: 1000000,
+            pricing: { prompt: "0.000004", completion: "0.00002" },
+            architecture: { input_modalities: ["text", "image"] },
+          },
+          ...(runNumber >= 2
+            ? [
+                {
+                  id: "anthropic/claude-opus-5-5",
+                  name: "Anthropic: Claude Opus 5.5",
+                  created: 1796340000,
+                  context_length: 200000,
+                  pricing: { prompt: "0.000004", completion: "0.00002" },
+                },
+              ]
+            : []),
+        ];
+        return { url, status: 200, contentType: "application/json", body: JSON.stringify({ data: models }) };
+      }
+
+      // Simulate primary Arena API failing on run 1 so jsDelivr fallback is exercised!
+      if (url.includes("api.wulong.dev") && runNumber === 1) {
+        throw new Error("timeout");
+      }
+      if (url.includes("latest.json")) {
+        return { url, status: 200, contentType: "application/json", body: JSON.stringify({ date: "2026-12-04" }) };
+      }
+      if (url.includes("arena-ai-leaderboards")) {
+        const models = runNumber === 1
+          ? [
+              { rank: 1, model: "gemini-4-carbon", vendor: "Google", score: 1528, ci: 7, votes: 14000 },
+              { rank: 2, model: "claude-opus-5-5", vendor: "Anthropic", score: 1515, ci: 8, votes: 12000 },
+            ]
+          : [
+              { rank: 1, model: "claude-opus-5-5", vendor: "Anthropic", score: 1532, ci: 7, votes: 15000 },
+              { rank: 2, model: "gemini-4-carbon", vendor: "Google", score: 1528, ci: 7, votes: 14500 },
+            ];
+        return { url, status: 200, contentType: "application/json", body: JSON.stringify({ models }) };
+      }
+
+      if (url.includes("priceai.cc")) {
+        if (runNumber === 1) {
+          return {
+            url,
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              items: [{ title: "ChatGPT Plus 代充", price_cny: 119, stock_status: "in_stock" }],
+            }),
+          };
+        }
+        throw new AntiBotGateError();
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const sum1 = await syncAiRadar("all", { fetcher: mockFetcher });
+    expect(sum1.releases).toEqual({ ok: true, count: 1, newlyAdded: 1 });
+    expect(sum1.leaderboard?.ok).toBe(true);
+    expect(sum1.priceai).toEqual({ ok: true, count: 1 });
+
+    const payload1 = readAiRadarPayload();
+    // Leaderboard row automatically joins OpenRouter context length & pricing!
+    expect(payload1.leaderboards.text[0]).toMatchObject({
+      rank: 1,
+      modelName: "gemini-4-carbon",
+      contextLength: 1000000,
+      promptPricePerM: 4,
+      prevRank: null,
+    });
+    expect(payload1.prices.find((p) => p.slug === "chatgpt_plus")?.channelLowCny).toBe(119);
+    expect(payload1.prices.length).toBeGreaterThanOrEqual(16);
+
+    // Run 2: Claude rises from #2 -> #1, new model appears in OpenRouter, PriceAI hits anti-bot gracefully.
+    runNumber = 2;
+    const sum2 = await syncAiRadar("all", { fetcher: mockFetcher });
+    expect(sum2.releases).toEqual({ ok: true, count: 2, newlyAdded: 1 });
+    expect(sum2.priceai?.ok).toBe(false);
+    expect(sum2.priceai?.error).toContain("校验");
+
+    const payload2 = readAiRadarPayload();
+    expect(payload2.leaderboards.text[0]).toMatchObject({
+      rank: 1,
+      prevRank: 2,
+      modelName: "claude-opus-5-5",
+    });
+    // Previously synced PriceAI offer and official baseline are preserved even when anti-bot triggers!
+    expect(payload2.prices.find((p) => p.slug === "chatgpt_plus")?.channelLowCny).toBe(119);
+  });
+});

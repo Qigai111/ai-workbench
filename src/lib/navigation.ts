@@ -22,6 +22,7 @@ export const workspaces = {
     href: "/discover",
     views: [
       { label: "AI 选型", href: "/discover" },
+      { label: "AI 榜单与比价", href: "/discover/rankings" },
       { label: "AI 早报与渠道", href: "/discover/news" },
       { label: "Skill 仓库", href: "/discover/skills" },
     ] as readonly WorkspaceView[],

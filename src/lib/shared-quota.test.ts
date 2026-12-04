@@ -259,15 +259,43 @@ describe("shared quota pricing & attribution", () => {
     expect(bobShare.sharePercent).toBeCloseTo(25, 1);
     expect(bobShare.attributedQuotaPercent).toBeCloseTo(10, 1);
 
-    // Claude pool is isolated from Gemini: Alice 100%, Bob 0%
+    // Claude pool is NOT shared or tracked: incoming legacy Claude items are ignored cleanly without appearing in modelPools
     const claudePool = syncedView.pools[0].modelPools.find((p: { modelPool: string }) => p.modelPool === "claude");
-    expect(claudePool.active5h.totalCostUsd).toBeCloseTo(20, 2);
-    expect(claudePool.active5h.members.find((m: { userId: number }) => m.userId === aliceId).attributedQuotaPercent).toBe(20);
+    expect(claudePool).toBeUndefined();
+
+    // Multi-device accumulation: Bob uploads an additional $10 Gemini from a second laptop in the SAME 15-min bucket
+    const rep2Laptop = await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobToken}` },
+      body: {
+        version: 1,
+        deviceId: "mac-laptop",
+        sampledAt: new Date(now2 + 15_000).toISOString(),
+        buckets: [
+          {
+            bucketStartMs: b1,
+            modelPool: "gemini",
+            model: "Gemini 4 Neon",
+            requests: 4,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 666_667, // +$10 from 2nd device -> Bob total $20, Alice $30, pool $50
+            costUsd: 10,
+          },
+        ],
+      },
+    }));
+    expect(rep2Laptop.status).toBe(201);
+    const multiDevView = await (await getSharedQuota(req("/api/shared-quota", { cookie: bobCookie }))).json();
+    const multiGem = multiDevView.pools[0].modelPools.find((p: { modelPool: string }) => p.modelPool === "gemini");
+    expect(multiGem.active5h.totalCostUsd).toBeCloseTo(50, 2);
+    expect(multiGem.active5h.members.find((m: { userId: number }) => m.userId === bobId).costUsd).toBeCloseTo(20, 2);
+    expect(multiDevView.pools[0].myToken.devices).toHaveLength(2);
 
     // Overview API exposes home summary card for Alice & Bob, NOT for outsider
     const aliceOverview = await (await overview(req("/api/overview", { cookie: aliceCookie }))).json();
     expect(aliceOverview.sharedQuotas).toHaveLength(1);
-    expect(aliceOverview.sharedQuotas[0].active5h.myAttributedQuotaPercent).toBeCloseTo(30, 1);
+    expect(aliceOverview.sharedQuotas[0].active5h.myAttributedQuotaPercent).toBeCloseTo(24, 1);
     const outsiderOverview = await (await overview(req("/api/overview", { cookie: outsiderCookie }))).json();
     expect(outsiderOverview.sharedQuotas).toEqual([]);
 
@@ -324,8 +352,8 @@ describe("shared quota pricing & attribution", () => {
             requests: 4,
             inputTokens: 0,
             cacheReadTokens: 0,
-            outputTokens: 1_333_333, // +$20 for Bob in Cycle 1 -> Alice $30 / Bob $30 (50/50!)
-            costUsd: 20,
+            outputTokens: 666_667, // +$10 for Bob in Cycle 1 ($10 desktop + $10 laptop + $10 late = $30 -> Alice $30 / Bob $30 = 50/50!)
+            costUsd: 10,
           },
         ],
       },

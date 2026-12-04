@@ -15,6 +15,10 @@ export const DEFAULT_CNY_RATE = 6.7;
 
 export const modelPools = ["gemini", "claude", "argon"] as const;
 export type ModelPool = (typeof modelPools)[number];
+export const activeSharedModelPools: readonly ModelPool[] = ["gemini", "argon"];
+export function isTrackedSharedPool(pool: ModelPool): boolean {
+  return pool === "gemini" || pool === "argon";
+}
 export const windowKinds = ["5h", "weekly"] as const;
 export type WindowKind = (typeof windowKinds)[number];
 
@@ -127,7 +131,7 @@ export function normalizeModelKey(label: string): string {
 
 export function inferModelPool(modelLabel: string, hasArgonPool = false): ModelPool | null {
   const raw = String(modelLabel || "");
-  if (/claude|anthropic|gpt|openai|\b3p\b/i.test(raw)) return "claude";
+  if (/claude|anthropic|gpt|openai|\b3p\b/i.test(raw)) return null;
   if (hasArgonPool && /argon/i.test(raw)) return "argon";
   if (/gemini|orchestrator/i.test(raw)) return "gemini";
   return null;

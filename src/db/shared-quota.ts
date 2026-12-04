@@ -2,13 +2,14 @@ import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { getIdentityDb } from "@/db/identity";
 import {
+  activeSharedModelPools,
   BUCKET_MS,
   computeCanonicalBucketCostUsd,
   computeCycleAttribution,
   computeCycleStartMs,
   DEFAULT_CNY_RATE,
+  isTrackedSharedPool,
   MAX_BUCKET_AGE_MS,
-  modelPools,
   RESET_JITTER_TOLERANCE_MS,
   roundPct,
   roundUsd,
@@ -320,6 +321,9 @@ export function recordManualQuotaSnapshot(
   input: QuotaSnapshotInput,
   now = Date.now(),
 ) {
+  if (!isTrackedSharedPool(input.modelPool)) {
+    throw new Error("当前共享套餐仅统计 Gemini 额度池，不统计 Claude 池");
+  }
   const db = getIdentityDb();
   const sampledAtIso = new Date(now).toISOString();
   db.exec("BEGIN IMMEDIATE");
@@ -380,6 +384,7 @@ export function recordSharedQuotaReport(
 
     let bucketsStored = 0;
     for (const bucket of report.buckets) {
+      if (!isTrackedSharedPool(bucket.modelPool)) continue;
       if (bucket.bucketStartMs < minBucketMs || bucket.bucketStartMs > maxBucketMs) continue;
       const canonicalUsd = computeCanonicalBucketCostUsd(bucket);
       const result = upsertBucket.run(
@@ -402,6 +407,7 @@ export function recordSharedQuotaReport(
 
     let quotaUpdated = 0;
     for (const snap of report.quota) {
+      if (!isTrackedSharedPool(snap.modelPool)) continue;
       if (upsertQuotaCycleSnapshot(db, poolId, userId, report.deviceId, snap, sampledAtIso, sampledAtMs)) {
         quotaUpdated++;
       }
@@ -502,7 +508,7 @@ export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()):
     const deviceRows = db.prepare(`
       SELECT user_id, device_id, MAX(updated_at) AS last_updated_at
       FROM shared_quota_buckets
-      WHERE pool_id = ?
+      WHERE pool_id = ? AND model_pool <> 'claude'
       GROUP BY user_id, device_id
       ORDER BY last_updated_at DESC
     `).all(poolId);
@@ -533,7 +539,7 @@ export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()):
       SELECT id, pool_id, model_pool, window_kind, cycle_start_ms, reset_at_ms,
              remaining_pct, used_pct, source_user_id, source_device_id, sampled_at, sampled_at_ms
       FROM shared_quota_cycles
-      WHERE pool_id = ?
+      WHERE pool_id = ? AND model_pool <> 'claude'
       ORDER BY reset_at_ms DESC, sampled_at_ms DESC
       LIMIT 200
     `).all(poolId);
@@ -557,7 +563,7 @@ export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()):
       SELECT user_id, device_id, bucket_start_ms, model_pool, model,
              requests, input_tokens, cache_read_tokens, output_tokens, cost_usd, updated_at
       FROM shared_quota_buckets
-      WHERE pool_id = ? AND bucket_start_ms >= ?
+      WHERE pool_id = ? AND model_pool <> 'claude' AND bucket_start_ms >= ?
     `).all(poolId, minBucketLookbackMs);
 
     const buckets: StoredBucket[] = bucketRows.map((row) => ({
@@ -575,9 +581,9 @@ export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()):
     }));
 
     const presentPools = new Set<ModelPool>(["gemini"]);
-    for (const c of cycles) presentPools.add(c.modelPool);
-    for (const b of buckets) presentPools.add(b.modelPool);
-    const orderedPools = modelPools.filter((p) => presentPools.has(p));
+    for (const c of cycles) if (isTrackedSharedPool(c.modelPool)) presentPools.add(c.modelPool);
+    for (const b of buckets) if (isTrackedSharedPool(b.modelPool)) presentPools.add(b.modelPool);
+    const orderedPools = activeSharedModelPools.filter((p) => presentPools.has(p));
 
     const expiresAtMs = typeof poolRow.token_expires_at === "number" ? poolRow.token_expires_at : null;
     const tokenActive = Boolean(poolRow.token_hash && expiresAtMs !== null && expiresAtMs > nowMs);

@@ -28,6 +28,7 @@ import { apiRequest, useApi } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import type { NewsSource } from "@/db/news";
+import type { RadarSyncStatus } from "@/lib/ai-radar";
 import type { FeedbackCounts, FeedbackRecord } from "@/lib/feedback";
 import { SITE_AI_PRESETS, type SiteAiPreset } from "@/lib/site-ai-presets";
 import styles from "@/app/(workbench)/discover/discover.module.css";
@@ -414,6 +415,7 @@ export default function AdminConsolePage() {
   });
   const siteAiApi = useApi<SiteAiAdminResponse | null>("/api/site-ai/config", null);
   const sourcesApi = useApi<{ sources: NewsSource[] }>("/api/news/sources", { sources: [] });
+  const radarApi = useApi<{ syncStatuses: RadarSyncStatus[] }>("/api/discover/radar", { syncStatuses: [] });
 
   const [createOpen, setCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -423,6 +425,7 @@ export default function AdminConsolePage() {
 
   const [busy, setBusy] = useState(false);
   const [syncingNews, setSyncingNews] = useState(false);
+  const [syncingRadar, setSyncingRadar] = useState(false);
   const [banner, setBanner] = useState("");
   const [err, setErr] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
@@ -632,6 +635,31 @@ export default function AdminConsolePage() {
       setErr(cause instanceof Error ? cause.message : "同步失败");
     } finally {
       setSyncingNews(false);
+    }
+  }
+
+  async function handleSyncRadar() {
+    if (syncingRadar) return;
+    setSyncingRadar(true);
+    setBanner("");
+    setErr("");
+    try {
+      const res = await apiRequest<{
+        summary: {
+          leaderboard?: { ok: boolean; count: number; error?: string };
+          releases?: { ok: boolean; count: number; newlyAdded: number; error?: string };
+          priceai?: { ok: boolean; count: number; error?: string };
+        };
+      }>("/api/discover/radar", { method: "POST", body: JSON.stringify({ action: "sync", scope: "all" }) });
+      await radarApi.refresh();
+      const s = res.summary;
+      setBanner(
+        `AI 榜单与比价同步完成：榜单 ${s.leaderboard?.count ?? 0} 条 · 新模型 ${s.releases?.count ?? 0} 款（新增 ${s.releases?.newlyAdded ?? 0}）· PriceAI 比价 ${s.priceai?.count ?? 0} 项。`,
+      );
+    } catch (cause) {
+      setErr(cause instanceof Error ? cause.message : "榜单同步失败");
+    } finally {
+      setSyncingRadar(false);
     }
   }
 
@@ -956,7 +984,44 @@ export default function AdminConsolePage() {
         />
       )}
 
-      {/* Section 3: Juya AI Daily & Feed Sources */}
+      {/* Section 4: AI Leaderboard, New Models & PriceAI Sync */}
+      <section className={styles.card} aria-labelledby="admin-radar-heading">
+        <div className={styles.cardHead}>
+          <div style={{ minWidth: 0 }}>
+            <h2 id="admin-radar-heading">AI 榜单、新模型与 PriceAI 比价同步</h2>
+            <p className={styles.cardSub}>
+              后台每 4 小时自动同步 LMArena 能力榜、OpenRouter 新上线模型目录与 PriceAI（priceai.cc）订阅行情。
+            </p>
+          </div>
+          <div className={styles.actionRow}>
+            <Link className="button small" href="/discover/rankings">查看榜单与比价</Link>
+            <button type="button" className="button small primary" disabled={syncingRadar} onClick={() => void handleSyncRadar()}>
+              <RefreshCw size={14} className={syncingRadar ? "sync-spinner" : undefined} aria-hidden="true" />
+              {syncingRadar ? "同步中…" : "立即同步榜单与比价"}
+            </button>
+          </div>
+        </div>
+        <div className={styles.matchList}>
+          {radarApi.data.syncStatuses.map((st) => (
+            <div key={st.sourceKey} className={styles.sourceRow}>
+              <div className={styles.sourceInfo}>
+                <strong>
+                  {st.sourceLabel}
+                  <span className={`tag ${st.lastOkAt ? "cyan" : ""}`} style={{ marginLeft: 8 }}>
+                    {st.lastOkAt ? `${st.itemCount} 条` : "待同步"}
+                  </span>
+                </strong>
+                <span className="secondary-text">
+                  {st.lastOkAt ? `上次成功 ${formatIso(st.lastOkAt)}` : "尚未完成首次同步"}
+                  {st.lastError ? ` · 提示：${st.lastError}` : ""}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Section 5: Juya AI Daily & Feed Sources */}
       <section className={styles.card} aria-labelledby="admin-feeds-heading">
         <div className={styles.cardHead}>
           <div style={{ minWidth: 0 }}>

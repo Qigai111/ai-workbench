@@ -22,6 +22,8 @@ export interface WorkerLoopOptions {
   sync?: typeof syncAccount;
   syncNews?: () => Promise<unknown>;
   newsIntervalMs?: number;
+  syncRadar?: () => Promise<unknown>;
+  radarIntervalMs?: number;
   now?: () => number;
   isShuttingDown?: () => boolean;
   onError?: (message: string, error: unknown) => void;
@@ -35,10 +37,18 @@ function defaultNewsIntervalMs(): number {
   return minutes * 60_000;
 }
 
+function defaultRadarIntervalMs(): number {
+  const envMinutes = Number(process.env.AIW_RADAR_SYNC_INTERVAL_MINUTES);
+  const minutes = Number.isFinite(envMinutes) && envMinutes >= 30 && envMinutes <= 1440 ? envMinutes : 240;
+  return minutes * 60_000;
+}
+
 export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   const sync = options.sync ?? syncAccount;
   const syncNews = options.syncNews;
   const newsIntervalMs = options.newsIntervalMs ?? defaultNewsIntervalMs();
+  const syncRadar = options.syncRadar;
+  const radarIntervalMs = options.radarIntervalMs ?? defaultRadarIntervalMs();
   const now = options.now ?? (() => Date.now());
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const onError = options.onError ?? ((message: string, error: unknown) => console.error(message, error));
@@ -50,6 +60,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   const lastPrunedAt = new Map<number, number>();
   let lastSharedQuotaPrunedAt = 0;
   let lastNewsSyncAt = 0;
+  let lastRadarSyncAt = 0;
   let tickRunning = false;
 
   const syncKey = (accountId: number) => `${workspaceId()}:${accountId}`;
@@ -167,6 +178,14 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
             await syncNews();
           } catch (error) {
             onError("worker news feed sync failed", error);
+          }
+        }
+        if (syncRadar && currentNow - lastRadarSyncAt >= radarIntervalMs) {
+          lastRadarSyncAt = currentNow;
+          try {
+            await syncRadar();
+          } catch (error) {
+            onError("worker ai radar sync failed", error);
           }
         }
         if (currentNow - lastSharedQuotaPrunedAt >= PRUNE_INTERVAL_MS) {
