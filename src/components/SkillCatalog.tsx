@@ -1,10 +1,11 @@
 "use client";
 
 import { useRef, useState, type ChangeEvent } from "react";
-import { ArrowUpRight, Download, FileUp, Link2, Plus, Search, Sparkles } from "lucide-react";
+import { ArrowUpRight, Download, FileUp, Link2, Play, Plus, Search, Sparkles, Terminal } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { CopyLibraryText } from "@/components/CopyLibraryText";
 import { LibraryEditor } from "@/components/LibraryEditor";
+import { Modal } from "@/components/Modal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { librarySharePath, type LibraryEntry, type LibraryFields } from "@/lib/library";
 import { parseSkillMarkdown } from "@/lib/skill-package";
@@ -13,7 +14,7 @@ import styles from "@/app/(workbench)/discover/discover.module.css";
 type Scope = "team" | "mine";
 interface LibraryResponse { scope: Scope; entries: LibraryEntry[]; }
 
-const toolPresets = ["全部", "Antigravity", "Claude Code", "Codex", "Cursor"] as const;
+const toolPresets = ["全部", "Antigravity", "Claude Code", "Codex", "OpenCode", "Cursor"] as const;
 
 export function SkillCatalog() {
   const [scope, setScope] = useState<Scope>("team");
@@ -21,6 +22,7 @@ export function SkillCatalog() {
   const [search, setSearch] = useState("");
   const [toolFilter, setToolFilter] = useState<string>("全部");
   const [editor, setEditor] = useState<{ entry: LibraryEntry | null; draft?: Partial<LibraryFields> } | null>(null);
+  const [demoEntry, setDemoEntry] = useState<LibraryEntry | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -192,6 +194,7 @@ export function SkillCatalog() {
                   </h3>
                   <div className={styles.metaRow} style={{ marginTop: 6 }}>
                     {entry.tool && <span className="tag cyan">{entry.tool}</span>}
+                    {(entry.promptExample || entry.outcome) && <span className="tag cyan">带效果演示</span>}
                     {entry.version && <span className="tag">v{entry.version.replace(/^v/i, "")}</span>}
                     {entry.license && <span className="tag">{entry.license}</span>}
                     <span>{entry.author}</span>
@@ -200,6 +203,30 @@ export function SkillCatalog() {
                 </div>
 
                 {entry.task && <p className={styles.itemSummary}>{entry.task}</p>}
+
+                {(entry.promptExample || entry.outcome) && (
+                  <div className={styles.skillDemoSnippet}>
+                    {entry.promptExample && (
+                      <div style={{ color: "var(--forest)" }}>
+                        <strong>试着这样说：</strong>
+                        {entry.promptExample.length > 84 ? `${entry.promptExample.slice(0, 84)}…` : entry.promptExample}
+                      </div>
+                    )}
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span className="secondary-text" style={{ fontSize: 12.5 }}>
+                        点击可预览输入指令与真实产出效果
+                      </span>
+                      <button
+                        type="button"
+                        className="button small"
+                        onClick={() => setDemoEntry(entry)}
+                      >
+                        <Play size={13} aria-hidden="true" />
+                        效果演示
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {tags.length > 0 && (
                   <div className={styles.metaRow}>
@@ -278,6 +305,48 @@ export function SkillCatalog() {
             );
           })}
         </div>
+      )}
+
+      {demoEntry && (
+        <Modal title={`效果演示 · ${demoEntry.title}`} size="wide" onClose={() => setDemoEntry(null)}>
+          <div className={styles.skillDemoStage}>
+            {demoEntry.task && (
+              <p className={styles.itemSummary} style={{ margin: 0 }}>
+                <strong>适用场景：</strong>{demoEntry.task}
+              </p>
+            )}
+            {demoEntry.promptExample && (
+              <div className={styles.skillDemoBlock}>
+                <div className={styles.cardHead} style={{ alignItems: "center" }}>
+                  <strong style={{ fontSize: 14 }}>1. 怎么触发（直接这样对 AI 说）</strong>
+                  <CopyLibraryText text={demoEntry.promptExample} label="复制触发词" />
+                </div>
+                <div className={styles.skillDemoPrompt}>{demoEntry.promptExample}</div>
+              </div>
+            )}
+            {demoEntry.outcome && (
+              <div className={styles.skillDemoBlock}>
+                <strong style={{ fontSize: 14, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <Terminal size={15} style={{ color: "var(--cyan)" }} aria-hidden="true" />
+                  2. 启用 Skill 后的实际产出效果
+                </strong>
+                <pre className={styles.skillDemoOutput}>{demoEntry.outcome}</pre>
+              </div>
+            )}
+            <div className={styles.wizardFooter}>
+              <span className="secondary-text" style={{ fontSize: 13 }}>
+                下载 ZIP 解压到 <code>~/.agents/skills/</code>、<code>~/.claude/skills/</code> 或 <code>~/.codex/skills/</code> 即可生效
+              </span>
+              <div className={styles.actionRow}>
+                <a className="button small primary" href={`/api/library/${demoEntry.id}/download`}>
+                  <Download size={14} aria-hidden="true" />
+                  下载 ZIP 安装
+                </a>
+                <button type="button" className="button small" onClick={() => setDemoEntry(null)}>关闭</button>
+              </div>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {editor && (

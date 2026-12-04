@@ -6,6 +6,7 @@ import {
   aiEnhancedPlanSchema,
   buildAdvisorAiPrompts,
   evaluateAiRecommendation,
+  normalizeAiEnhancedPlan,
 } from "@/lib/ai-advisor";
 import { withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
@@ -32,12 +33,21 @@ export const POST = withWorkspace(async (request) => {
     };
 
     if (!input.enhanceWithAi) {
-      return NextResponse.json({ baseline, aiPlan: null, aiMeta });
+      return NextResponse.json({ baseline, aiPlan: null, aiError: null, aiMeta });
     }
 
     const { systemPrompt, userPrompt } = buildAdvisorAiPrompts(input, baseline, teamEntries);
     const cacheKey = input.customNote
-      ? hashAiCacheKey({ userId, ...input, goals: [...input.goals].sort(), subScenarios: [...input.subScenarios].sort(), concerns: [...input.concerns].sort(), v: 4 })
+      ? hashAiCacheKey({
+          userId,
+          goals: [...input.goals].sort(),
+          subScenarios: [...input.subScenarios].sort(),
+          budget: input.budget,
+          environment: input.environment,
+          concerns: [...input.concerns].sort(),
+          customNote: input.customNote,
+          v: 5,
+        })
       : hashAiCacheKey({
           goals: [...input.goals].sort(),
           subScenarios: [...input.subScenarios].sort(),
@@ -46,35 +56,55 @@ export const POST = withWorkspace(async (request) => {
           concerns: [...input.concerns].sort(),
           channels: baseline.matchedChannels.map((c) => c.id),
           skills: baseline.matchedSkills.map((s) => s.id),
-          v: 4,
+          v: 5,
         });
 
-    const aiResult = await callSiteAiJson({
-      userId,
-      feature: "advisor",
-      systemPrompt,
-      userPrompt,
-      schema: aiEnhancedPlanSchema,
-      cacheKey,
-      cacheTtlMs: ADVISOR_CACHE_TTL_MS,
-      maxTokens: 1100,
-      temperature: 0.3,
-    });
+    try {
+      const aiResult = await callSiteAiJson({
+        userId,
+        feature: "advisor",
+        systemPrompt,
+        userPrompt,
+        schema: aiEnhancedPlanSchema,
+        normalize: (raw) => normalizeAiEnhancedPlan(raw, baseline),
+        cacheKey,
+        cacheTtlMs: ADVISOR_CACHE_TTL_MS,
+        bypassCache: input.bypassCache,
+        maxTokens: 2000,
+        temperature: 0.3,
+      });
 
-    return NextResponse.json({
-      baseline,
-      aiPlan: {
-        ...aiResult.data,
-        cached: aiResult.cached,
-        model: aiResult.model,
-        createdAt: aiResult.createdAt,
-      },
-      aiMeta: {
-        enabled: true,
-        dailyLimit: aiCfg.dailyUserLimit,
-        remainingToday: aiResult.remainingToday,
-      },
-    });
+      return NextResponse.json({
+        baseline,
+        aiPlan: {
+          ...aiResult.data,
+          cached: aiResult.cached,
+          model: aiResult.model,
+          createdAt: aiResult.createdAt,
+        },
+        aiError: null,
+        aiMeta: {
+          enabled: true,
+          dailyLimit: aiCfg.dailyUserLimit,
+          remainingToday: aiResult.remainingToday,
+        },
+      });
+    } catch (aiError) {
+      if (aiError instanceof SiteAiError) {
+        const refreshedUsed = readUserDailyAiCalls(userId);
+        return NextResponse.json({
+          baseline,
+          aiPlan: null,
+          aiError: aiError.message,
+          aiMeta: {
+            enabled: aiCfg.enabled,
+            dailyLimit: aiCfg.dailyUserLimit,
+            remainingToday: Math.max(0, aiCfg.dailyUserLimit - refreshedUsed),
+          },
+        });
+      }
+      throw aiError;
+    }
   } catch (error) {
     if (error instanceof SameOriginError) return NextResponse.json({ error: "请求来源无效" }, { status: 403 });
     if (error instanceof SiteAiError) return NextResponse.json({ error: error.message }, { status: error.status });

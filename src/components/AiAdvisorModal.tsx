@@ -53,7 +53,7 @@ export function AiAdvisorModal({
   const [environment, setEnvironment] = useState<AdvisorEnvironment>(initial?.environment ?? "proxy_cn_pay");
   const [concerns, setConcerns] = useState<AdvisorConcern[]>(initial?.concerns ?? []);
   const [customNote, setCustomNote] = useState(initial?.customNote ?? "");
-  const [enhanceWithAi, setEnhanceWithAi] = useState(false);
+  const [enhanceWithAi, setEnhanceWithAi] = useState(initial?.enhanceWithAi ?? true);
 
   const progressPct = (step / 5) * 100;
 
@@ -109,6 +109,7 @@ export function AiAdvisorModal({
       concerns,
       customNote: customNote.trim(),
       enhanceWithAi: aiEnabled && enhanceWithAi,
+      bypassCache: false,
     });
   }
 
@@ -324,11 +325,11 @@ export function AiAdvisorModal({
                 />
                 <span>
                   <Sparkles size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4, color: "var(--cyan)" }} aria-hidden="true" />
-                  同步调用站点 AI 生成专属深度点评
+                  默认同步生成站点 AI 深度点评
                 </span>
               </label>
               <span className="secondary-text">
-                {aiEnabled ? `今日剩余 ${aiRemainingToday} 次` : "站长暂未开启站点 AI，将直接生成完整规则与横评报告"}
+                {aiEnabled ? `今日剩余 ${aiRemainingToday} 次（先秒出规则方案，再自动补全 AI 点评）` : "站长暂未开启站点 AI，将直接生成完整规则与横评报告"}
               </span>
             </div>
 
@@ -364,7 +365,7 @@ export function AiAdvisorModal({
           {step === 5 && (
             <button type="button" className="button primary" disabled={busy} onClick={finish}>
               <Sparkles size={15} aria-hidden="true" />
-              {busy ? "正在生成专属方案…" : "生成我的专属方案"}
+              {busy ? "正在生成专属方案…" : aiEnabled && enhanceWithAi ? "生成方案并 AI 深度点评" : "生成我的专属方案"}
             </button>
           )}
         </div>

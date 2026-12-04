@@ -1,6 +1,7 @@
 import {
   ensureBaselineSubscriptionPrices,
   mergePriceAiOffers,
+  readAiRadarPayload,
   recordRadarSyncResult,
   replaceLeaderboardCategory,
   upsertModelReleases,
@@ -14,8 +15,11 @@ import {
 import { AntiBotGateError, fetchPublicUrl, type PublicFetchResult } from "@/lib/ai-radar-fetch";
 import {
   parseArenaLeaderboardJson,
+  parseArtificialAnalysisHtml,
+  parseOpenLmArenaHtml,
   parseOpenRouterModelsJson,
   parsePriceAiPayload,
+  type ParsedLeaderboardRow,
 } from "@/lib/ai-radar-parsers";
 
 export type RadarFetcher = (
@@ -29,6 +33,8 @@ export interface RadarSyncSummary {
   priceai?: { ok: boolean; count: number; error?: string };
 }
 
+const OPENLM_ARENA_URL = "https://openlm.ai/chatbot-arena/";
+const AA_LIVE_LEADERBOARD_URL = "https://artificialanalysis.ai/leaderboards/models";
 const AA_INDEX_CDN_BASE = "https://cdn.jsdelivr.net/gh/EvanZhouDev/ai-model-index@main/data";
 const AA_CATEGORY_PATHS: Record<LeaderboardCategory, readonly string[]> = {
   text: ["llm/aa-intelligence.json"],
@@ -103,13 +109,66 @@ async function fetchArenaCategory(
 
 async function syncLeaderboards(fetcher: RadarFetcher): Promise<{ ok: boolean; count: number; error?: string }> {
   const cachedDates: { cdn?: string | null } = {};
+  const filled = new Set<LeaderboardCategory>();
   let totalSaved = 0;
   let lastError = "";
 
+  // 1. Primary live source: OpenLM Chatbot Arena unified table (covers Text / Coding / Vision with latest Elo rankings)
+  for (let attempt = 0; attempt < 2 && filled.size === 0; attempt += 1) {
+    try {
+      const res = await fetcher(OPENLM_ARENA_URL, {
+        accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+        timeoutMs: 25_000,
+      });
+      const openLmBoards = parseOpenLmArenaHtml(res.body);
+      for (const cat of LEADERBOARD_CATEGORIES) {
+        if (openLmBoards[cat].length >= 5) {
+          totalSaved += replaceLeaderboardCategory(cat, openLmBoards[cat]);
+          filled.add(cat);
+        }
+      }
+      break;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : "OpenLM 榜单拉取失败";
+    }
+  }
+
+  // 2. Secondary live source: Artificial Analysis official leaderboard SSR page (for text/code if OpenLM failed)
+  if (!filled.has("text") || !filled.has("code")) {
+    try {
+      const res = await fetcher(AA_LIVE_LEADERBOARD_URL, {
+        accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+        timeoutMs: 25_000,
+      });
+      const aaBoards = parseArtificialAnalysisHtml(res.body);
+      const candidates: Array<[LeaderboardCategory, ParsedLeaderboardRow[]]> = [
+        ["text", aaBoards.text],
+        ["code", aaBoards.code],
+      ];
+      for (const [cat, rows] of candidates) {
+        if (!filled.has(cat) && rows.length >= 5) {
+          totalSaved += replaceLeaderboardCategory(cat, rows);
+          filled.add(cat);
+        }
+      }
+    } catch (error) {
+      if (!lastError) {
+        lastError = error instanceof Error ? error.message : "Artificial Analysis 官方页拉取失败";
+      }
+    }
+  }
+
+  // 3. Tertiary fallback: jsDelivr mirrors & Arena REST API — only bootstrap empty/mirror categories, never overwrite fresh live data!
+  const existingBoards = readAiRadarPayload().leaderboards;
   for (const cat of LEADERBOARD_CATEGORIES) {
+    if (filled.has(cat)) continue;
+    if (existingBoards[cat].length > 0 && /OpenLM|官方/.test(existingBoards[cat][0].sourceName)) {
+      continue;
+    }
     try {
       const rows = await fetchArenaCategory(cat, fetcher, cachedDates);
       totalSaved += replaceLeaderboardCategory(cat, rows);
+      filled.add(cat);
     } catch (error) {
       lastError = error instanceof Error ? error.message : "榜单拉取失败";
     }

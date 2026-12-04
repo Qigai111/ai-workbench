@@ -127,6 +127,7 @@ export const advisorInputSchema = z.strictObject({
   concerns: z.array(z.enum(["no_waste", "no_ban", "work_privacy", "shared_cost", "best_model", "stable_speed"])).max(6).optional().default([]),
   customNote: z.string().trim().max(200).optional().default(""),
   enhanceWithAi: z.boolean().optional().default(false),
+  bypassCache: z.boolean().optional().default(false),
 }).refine((data) => {
   const goalSet = new Set(data.goals);
   return data.subScenarios.every((sub) => goalSet.has(SUB_SCENARIO_OWNER[sub]));
@@ -202,6 +203,112 @@ export const aiEnhancedPlanSchema = z.object({
 
 export type AiEnhancedPlan = z.infer<typeof aiEnhancedPlanSchema>;
 
+function clampString(value: unknown, maxLen: number, fallback = ""): string {
+  const raw = typeof value === "string"
+    ? value
+    : typeof value === "number"
+      ? String(value)
+      : "";
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  if (!cleaned) return fallback.slice(0, maxLen);
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, Math.max(1, maxLen - 1)).trim()}…`;
+}
+
+function coerceStringList(value: unknown, itemMaxLen: number, maxItems: number): string[] {
+  const items: string[] = [];
+  const pushOne = (text: string) => {
+    const cleaned = text.replace(/^\s*(?:\d+[.、)\]]|[-•*])\s*/, "").replace(/\s+/g, " ").trim();
+    if (!cleaned) return;
+    const clamped = cleaned.length > itemMaxLen ? `${cleaned.slice(0, Math.max(1, itemMaxLen - 1)).trim()}…` : cleaned;
+    if (!items.includes(clamped)) items.push(clamped);
+  };
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry === "string") {
+        pushOne(entry);
+      } else if (entry && typeof entry === "object") {
+        const rec = entry as Record<string, unknown>;
+        const text = rec.title ?? rec.name ?? rec.step ?? rec.text ?? rec.label ?? rec.content;
+        if (typeof text === "string") pushOne(text);
+      }
+      if (items.length >= maxItems) break;
+    }
+  } else if (typeof value === "string") {
+    const parts = value.includes("\n")
+      ? value.split(/\n+/)
+      : value.split(/[、,，;；]+/);
+    for (const part of parts) {
+      pushOne(part);
+      if (items.length >= maxItems) break;
+    }
+  }
+  return items.slice(0, maxItems);
+}
+
+/**
+ * Normalizes loosely-formatted LLM JSON outputs into the strict `aiEnhancedPlanSchema` shape
+ * so minor formatting quirks (null arrays, comma-joined models, slightly verbose strings, wrapped keys)
+ * never trigger false parse errors on first request.
+ */
+export function normalizeAiEnhancedPlan(
+  raw: unknown,
+  baseline: DeterministicRecommendation,
+): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  let obj = raw as Record<string, unknown>;
+  for (const wrapperKey of ["data", "plan", "recommendation", "result"]) {
+    const inner = obj[wrapperKey];
+    if (
+      inner &&
+      typeof inner === "object" &&
+      !Array.isArray(inner) &&
+      !obj.headline &&
+      !obj.whyFit
+    ) {
+      obj = inner as Record<string, unknown>;
+      break;
+    }
+  }
+
+  // Must carry at least one real AI-authored field; otherwise let schema reject empty/junk JSON.
+  const hasCoreContent = [obj.headline, obj.whyFit, obj.primaryTitle, obj.backupTip]
+    .some((v) => typeof v === "string" && v.trim().length >= 4);
+  if (!hasCoreContent) return obj;
+
+  const primaryModels = coerceStringList(obj.primaryModels ?? obj.models, 60, 5);
+  const actionSteps = coerceStringList(obj.actionSteps ?? obj.steps, 200, 5);
+  const pitfalls = coerceStringList(obj.pitfalls ?? obj.warnings, 180, 4);
+  const recommendedChannels = coerceStringList(obj.recommendedChannels ?? obj.channels, 120, 3);
+  const recommendedSkills = coerceStringList(obj.recommendedSkills ?? obj.skills, 120, 3);
+
+  while (actionSteps.length < 2 && baseline.primary.steps[actionSteps.length]) {
+    actionSteps.push(clampString(baseline.primary.steps[actionSteps.length], 200));
+  }
+  if (pitfalls.length === 0 && baseline.pitfalls[0]) {
+    pitfalls.push(clampString(baseline.pitfalls[0], 180));
+  }
+
+  return {
+    headline: clampString(obj.headline, 160, `优先选「${baseline.primary.title}」`),
+    primaryTitle: clampString(obj.primaryTitle, 120, baseline.primary.title),
+    primaryMode: clampString(obj.primaryMode, 160, baseline.primary.usageMode),
+    primaryModels: primaryModels.length > 0 ? primaryModels : baseline.primary.models.slice(0, 5).map((m) => clampString(m, 60)),
+    estimatedCost: clampString(obj.estimatedCost, 80, baseline.primary.estimatedCost),
+    whyFit: clampString(obj.whyFit, 500, baseline.primary.summary),
+    actionSteps,
+    backupTip: clampString(
+      obj.backupTip,
+      300,
+      `备选可切换「${baseline.backup.title}」（${baseline.backup.estimatedCost}）。`,
+    ),
+    pitfalls,
+    recommendedChannels,
+    recommendedSkills,
+  };
+}
+
 export const PRESET_CATEGORIES = [
   { id: "all", label: "全部（12）" },
   { id: "coding", label: "写代码" },
@@ -222,7 +329,7 @@ export interface PresetPersona {
   tagline: string;
   quickStack: string;
   estimatedCost: string;
-  input: Omit<AdvisorInput, "customNote" | "enhanceWithAi">;
+  input: Omit<AdvisorInput, "customNote" | "enhanceWithAi" | "bypassCache">;
 }
 
 export const PRESET_PERSONAS: readonly PresetPersona[] = [

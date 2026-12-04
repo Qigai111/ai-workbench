@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowUpRight, CheckCircle2, Compass, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Compass, LoaderCircle, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useIsAdmin } from "@/components/AdminContext";
 import { AiAdvisorModal } from "@/components/AiAdvisorModal";
 import { apiRequest, useApi } from "@/components/ClientPage";
@@ -27,7 +27,24 @@ import styles from "@/app/(workbench)/discover/discover.module.css";
 interface RecommendResponse {
   baseline: DeterministicRecommendation;
   aiPlan: (AiEnhancedPlan & { cached: boolean; model: string; createdAt: string }) | null;
+  aiError?: string | null;
   aiMeta: { enabled: boolean; dailyLimit: number; remainingToday: number };
+}
+
+function buildCleanAdvisorPayload(
+  input: AdvisorInput,
+  overrides: { enhanceWithAi: boolean; bypassCache?: boolean },
+): AdvisorInput {
+  return {
+    goals: [...input.goals],
+    subScenarios: [...input.subScenarios],
+    budget: input.budget,
+    environment: input.environment,
+    concerns: Array.isArray(input.concerns) ? [...input.concerns] : [],
+    customNote: typeof input.customNote === "string" ? input.customNote.trim().slice(0, 200) : "",
+    enhanceWithAi: overrides.enhanceWithAi,
+    bypassCache: Boolean(overrides.bypassCache),
+  };
 }
 
 interface SavedReport {
@@ -111,51 +128,88 @@ export function AiAdvisor() {
   const [enhancingAi, setEnhancingAi] = useState(false);
   const [modalError, setModalError] = useState("");
   const [pageError, setPageError] = useState("");
+  const [aiError, setAiError] = useState("");
+  const aiSeqRef = useRef(0);
+
+  async function fetchAiDeepReview(targetReport: SavedReport, bypassCache = false) {
+    const seq = ++aiSeqRef.current;
+    setEnhancingAi(true);
+    setAiError("");
+    setPageError("");
+    try {
+      const payload = buildCleanAdvisorPayload(targetReport.input, {
+        enhanceWithAi: true,
+        bypassCache,
+      });
+      const data = await apiRequest<RecommendResponse>("/api/ai/recommend", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (aiSeqRef.current !== seq) return;
+      saveReportToStore({
+        ...targetReport,
+        input: payload,
+        baseline: data.baseline,
+        aiPlan: data.aiPlan ?? targetReport.aiPlan,
+      });
+      if (data.aiError) {
+        setAiError(data.aiError);
+      }
+      await aiConfig.refresh();
+    } catch (cause) {
+      if (aiSeqRef.current !== seq) return;
+      setAiError(cause instanceof Error ? cause.message : "AI 深度点评暂时不可用，请重试");
+    } finally {
+      if (aiSeqRef.current === seq) {
+        setEnhancingAi(false);
+      }
+    }
+  }
 
   async function runRecommendation(input: AdvisorInput, sourceLabel: string, presetId?: string) {
     setSubmitting(true);
     setModalError("");
     setPageError("");
+    setAiError("");
+    const wantAi = Boolean(input.enhanceWithAi && aiConfig.data.enabled);
+    const baselinePayload = buildCleanAdvisorPayload(input, { enhanceWithAi: false, bypassCache: false });
     try {
+      // Phase 1: instantly compute and display deterministic Top-3 playbooks & buying matrix.
       const data = await apiRequest<RecommendResponse>("/api/ai/recommend", {
         method: "POST",
-        body: JSON.stringify(input),
+        body: JSON.stringify(baselinePayload),
       });
-      saveReportToStore({
-        input,
+      const nextReport: SavedReport = {
+        input: { ...baselinePayload, enhanceWithAi: wantAi },
         baseline: data.baseline,
-        aiPlan: data.aiPlan,
+        aiPlan: null,
         sourceLabel,
         presetId,
-      });
+      };
+      saveReportToStore(nextReport);
       setActivePlanId(data.baseline.alternatives[0]?.id ?? data.baseline.primary.id);
       setModalOpen(false);
-      await aiConfig.refresh();
+      setSubmitting(false);
+
+      // Phase 2: automatically generate Site AI deep review by default when enabled.
+      if (wantAi || (input.enhanceWithAi && data.aiMeta.enabled)) {
+        void fetchAiDeepReview(nextReport, false);
+      } else {
+        aiSeqRef.current += 1;
+        setEnhancingAi(false);
+        await aiConfig.refresh();
+      }
     } catch (cause) {
       const msg = cause instanceof Error ? cause.message : "生成选型方案失败";
       if (modalOpen) setModalError(msg);
       else setPageError(msg);
-    } finally {
       setSubmitting(false);
     }
   }
 
-  async function requestAiReviewOnCurrentReport() {
+  function requestAiReviewOnCurrentReport(bypassCache = false) {
     if (!report || enhancingAi) return;
-    setEnhancingAi(true);
-    setPageError("");
-    try {
-      const data = await apiRequest<RecommendResponse>("/api/ai/recommend", {
-        method: "POST",
-        body: JSON.stringify({ ...report.input, enhanceWithAi: true }),
-      });
-      saveReportToStore({ ...report, baseline: data.baseline, aiPlan: data.aiPlan });
-      await aiConfig.refresh();
-    } catch (cause) {
-      setPageError(cause instanceof Error ? cause.message : "AI 深度点评失败");
-    } finally {
-      setEnhancingAi(false);
-    }
+    void fetchAiDeepReview(report, bypassCache);
   }
 
   function openWizard(initial?: Partial<AdvisorInput> | null) {
@@ -166,7 +220,12 @@ export function AiAdvisor() {
 
   function loadPreset(preset: PresetPersona) {
     void runRecommendation(
-      { ...preset.input, customNote: "", enhanceWithAi: false },
+      {
+        ...preset.input,
+        customNote: "",
+        enhanceWithAi: aiConfig.data.enabled || aiConfig.loading,
+        bypassCache: false,
+      },
       `典型方案 · ${preset.title}`,
       preset.id,
     );
@@ -254,14 +313,50 @@ export function AiAdvisor() {
                 type="button"
                 className="button small primary"
                 disabled={enhancingAi || !aiConfig.data.enabled}
-                onClick={() => void requestAiReviewOnCurrentReport()}
+                onClick={() => requestAiReviewOnCurrentReport(Boolean(report.aiPlan))}
                 title={aiConfig.data.enabled ? `今日剩余 ${aiConfig.data.remainingToday} 次` : "站长在管理后台启用站点 AI 后可用"}
               >
-                <Sparkles size={14} aria-hidden="true" />
-                {enhancingAi ? "AI 点评生成中…" : report.aiPlan ? "刷新 AI 深度点评" : "让站点 AI 深度点评"}
+                {enhancingAi ? <LoaderCircle size={14} className="sync-spinner" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
+                {enhancingAi ? "AI 点评生成中…" : report.aiPlan ? "重新生成 AI 点评" : "立即生成 AI 深度点评"}
               </button>
             </div>
           </div>
+
+          {enhancingAi && !report.aiPlan && (
+            <div className={styles.aiBox} aria-label="站点 AI 正在生成深度点评" role="status">
+              <div className={styles.cardHead}>
+                <span className={styles.aiBadge}>
+                  <LoaderCircle size={15} className="sync-spinner" aria-hidden="true" />
+                  站点 AI 正在结合你的多选条件生成专属深度点评…
+                </span>
+                <span className="tag">规则报告已就绪，可先浏览下方对比</span>
+              </div>
+              <p className={styles.itemMuted}>
+                正在综合你的预算、网络环境、痛点以及站内渠道与 Skill 清单定制落地建议（通常需 3–10 秒）。
+              </p>
+            </div>
+          )}
+
+          {aiError && !enhancingAi && (
+            <div className={styles.aiBox} role="alert" style={{ borderColor: "var(--amber)" }}>
+              <div className={styles.cardHead}>
+                <span className={styles.aiBadge} style={{ color: "var(--amber)" }}>
+                  <Sparkles size={15} aria-hidden="true" />
+                  站点 AI 深度点评本次未完成（已保留完整规则报告）
+                </span>
+                <button
+                  type="button"
+                  className="button small primary"
+                  disabled={enhancingAi || !aiConfig.data.enabled}
+                  onClick={() => requestAiReviewOnCurrentReport(false)}
+                >
+                  <RefreshCw size={13} aria-hidden="true" />
+                  重试 AI 点评
+                </button>
+              </div>
+              <p className={styles.itemSummary}>{aiError}</p>
+            </div>
+          )}
 
           {report.aiPlan && (
             <div className={styles.aiBox} aria-label="站点 AI 定制点评">
@@ -270,7 +365,7 @@ export function AiAdvisor() {
                   <Sparkles size={15} aria-hidden="true" />
                   站点 AI 深度点评 · {report.aiPlan.model}
                 </span>
-                <span className="tag">{report.aiPlan.cached ? "24h 缓存命中" : "实时生成"}</span>
+                <span className="tag">{enhancingAi ? "正在重新生成…" : report.aiPlan.cached ? "24h 缓存命中" : "实时生成"}</span>
               </div>
               <h3 className={styles.resultTitle}>{report.aiPlan.headline}</h3>
               <div className={styles.resultMeta}>
@@ -284,6 +379,28 @@ export function AiAdvisor() {
                 {report.aiPlan.actionSteps.map((s, i) => <li key={i}>{s}</li>)}
               </ol>
               <p className={styles.itemMuted}><strong>省钱/备选退路：</strong>{report.aiPlan.backupTip}</p>
+              {report.aiPlan.pitfalls.length > 0 && (
+                <div>
+                  <p className={styles.itemMuted} style={{ marginBottom: 4 }}><strong>AI 重点提醒</strong></p>
+                  <ul className={styles.warnList}>
+                    {report.aiPlan.pitfalls.map((tip, i) => <li key={i}>{tip}</li>)}
+                  </ul>
+                </div>
+              )}
+              {(report.aiPlan.recommendedChannels.length > 0 || report.aiPlan.recommendedSkills.length > 0) && (
+                <div className={styles.metaRow}>
+                  {report.aiPlan.recommendedChannels.map((ch) => (
+                    <Link className="tag cyan" key={`ch-${ch}`} href="/discover/news?tab=channels">
+                      推荐渠道 · {ch}
+                    </Link>
+                  ))}
+                  {report.aiPlan.recommendedSkills.map((sk) => (
+                    <Link className="tag" key={`sk-${sk}`} href="/discover/skills">
+                      推荐 Skill · {sk}
+                    </Link>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

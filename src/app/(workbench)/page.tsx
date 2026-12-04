@@ -46,7 +46,15 @@ export default function HomePage() {
       </article>}
       {(data.sharedQuotas ?? []).map((pool) => <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} />)}
       {data.accounts.map((account) => <ResourceCard key={account.id} account={account} balanceOnly onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} />)}
-      {!data.personalCodex && !(data.sharedQuotas?.length) && !data.accounts.length && <p className="empty">暂无账户</p>}
+      {!data.personalCodex && !(data.sharedQuotas?.length) && !data.accounts.length && (
+        <div className={discoverStyles.leadBar} style={{ gridColumn: "1 / -1" }}>
+          <div className={discoverStyles.leadCopy}>
+            <strong>还没有接入中转站或包月订阅</strong>
+            <p>30 秒接入你的 Sub2API / New API 中转站、智谱 GLM 或 ChatGPT/Claude 包月，自动追踪余额与续费日。</p>
+          </div>
+          <Link className="button small primary" href="/ai?guide=1">打开接入指引 <ArrowUpRight size={14} /></Link>
+        </div>
+      )}
     </div>
   </section>;
   return <ClientPage>

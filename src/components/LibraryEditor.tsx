@@ -207,15 +207,36 @@ export function LibraryEditor({
           <textarea name="body" rows={kind === "skill" ? 8 : 5} defaultValue={draft.body} maxLength={60_000} required={!optionalBody} />
         </label>
 
-        {(kind === "case" || kind === "guide") && (
+        {(kind === "case" || kind === "guide" || kind === "skill") && (
           <>
             <label className="field">
-              示例提示词（可选）
-              <textarea name="promptExample" rows={3} defaultValue={draft.promptExample} maxLength={4000} placeholder="用占位符代替客户名称、原始记录等私人信息" />
+              {kind === "skill" ? "效果演示 · 触发指令 / 用户输入示例（可选）" : "示例提示词（可选）"}
+              <textarea
+                name="promptExample"
+                rows={3}
+                defaultValue={draft.promptExample}
+                maxLength={4000}
+                placeholder={
+                  kind === "skill"
+                    ? "例如：收工，帮我把今天的改动和下一步写进 HANDOFF.md，方便明天换工具继续"
+                    : "用占位符代替客户名称、原始记录等私人信息"
+                }
+              />
             </label>
             <label className="field">
-              {kind === "guide" ? "结果检查方法（可选）" : "实际效果与经验"}
-              <textarea name="outcome" rows={3} defaultValue={draft.outcome} maxLength={4000} required={kind === "case"} />
+              {kind === "skill" ? "效果演示 · 产出效果预览（可选）" : kind === "guide" ? "结果检查方法（可选）" : "实际效果与经验"}
+              <textarea
+                name="outcome"
+                rows={kind === "skill" ? 6 : 3}
+                defaultValue={draft.outcome}
+                maxLength={4000}
+                required={kind === "case"}
+                placeholder={
+                  kind === "skill"
+                    ? "粘贴启用该 Skill 后的真实输出样例或对比效果，成员在仓库里点「效果演示」即可直观预览"
+                    : undefined
+                }
+              />
             </label>
           </>
         )}

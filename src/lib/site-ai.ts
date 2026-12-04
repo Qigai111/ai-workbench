@@ -7,6 +7,7 @@ import type { z } from "zod";
 import {
   consumeSiteAiQuota,
   readSiteAiCache,
+  readTodaySiteAiSummary,
   readUserDailyAiCalls,
   recordSiteAiTokens,
   resolveSiteAiConfig,
@@ -70,26 +71,46 @@ export function buildChatCompletionsUrl(baseUrl: string): string {
 
 export function extractJsonFromModelText(raw: string): unknown {
   // Remove reasoning blocks produced by R1 / thinking models.
-  const withoutThinking = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-  const fenced = withoutThinking.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  const withoutThinking = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^[\s\S]*?<\/think>/i, "")
+    .trim();
+  const fenced = withoutThinking.match(/```(?:json)?\s*([\s\S]*?)(?:```|$)/i);
   const candidate = (fenced ? fenced[1] : withoutThinking).trim();
 
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    // Fallback: locate outermost JSON object or array.
-    const firstBrace = candidate.indexOf("{");
-    const lastBrace = candidate.lastIndexOf("}");
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+  const tryParse = (text: string): { ok: true; value: unknown } | { ok: false } => {
+    try {
+      return { ok: true, value: JSON.parse(text) };
+    } catch {
+      const repaired = text.replace(/,\s*([}\]])/g, "$1");
+      if (repaired !== text) {
+        try {
+          return { ok: true, value: JSON.parse(repaired) };
+        } catch {
+          return { ok: false };
+        }
+      }
+      return { ok: false };
     }
-    const firstBracket = candidate.indexOf("[");
-    const lastBracket = candidate.lastIndexOf("]");
-    if (firstBracket !== -1 && lastBracket > firstBracket) {
-      return JSON.parse(candidate.slice(firstBracket, lastBracket + 1));
-    }
-    throw new Error("模型未返回有效的 JSON 格式");
+  };
+
+  const direct = tryParse(candidate);
+  if (direct.ok) return direct.value;
+
+  // Fallback: locate outermost JSON object or array.
+  const firstBrace = candidate.indexOf("{");
+  const lastBrace = candidate.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const obj = tryParse(candidate.slice(firstBrace, lastBrace + 1));
+    if (obj.ok) return obj.value;
   }
+  const firstBracket = candidate.indexOf("[");
+  const lastBracket = candidate.lastIndexOf("]");
+  if (firstBracket !== -1 && lastBracket > firstBracket) {
+    const arr = tryParse(candidate.slice(firstBracket, lastBracket + 1));
+    if (arr.ok) return arr.value;
+  }
+  throw new Error("模型未返回有效的 JSON 格式");
 }
 
 export function hashAiCacheKey(parts: unknown): string {
@@ -101,7 +122,7 @@ export type AiFetchLike = (url: string, init: RequestInit) => Promise<{ status: 
 async function defaultSafeFetch(url: string, init: RequestInit): Promise<{ status: number; text: string }> {
   const addresses = await resolveSafeAiAddresses(url);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 35_000);
+  const timer = setTimeout(() => controller.abort(), 45_000);
   let agent: Agent | undefined;
   try {
     if (addresses) {
@@ -156,21 +177,42 @@ async function defaultSafeFetch(url: string, init: RequestInit): Promise<{ statu
 }
 
 interface RawChatCompletion {
-  choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
+  choices?: Array<{
+    finish_reason?: string | null;
+    message?: {
+      content?: string | Array<{ type?: string; text?: string }> | null;
+      reasoning_content?: string | null;
+    };
+  }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
   error?: { message?: string };
 }
 
-function readMessageContent(parsed: RawChatCompletion): string {
-  const content = parsed.choices?.[0]?.message?.content;
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
+function readMessageContent(parsed: RawChatCompletion): { content: string; finishReason: string } {
+  const choice = parsed.choices?.[0];
+  const finishReason = String(choice?.finish_reason ?? "");
+  const rawContent = choice?.message?.content;
+  let content = "";
+  if (typeof rawContent === "string") {
+    content = rawContent.trim();
+  } else if (Array.isArray(rawContent)) {
+    content = rawContent
       .map((part) => (typeof part?.text === "string" ? part.text : ""))
       .join("\n")
       .trim();
   }
-  return "";
+  if (!content && typeof choice?.message?.reasoning_content === "string") {
+    const reasoning = choice.message.reasoning_content.trim();
+    if (reasoning.includes("{") && reasoning.includes("}")) {
+      content = reasoning;
+    }
+  }
+  return { content, finishReason };
+}
+
+function isUnsupportedJsonModeError(status: number, detail: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+  return /response_format|json_object|json mode|unsupported|invalid.*parameter|unknown.*field/i.test(detail);
 }
 
 async function requestChatCompletion(
@@ -179,25 +221,45 @@ async function requestChatCompletion(
   maxTokens: number,
   temperature: number,
   fetchImpl: AiFetchLike = defaultSafeFetch,
-): Promise<{ content: string; inputTokens: number; outputTokens: number }> {
+  options?: { jsonMode?: boolean },
+): Promise<{ content: string; finishReason: string; inputTokens: number; outputTokens: number }> {
   const endpoint = buildChatCompletionsUrl(config.baseUrl);
-  const body = JSON.stringify({
-    model: config.model,
-    temperature,
-    max_tokens: maxTokens,
-    messages,
-  });
+  const send = async (useJsonMode: boolean) => {
+    const payload: Record<string, unknown> = {
+      model: config.model,
+      temperature,
+      max_tokens: maxTokens,
+      messages,
+    };
+    if (useJsonMode) {
+      payload.response_format = { type: "json_object" };
+    }
+    return fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${config.apiKey}`,
+        "User-Agent": "ai-workbench/0.1",
+      },
+      body: JSON.stringify(payload),
+    });
+  };
 
-  const { status, text } = await fetchImpl(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      Authorization: `Bearer ${config.apiKey}`,
-      "User-Agent": "ai-workbench/0.1",
-    },
-    body,
-  });
+  let { status, text } = await send(Boolean(options?.jsonMode));
+
+  if (options?.jsonMode && (status === 400 || status === 422)) {
+    let errText = text;
+    try {
+      const errJson = JSON.parse(text) as RawChatCompletion;
+      if (errJson.error?.message) errText = String(errJson.error.message);
+    } catch {
+      // Keep raw text for error pattern check.
+    }
+    if (isUnsupportedJsonModeError(status, errText) || status === 400) {
+      ({ status, text } = await send(false));
+    }
+  }
 
   let parsed: RawChatCompletion;
   try {
@@ -211,13 +273,15 @@ async function requestChatCompletion(
     throw new SiteAiError(`AI 接口返回错误（HTTP ${status}）${detail}`, status === 429 ? 429 : 502, "upstream");
   }
 
-  const content = readMessageContent(parsed);
+  const { content, finishReason } = readMessageContent(parsed);
   if (!content) {
-    throw new SiteAiError("AI 接口未返回有效文本内容", 502, "upstream");
+    const hint = finishReason === "length" ? "AI 思考过程耗尽输出长度，正在重试" : "AI 接口未返回有效文本内容";
+    throw new SiteAiError(hint, 502, "upstream");
   }
 
   return {
     content,
+    finishReason,
     inputTokens: Number(parsed.usage?.prompt_tokens ?? 0),
     outputTokens: Number(parsed.usage?.completion_tokens ?? 0),
   };
@@ -229,6 +293,7 @@ export interface CallSiteAiJsonOptions<T> {
   systemPrompt: string;
   userPrompt: string;
   schema: z.ZodType<T>;
+  normalize?: (raw: unknown) => unknown;
   cacheKey?: string;
   cacheTtlMs?: number;
   bypassCache?: boolean;
@@ -245,6 +310,13 @@ export interface SiteAiJsonResult<T> {
   remainingToday: number;
 }
 
+function shouldRetrySiteAiError(error: unknown): boolean {
+  if (!(error instanceof SiteAiError)) return false;
+  if (error.code === "parse") return true;
+  if (error.code === "upstream" && error.status >= 500) return true;
+  return false;
+}
+
 export async function callSiteAiJson<T>(options: CallSiteAiJsonOptions<T>): Promise<SiteAiJsonResult<T>> {
   const config = resolveSiteAiConfig();
   if (!config.enabled || !config.configured) {
@@ -258,7 +330,8 @@ export async function callSiteAiJson<T>(options: CallSiteAiJsonOptions<T>): Prom
   if (options.cacheKey && !options.bypassCache) {
     const hit = readSiteAiCache<T>(options.feature, options.cacheKey, nowMs);
     if (hit) {
-      const parsed = options.schema.safeParse(hit.data);
+      const normalizedHit = options.normalize ? options.normalize(hit.data) : hit.data;
+      const parsed = options.schema.safeParse(normalizedHit);
       if (parsed.success) {
         const used = isSystem ? 0 : readUserDailyAiCalls(options.userId);
         return {
@@ -272,43 +345,81 @@ export async function callSiteAiJson<T>(options: CallSiteAiJsonOptions<T>): Prom
     }
   }
 
+  const usedBefore = isSystem
+    ? (readTodaySiteAiSummary().byFeature[options.feature]?.calls ?? 0)
+    : readUserDailyAiCalls(options.userId);
+  if (usedBefore >= dailyLimit) {
+    throw new SiteAiError(`今日站点 AI 使用次数已达上限（${dailyLimit} 次/天），请明天再试`, 429, "quota");
+  }
+
+  const baseMaxTokens = options.maxTokens ?? 1400;
+  const baseTemp = options.temperature ?? 0.3;
+  let validatedData: T | null = null;
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const retryNote = attempt === 1
+      ? "\n\n【重要提醒】上一次输出未通过 JSON 校验或被截断。请不要输出任何思考过程、前缀说明或 Markdown 代码块，严格只输出一个简明完整的合法 JSON 对象。"
+      : "";
+    try {
+      const completion = await requestChatCompletion(
+        config,
+        [
+          { role: "system", content: `${options.systemPrompt}${retryNote}` },
+          { role: "user", content: options.userPrompt },
+        ],
+        attempt === 0 ? baseMaxTokens : Math.min(4000, Math.round(baseMaxTokens * 1.4)),
+        attempt === 0 ? baseTemp : Math.min(baseTemp, 0.15),
+        options.fetchImpl,
+        { jsonMode: attempt === 0 },
+      );
+
+      totalInputTokens += completion.inputTokens;
+      totalOutputTokens += completion.outputTokens;
+
+      let rawJson: unknown;
+      try {
+        rawJson = extractJsonFromModelText(completion.content);
+      } catch {
+        throw new SiteAiError("AI 返回结果格式异常，请稍后重试", 502, "parse");
+      }
+
+      const candidate = options.normalize ? options.normalize(rawJson) : rawJson;
+      const validated = options.schema.safeParse(candidate);
+      if (!validated.success) {
+        throw new SiteAiError("AI 返回字段不完整，请稍后重试", 502, "parse");
+      }
+
+      validatedData = validated.data;
+      break;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0 && shouldRetrySiteAiError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  if (validatedData === null) {
+    throw lastError instanceof Error ? lastError : new SiteAiError("AI 返回结果异常，请稍后重试", 502, "parse");
+  }
+
   const quota = consumeSiteAiQuota(options.userId, options.feature, dailyLimit);
   if (!quota.allowed) {
     throw new SiteAiError(`今日站点 AI 使用次数已达上限（${dailyLimit} 次/天），请明天再试`, 429, "quota");
   }
-
-  const completion = await requestChatCompletion(
-    config,
-    [
-      { role: "system", content: options.systemPrompt },
-      { role: "user", content: options.userPrompt },
-    ],
-    options.maxTokens ?? 1200,
-    options.temperature ?? 0.3,
-    options.fetchImpl,
-  );
-
-  recordSiteAiTokens(options.userId, options.feature, completion.inputTokens, completion.outputTokens);
-
-  let rawJson: unknown;
-  try {
-    rawJson = extractJsonFromModelText(completion.content);
-  } catch {
-    throw new SiteAiError("AI 返回结果格式异常，请稍后重试", 502, "parse");
-  }
-
-  const validated = options.schema.safeParse(rawJson);
-  if (!validated.success) {
-    throw new SiteAiError("AI 返回字段不完整，请稍后重试", 502, "parse");
-  }
+  recordSiteAiTokens(options.userId, options.feature, totalInputTokens, totalOutputTokens);
 
   const createdAt = new Date(nowMs).toISOString();
   if (options.cacheKey && options.cacheTtlMs) {
-    writeSiteAiCache(options.feature, options.cacheKey, validated.data, config.model, options.cacheTtlMs, nowMs);
+    writeSiteAiCache(options.feature, options.cacheKey, validatedData, config.model, options.cacheTtlMs, nowMs);
   }
 
   return {
-    data: validated.data,
+    data: validatedData,
     cached: false,
     model: config.model,
     createdAt,

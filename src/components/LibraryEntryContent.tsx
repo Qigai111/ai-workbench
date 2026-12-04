@@ -23,12 +23,12 @@ export function LibraryEntryContent({ entry }: { entry: LibraryEntry }) {
   const fields = [
     ["适用任务", entry.task], ["适用工具", entry.tool], ["模型", entry.model], ["使用渠道", entry.channel],
     ["版本", entry.version], ["许可证", entry.license], [bodyLabel(entry.kind), entry.body],
-    [entry.kind === "guide" ? "结果检查方法" : "实际效果与经验", entry.outcome],
+    [entry.kind === "skill" ? "效果演示 · 产出样例" : entry.kind === "guide" ? "结果检查方法" : "实际效果与经验", entry.outcome],
     ["费用说明", entry.pricing || (entry.kind === "channel" ? "未知" : "")],
     ["地区与使用条件", entry.region || (entry.kind === "channel" ? "未知" : "")],
   ];
   return <dl className="library-content">{fields.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-    {entry.promptExample && <div><dt>示例提示词</dt><dd>{entry.promptExample}</dd><dd><CopyLibraryText text={entry.promptExample} label="复制提示词" /></dd></div>}
+    {entry.promptExample && <div><dt>{entry.kind === "skill" ? "效果演示 · 触发指令" : "示例提示词"}</dt><dd>{entry.promptExample}</dd><dd><CopyLibraryText text={entry.promptExample} label={entry.kind === "skill" ? "复制触发词" : "复制提示词"} /></dd></div>}
   </dl>;
 }
 

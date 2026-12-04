@@ -68,12 +68,13 @@ describe("site-ai helpers", () => {
     expect(buildChatCompletionsUrl("https://relay.example.com/v1/chat/completions")).toBe("https://relay.example.com/v1/chat/completions");
   });
 
-  it("extracts JSON from fenced and thinking-wrapped responses", () => {
-    expect(extractJsonFromModelText("<think>reasoning</think>\n```json\n{\"ok\":true,\"items\":[1,2]}\n```")).toEqual({
+  it("extracts JSON from fenced, trailing-comma, and thinking-wrapped responses", () => {
+    expect(extractJsonFromModelText("<think>reasoning</think>\n```json\n{\"ok\":true,\"items\":[1,2,]}\n```")).toEqual({
       ok: true,
       items: [1, 2],
     });
-    expect(extractJsonFromModelText("Here is the JSON:\n{\"score\":95}\nDone.")).toEqual({ score: 95 });
+    expect(extractJsonFromModelText("Here is the JSON:\n{\"score\":95,}\nDone.")).toEqual({ score: 95 });
+    expect(extractJsonFromModelText("internal notes</think>\n```json\n{\"headline\":\"ready\"}")).toEqual({ headline: "ready" });
   });
 
   it("checks admin role and masks API keys safely", () => {
@@ -228,5 +229,121 @@ describe("site-ai config, quota, and cache", () => {
         fetchImpl: mockFetch,
       }),
     ).rejects.toBeInstanceOf(SiteAiError);
+  });
+
+  it("downgrades unsupported response_format, auto-retries transient first-call failures, and never burns quota on failure", async () => {
+    saveSiteAiConfig(1, {
+      enabled: true,
+      baseUrl: "https://relay.example.com/v1",
+      apiKey: "sk-test-retry-0001",
+      model: "thinking-model",
+      dailyUserLimit: 3,
+    });
+
+    const schema = z.object({ headline: z.string().min(2) });
+
+    // Case 1: Provider rejects response_format with HTTP 400 -> auto-downgrades without response_format and succeeds.
+    const bodies: Array<Record<string, unknown>> = [];
+    const downgradeFetch = async (_url: string, init: RequestInit) => {
+      const payload = JSON.parse(String(init.body)) as Record<string, unknown>;
+      bodies.push(payload);
+      if (payload.response_format) {
+        return {
+          status: 400,
+          text: JSON.stringify({ error: { message: "response_format json_object is unsupported by this model" } }),
+        };
+      }
+      return {
+        status: 200,
+        text: JSON.stringify({ choices: [{ message: { content: "{\"headline\":\"downgraded-ok\"}" } }] }),
+      };
+    };
+    const r1 = await callSiteAiJson({
+      userId: 2,
+      feature: "advisor",
+      systemPrompt: "sys",
+      userPrompt: "u1",
+      schema,
+      cacheKey: "k-downgrade",
+      cacheTtlMs: 60_000,
+      fetchImpl: downgradeFetch,
+    });
+    expect(r1.data.headline).toBe("downgraded-ok");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].response_format).toEqual({ type: "json_object" });
+    expect(bodies[1].response_format).toBeUndefined();
+    expect(readUserDailyAiCalls(2)).toBe(1);
+
+    // Case 2: Attempt 1 returns truncated invalid JSON -> automatic retry succeeds and consumes only 1 quota.
+    let attempt = 0;
+    const flakyFetch = async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return {
+          status: 200,
+          text: JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "{\"headline\":\"cut-off" } }] }),
+        };
+      }
+      return {
+        status: 200,
+        text: JSON.stringify({
+          choices: [{ message: { content: "", reasoning_content: "thinking...\n{\"headline\":\"retry-recovered\"}" } }],
+        }),
+      };
+    };
+    const r2 = await callSiteAiJson({
+      userId: 2,
+      feature: "advisor",
+      systemPrompt: "sys",
+      userPrompt: "u2",
+      schema,
+      cacheKey: "k-retry",
+      cacheTtlMs: 60_000,
+      fetchImpl: flakyFetch,
+    });
+    expect(r2.data.headline).toBe("retry-recovered");
+    expect(attempt).toBe(2);
+    expect(readUserDailyAiCalls(2)).toBe(2);
+
+    // Case 3: Total failure (all attempts fail) must NOT consume daily quota.
+    const brokenFetch = async () => ({
+      status: 502,
+      text: JSON.stringify({ error: { message: "upstream bad gateway" } }),
+    });
+    await expect(
+      callSiteAiJson({
+        userId: 2,
+        feature: "advisor",
+        systemPrompt: "sys",
+        userPrompt: "u3",
+        schema,
+        fetchImpl: brokenFetch,
+      }),
+    ).rejects.toMatchObject({ status: 502, code: "upstream" });
+    expect(readUserDailyAiCalls(2)).toBe(2);
+
+    // Case 4: bypassCache forces fresh generation instead of returning stale cache.
+    let freshCalls = 0;
+    const r3 = await callSiteAiJson({
+      userId: 2,
+      feature: "advisor",
+      systemPrompt: "sys",
+      userPrompt: "u1",
+      schema,
+      cacheKey: "k-downgrade",
+      cacheTtlMs: 60_000,
+      bypassCache: true,
+      fetchImpl: async () => {
+        freshCalls += 1;
+        return {
+          status: 200,
+          text: JSON.stringify({ choices: [{ message: { content: "{\"headline\":\"fresh-bypass\"}" } }] }),
+        };
+      },
+    });
+    expect(freshCalls).toBe(1);
+    expect(r3.cached).toBe(false);
+    expect(r3.data.headline).toBe("fresh-bypass");
+    expect(readUserDailyAiCalls(2)).toBe(3);
   });
 });

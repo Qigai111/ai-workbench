@@ -68,9 +68,9 @@ export interface RadarSyncStatus {
 }
 
 export const LEADERBOARD_CATEGORY_META: Record<LeaderboardCategory, { label: string; desc: string }> = {
-  text: { label: "综合最强", desc: "Artificial Analysis / LMArena 综合能力指数排名（推理、知识与日常对话）" },
-  code: { label: "编程最强", desc: "Artificial Analysis / LMArena 编程专项指数排名（代码生成与工程排错）" },
-  vision: { label: "图像与多模态", desc: "Artificial Analysis / LMArena 视觉与文生图 Elo 排名" },
+  text: { label: "综合最强", desc: "Chatbot Arena 盲测 Elo / Artificial Analysis 综合能力排行（对话、推理与知识）" },
+  code: { label: "编程最强", desc: "Chatbot Arena Coding Elo / 工程编程专项排行（代码生成、排错与重构）" },
+  vision: { label: "图像与多模态", desc: "Chatbot Arena 视觉理解 Elo / 文生图排行（识图、图表推理与多模态）" },
 };
 
 export const PRICING_CATEGORY_META: Record<PricingCategory, { label: string }> = {

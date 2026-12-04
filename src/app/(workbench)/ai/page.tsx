@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { ChevronDown, Compass, LoaderCircle, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
+import { ConnectGuideModal } from "@/components/ConnectGuideModal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
 import { ResourceCard } from "@/components/ResourceCard";
@@ -11,22 +13,24 @@ import { SharedQuotaCard } from "@/components/SharedQuotaCard";
 import { Sub2ApiDetails } from "@/components/Sub2ApiUsage";
 import { UsageTrend } from "@/components/UsageTrend";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
+import { ADAPTER_CONNECT_GUIDES, capabilityDisplayLabel } from "@/lib/connect-guides";
 import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import type { Account } from "@/lib/types";
+import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
 interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; }
 
 const initialAccount = { name: "", kind: "relay" as Account["kind"], adapter: "newapi" as Account["adapter"], baseUrl: "", currency: "USD", siteTimezone: "Asia/Shanghai", credential: "", credentialKind: "account_token" as "account_token" | "model_key" };
 
 function capabilityLabel(key: string, adapter: Account["adapter"]): string {
-  if (adapter === "sub2api" && key === "account") return "Key 用量接口";
-  if (adapter === "glmcoding") return ({ account: "账户认证", plan: "套餐用量", fiveHour: "5 小时额度", weekly: "周额度", mcp: "MCP 额度" } as Record<string, string>)[key] || key;
-  return ({ status: "站点状态", account: "账户余额", todayUsage: "今日消费", plan: "套餐计划" } as Record<string, string>)[key] || key;
+  return capabilityDisplayLabel(key, adapter);
 }
 
-export default function AiPage() {
+function AiPageInner() {
+  const searchParams = useSearchParams();
   const accounts = useApi<AccountResponse>("/api/accounts", { accounts: [], sharedQuotas: [] });
   const [accountForm, setAccountForm] = useState(initialAccount);
+  const [guideOpen, setGuideOpen] = useState(searchParams.get("guide") === "1");
   const [modal, setModal] = useState(false);
   const [editingAccount, setEditingAccount] = useState<number | null>(null);
   const [editingOrigin, setEditingOrigin] = useState<{ adapter: Account["adapter"]; baseUrl: string; hasCredential: boolean } | null>(null);
@@ -34,8 +38,41 @@ export default function AiPage() {
   const [manualForm, setManualForm] = useState({ consumedQuota: "", balanceQuota: "", remainingQuota: "" });
   const [message, setMessage] = useState("");
   const [formError, setFormError] = useState("");
+  const [draftProbeOk, setDraftProbeOk] = useState("");
+  const [draftProbing, setDraftProbing] = useState(false);
   const [saving, setSaving] = useState(false);
   const { refreshAccount, refreshing } = useAccountRefresh(accounts.refresh, setMessage);
+
+  const probeDraftInModal = async () => {
+    if (draftProbing || saving) return;
+    setDraftProbing(true);
+    setFormError("");
+    setDraftProbeOk("");
+    try {
+      const needsSiteUrl = accountForm.adapter === "sub2api" || accountForm.adapter === "newapi" || accountForm.adapter === "oneapi";
+      const result = await apiRequest<{ capabilities: Record<string, boolean> }>("/api/accounts/probe-draft", {
+        method: "POST",
+        body: JSON.stringify({
+          name: accountForm.name.trim() || "连接测试",
+          kind: "relay",
+          adapter: accountForm.adapter,
+          baseUrl: needsSiteUrl ? (accountForm.baseUrl || null) : null,
+          currency: accountForm.currency,
+          siteTimezone: accountForm.siteTimezone,
+          credential: accountForm.credential.trim(),
+          credentialKind: accountForm.adapter === "sub2api" ? "model_key" : accountForm.credentialKind,
+        }),
+      });
+      const labels = Object.entries(result.capabilities)
+        .filter(([, ok]) => ok)
+        .map(([k]) => capabilityLabel(k, accountForm.adapter));
+      setDraftProbeOk(`连接测试通过：${labels.join("、") || "账户认证成功"}`);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "连接测试失败");
+    } finally {
+      setDraftProbing(false);
+    }
+  };
 
   const probeAccount = async (account: Account) => {
     if (account.adapter === "manual") { setMessage("手动账户不需要连接测试"); return; }
@@ -99,11 +136,20 @@ export default function AiPage() {
       : accountForm.baseUrl.trim().replace(/\/+$/, "");
   const targetChanged = Boolean(editingOrigin && (accountForm.adapter !== editingOrigin.adapter || normalizedBaseUrl !== editingOrigin.baseUrl));
   const credentialRequired = !isCodex && !isManual && (!editingAccount || targetChanged || !editingOrigin?.hasCredential);
-  const addAccount = () => { setFormError(""); setEditingAccount(null); setEditingOrigin(null); setAccountForm(initialAccount); setModal(true); };
+  const addAccount = () => { setFormError(""); setDraftProbeOk(""); setEditingAccount(null); setEditingOrigin(null); setAccountForm(initialAccount); setModal(true); };
+  const activeAdapterGuide =
+    accountForm.adapter === "sub2api" ||
+    accountForm.adapter === "newapi" ||
+    accountForm.adapter === "oneapi" ||
+    accountForm.adapter === "glmcoding" ||
+    accountForm.adapter === "opencodego"
+      ? ADAPTER_CONNECT_GUIDES[accountForm.adapter]
+      : null;
   return <ClientPage>
     <WorkspaceHeader area="ai">
       <button className="icon-button" onClick={() => void accounts.refresh()} aria-label="刷新列表" title="刷新列表"><RefreshCw size={16} /></button>
-      <button className="button primary" onClick={addAccount}><Plus size={15} />添加账户</button>
+      <button className="button" onClick={addAccount}><Plus size={15} />高级添加</button>
+      <button className="button primary" onClick={() => setGuideOpen(true)}><Compass size={15} />接入指引</button>
     </WorkspaceHeader>
     {accounts.error && <div className="notice page-error" role="alert">{accounts.error}</div>}
     <div className="page-grid"><section aria-label="中转站与套餐账户">
@@ -131,7 +177,21 @@ export default function AiPage() {
             {account.adapter !== "sub2api" && account.adapter !== "glmcoding" && account.adapter !== "codex" && <button className="button small" onClick={() => { setFormError(""); setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
             <button className="button small" onClick={() => editAccount(account)}><Pencil size={13} />编辑</button><button className="button small danger" onClick={() => void removeAccount(account)}><Trash2 size={13} />归档</button>
           </div>
-      </ResourceCard>)}</div> : <div className="empty empty-line">{accounts.loading ? "正在读取账户…" : "暂无 AI 账户"}</div>}
+      </ResourceCard>)}</div> : accounts.loading ? <div className="empty empty-line">正在读取账户…</div> : (
+        <div className={discoverStyles.leadBar} style={{ padding: "22px 24px" }}>
+          <div className={discoverStyles.leadCopy}>
+            <h2>还没有接入任何 AI 中转站或套餐账户</h2>
+            <p>支持 Sub2API、New API / One API 中转站、智谱 GLM Coding Plan、OpenCode Go 自动同步余额，也支持一键登记 ChatGPT / Claude / Cursor 等常规包月订阅。</p>
+          </div>
+          <div className={discoverStyles.leadActions}>
+            <button type="button" className="button primary" onClick={() => setGuideOpen(true)}>
+              <Compass size={15} aria-hidden="true" />
+              打开 30 秒接入指引
+            </button>
+            <Link className="button" href="/finance#subscriptions">去管理订阅账单</Link>
+          </div>
+        </div>
+      )}
     </section></div>
     {manualAccount && <Modal title={`手动更新额度 · ${manualAccount.name}`} onClose={() => { if (!saving) setManualAccount(null); }}><form className="form" onSubmit={saveManualUsage}>
       <div className="notice">按站点的原始 quota 单位填写。留空的字段显示为未知。</div>
@@ -146,8 +206,23 @@ export default function AiPage() {
       <div className="field"><label htmlFor="account-adapter">适配器</label><select id="account-adapter" value={accountForm.adapter} disabled={Boolean(editingAccount && isCodex)} onChange={(event) => setAccountForm({ ...accountForm, adapter: event.target.value as Account["adapter"], baseUrl: "", credential: "" })}>
         <option value="newapi">New API</option><option value="oneapi">One API</option><option value="sub2api">Sub2API（模型 Key）</option><option value="opencodego">OpenCode Go</option><option value="glmcoding">GLM Coding Plan</option><option value="codex" disabled={Boolean(editingAccount && !isCodex)}>ChatGPT · Codex</option><option value="manual">手动</option>
       </select></div>
-      {needsBaseUrl && <div className="field"><label htmlFor="account-url">站点地址</label><input id="account-url" type="url" required value={accountForm.baseUrl} onChange={(event) => setAccountForm({ ...accountForm, baseUrl: event.target.value })} placeholder={isSub2Api ? "https://example.com/v1" : "https://example.com"} /></div>}
-      {isCodex ? <div className="notice">保存后，在账户的「明细与管理」里查看服务器授权命令。</div> : isManual ? <div className="notice">{editingAccount && editingOrigin?.hasCredential ? "切换为手动账户后，原有访问凭据和站点地址将被清除。" : "手动账户不配置访问凭据，可通过卡片手动录入额度。"}</div> : <div className="field"><label htmlFor="account-key">{isSub2Api ? "模型 API Key" : isPlan ? "API Key" : "账户访问凭据"}</label><input id="account-key" type="password" required={credentialRequired} autoComplete="new-password" value={accountForm.credential} onChange={(event) => setAccountForm({ ...accountForm, credential: event.target.value })} placeholder={editingAccount ? (credentialRequired ? "更改站点或适配器后需重新填写凭据" : "留空保留原凭据") : undefined} /></div>}
+      {activeAdapterGuide && (
+        <div className="notice" style={{ display: "grid", gap: 4 }}>
+          <strong>{activeAdapterGuide.title} 接入提示</strong>
+          <span>{activeAdapterGuide.pitfall}</span>
+        </div>
+      )}
+      {needsBaseUrl && <div className="field"><label htmlFor="account-url">站点地址</label><input id="account-url" type="url" required value={accountForm.baseUrl} onChange={(event) => { setAccountForm({ ...accountForm, baseUrl: event.target.value }); setDraftProbeOk(""); }} placeholder={activeAdapterGuide?.urlPlaceholder || (isSub2Api ? "https://example.com/v1" : "https://example.com")} /></div>}
+      {isCodex ? <div className="notice">保存后，在账户的「明细与管理」里查看服务器授权命令；Windows 用户建议直接去「Codex 本机同步」页一键配置。</div> : isManual ? <div className="notice">{editingAccount && editingOrigin?.hasCredential ? "切换为手动账户后，原有访问凭据和站点地址将被清除。" : "手动账户不配置访问凭据，可通过卡片手动录入额度。"}</div> : <div className="field"><label htmlFor="account-key">{activeAdapterGuide?.keyLabel || (isSub2Api ? "模型 API Key" : isPlan ? "API Key" : "账户访问凭据")}</label><input id="account-key" type="password" required={credentialRequired} autoComplete="new-password" value={accountForm.credential} onChange={(event) => { setAccountForm({ ...accountForm, credential: event.target.value }); setDraftProbeOk(""); }} placeholder={editingAccount ? (credentialRequired ? "更改站点或适配器后需重新填写凭据" : "留空保留原凭据") : activeAdapterGuide?.keyPlaceholder} /></div>}
+      {!isCodex && !isManual && accountForm.credential.trim().length >= 4 && (
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+          <button type="button" className="button small" disabled={draftProbing || saving} onClick={() => void probeDraftInModal()}>
+            {draftProbing ? <LoaderCircle size={13} className="sync-spinner" aria-hidden="true" /> : <ShieldCheck size={13} aria-hidden="true" />}
+            {draftProbing ? "测试中…" : "先测试连接"}
+          </button>
+          {draftProbeOk && <span className="secondary-text" style={{ color: "var(--forest)", fontWeight: 600 }}>{draftProbeOk}</span>}
+        </div>
+      )}
       {!isSub2Api && !isCodex && <details className="form-options"><summary>高级设置 <ChevronDown size={14} aria-hidden="true" /></summary><div className="form-row">
         <div className="field"><label htmlFor="account-currency">币种</label><input id="account-currency" value={accountForm.currency} onChange={(event) => setAccountForm({ ...accountForm, currency: event.target.value.toUpperCase() })} /></div>
         <div className="field"><label htmlFor="account-timezone">站点时区</label><input id="account-timezone" value={accountForm.siteTimezone} onChange={(event) => setAccountForm({ ...accountForm, siteTimezone: event.target.value })} /></div>
@@ -156,6 +231,23 @@ export default function AiPage() {
       {formError && <p className="notice" role="alert">{formError}</p>}
       <div className="form-actions"><button type="button" className="button" disabled={saving} onClick={() => setModal(false)}>取消</button><button className="button primary" disabled={saving}>{saving ? "保存中…" : "保存账户"}</button></div>
     </form></Modal>}
+    {guideOpen && (
+      <ConnectGuideModal
+        onClose={() => setGuideOpen(false)}
+        onSuccess={async (msg) => {
+          await accounts.refresh();
+          setMessage(msg);
+        }}
+      />
+    )}
     {message && <button className="toast" onClick={() => setMessage("")}>{message}</button>}
   </ClientPage>;
+}
+
+export default function AiPage() {
+  return (
+    <Suspense fallback={<div className="empty empty-line">正在读取账户…</div>}>
+      <AiPageInner />
+    </Suspense>
+  );
 }

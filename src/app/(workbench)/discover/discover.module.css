@@ -981,6 +981,56 @@
   color: var(--forest);
 }
 
+/* Skill Demo Showcase */
+.skillDemoSnippet {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--panel-soft);
+  border: 1px dashed var(--accent-line);
+  display: grid;
+  gap: 6px;
+  font-size: 13.5px;
+}
+
+.skillDemoStage {
+  display: grid;
+  gap: 14px;
+  padding: 18px 24px 22px;
+}
+
+.skillDemoBlock {
+  display: grid;
+  gap: 8px;
+}
+
+.skillDemoPrompt {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--forest);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.skillDemoOutput {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: #17211d;
+  color: #e8f3ee;
+  border: 1px solid #263932;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 13px;
+  line-height: 1.6;
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 1024px) {
   .advisorGrid,
   .reportTwoCol,
@@ -991,7 +1041,8 @@
 }
 
 @media (max-width: 640px) {
-  .wizardBody {
+  .wizardBody,
+  .skillDemoStage {
     padding: 14px 16px 18px;
   }
 

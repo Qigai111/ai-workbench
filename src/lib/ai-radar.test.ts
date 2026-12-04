@@ -8,6 +8,8 @@ import { closeIdentity, setLogin } from "@/db/identity";
 import { AntiBotGateError } from "@/lib/ai-radar-fetch";
 import {
   parseArenaLeaderboardJson,
+  parseArtificialAnalysisHtml,
+  parseOpenLmArenaHtml,
   parseOpenRouterModelsJson,
   parsePriceAiPayload,
 } from "@/lib/ai-radar-parsers";
@@ -165,6 +167,47 @@ describe("AI radar parsers", () => {
     const fromHtml = parsePriceAiPayload(plainHtml, "text/html");
     expect(fromHtml.find((o) => o.slug === "gemini_pro")?.channelLowCny).toBe(28.5);
   });
+
+  it("parses live OpenLM Chatbot Arena HTML table into text, code, and vision leaderboards with Claude Fable 5.2 #1", () => {
+    const html = `
+      <table>
+        <thead>
+          <tr><th></th><th>Model</th><th>Arena Elo</th><th>Coding</th><th>Vision</th><th>MII</th><th>ARC-AGI</th><th>Organization</th><th>License</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>🏆</td><td><a href="https://anthropic.com">Claude Fable 5.2</a></td><td><code>1538</code></td><td><code>1585</code></td><td><code>1332</code></td><td><code>63</code></td><td><code>93.8</code></td><td>Anthropic</td><td>Proprietary</td></tr>
+          <tr><td>🥇</td><td><a href="https://openai.com">GPT-6.2 Astra</a></td><td><code>1532</code></td><td><code>1580</code></td><td><code>1328</code></td><td><code>60</code></td><td><code>95.8</code></td><td>OpenAI</td><td>Proprietary</td></tr>
+          <tr><td>🥇</td><td>Gemini-4-Neon</td><td><code>1530</code></td><td><code>1575</code></td><td><code>1323</code></td><td><code>59</code></td><td><code>93.8</code></td><td>Google</td><td>Proprietary</td></tr>
+          <tr><td>🥇</td><td>DeepSeek-V4-Open</td><td><code>1510</code></td><td><code>1588</code></td><td><code></code></td><td><code>55</code></td><td><code>88</code></td><td>DeepSeek</td><td>MIT</td></tr>
+          <tr><td>🥇</td><td>Claude Opus 5.5</td><td><code>1526</code></td><td><code>1575</code></td><td><code>1320</code></td><td><code>56</code></td><td><code>93.3</code></td><td>Anthropic</td><td>Proprietary</td></tr>
+        </tbody>
+      </table>
+    `;
+    const boards = parseOpenLmArenaHtml(html);
+    expect(boards.text[0]).toMatchObject({ rank: 1, modelName: "Claude Fable 5.2", vendor: "Anthropic", score: 1538, license: "proprietary", sourceName: "Chatbot Arena (OpenLM)" });
+    expect(boards.text[1]).toMatchObject({ rank: 2, modelName: "GPT-6.2 Astra", vendor: "OpenAI", score: 1532 });
+    expect(boards.text.find((r) => r.modelName === "DeepSeek-V4-Open")?.license).toBe("open");
+    // Code leaderboard sorts by Coding Elo independently!
+    expect(boards.code[0]).toMatchObject({ rank: 1, modelName: "DeepSeek-V4-Open", score: 1588 });
+    expect(boards.code[1]).toMatchObject({ rank: 2, modelName: "Claude Fable 5.2", score: 1585 });
+    // Vision skips rows without Vision score
+    expect(boards.vision).toHaveLength(4);
+    expect(boards.vision[0]).toMatchObject({ rank: 1, modelName: "Claude Fable 5.2", score: 1332 });
+  });
+
+  it("parses Artificial Analysis SSR RSC payload and deduplicates effort variants keeping top score", () => {
+    const rscChunk = JSON.stringify(
+      '{"release":{"slug":"claude-fable-5-2","name":"Claude Fable 5.2"},"shortName":"Claude Fable 5.2 (medium)","isOpenWeights":false,"modelCreatorName":"Anthropic","intelligenceIndex":56.3,"scores":{"frontiercode-2-0":0.413}},' +
+      '{"release":{"slug":"claude-fable-5-2","name":"Claude Fable 5.2"},"shortName":"Claude Fable 5.2 (max)","isOpenWeights":false,"modelCreatorName":"Anthropic","intelligenceIndex":65.1,"scores":{"frontiercode-2-0":0.642}},' +
+      '{"release":{"slug":"gpt-6-2-astra","name":"GPT-6.2 Astra"},"shortName":"GPT-6.2 Astra (max)","isOpenWeights":false,"modelCreatorName":"OpenAI","intelligenceIndex":62.0,"scores":{"frontiercode-2-0":0.618}}',
+    );
+    const html = `<html><body><script>self.__next_f.push([1,${rscChunk}])</script></body></html>`;
+    const parsed = parseArtificialAnalysisHtml(html);
+    expect(parsed.text).toHaveLength(2);
+    expect(parsed.text[0]).toMatchObject({ rank: 1, modelName: "Claude Fable 5.2 (max)", vendor: "Anthropic", score: 65.1 });
+    expect(parsed.text[1]).toMatchObject({ rank: 2, modelName: "GPT-6.2 Astra (max)", vendor: "OpenAI", score: 62 });
+    expect(parsed.code[0]).toMatchObject({ rank: 1, modelName: "Claude Fable 5.2 (max)", score: 64.2 });
+  });
 });
 
 describe("AI radar sync orchestration & SQLite persistence", () => {
@@ -196,7 +239,10 @@ describe("AI radar sync orchestration & SQLite persistence", () => {
         return { url, status: 200, contentType: "application/json", body: JSON.stringify({ data: models }) };
       }
 
-      // Simulate primary Artificial Analysis CDN failing on run 1 so fallback is exercised!
+      // Simulate primary OpenLM & AA live pages failing so jsDelivr/Arena fallback chain is exercised!
+      if (url.includes("openlm.ai") || url.includes("artificialanalysis.ai")) {
+        throw new Error("primary unavailable in fallback test");
+      }
       if (url.includes("EvanZhouDev/ai-model-index") && runNumber === 1) {
         throw new Error("timeout");
       }

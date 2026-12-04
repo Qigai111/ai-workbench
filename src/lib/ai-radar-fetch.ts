@@ -38,6 +38,7 @@ export async function fetchPublicUrl(
         dispatcher = new ProxyAgent(proxyUrl);
       } else if (addresses) {
         dispatcher = new Agent({
+          connectTimeout: Math.min(timeoutMs, 20_000),
           connect: {
             autoSelectFamily: true,
             lookup: (_hostname, lookupOpts, callback) => {

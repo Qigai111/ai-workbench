@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as createAccount } from "@/app/api/accounts/route";
 import { PATCH as editAccount, DELETE as deleteAccount } from "@/app/api/accounts/[id]/route";
 import { POST as probeAccount } from "@/app/api/accounts/[id]/probe/route";
+import { POST as probeDraftAccount } from "@/app/api/accounts/probe-draft/route";
 import { POST as refreshAccount } from "@/app/api/accounts/[id]/refresh/route";
 import { POST as createSubscriptionRoute } from "@/app/api/subscriptions/route";
 import { PATCH as editSubscriptionRoute } from "@/app/api/subscriptions/[id]/route";
@@ -259,5 +260,52 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
     expect(sanitized).not.toContain("zhipu-secret");
     expect(sanitized).toContain("[已隐藏]");
     expect(sanitized.length).toBeLessThanOrEqual(300);
+  });
+
+  it("validates pre-save probe-draft, redacts secrets, and guides users who paste sk- keys into New API", async () => {
+    expect(
+      (await probeDraftAccount(req("/api/accounts/probe-draft", "POST", { adapter: "newapi", baseUrl: "https://relay.example", credential: "tok-1234" }, "https://evil.example"))).status,
+    ).toBe(403);
+
+    fetchMock.mockImplementation(async (url) => {
+      if (String(url).includes("/api/status")) {
+        return { status: 200, data: { success: true, data: { quota_per_unit: 500000 } } };
+      }
+      return { status: 401, data: { success: false, message: "invalid sk-live-secret-999999" } };
+    });
+
+    const wrongKeyRes = await probeDraftAccount(req("/api/accounts/probe-draft", "POST", {
+      adapter: "newapi",
+      baseUrl: "https://relay.example",
+      credential: "sk-live-secret-999999",
+    }));
+    expect(wrongKeyRes.status).toBe(400);
+    const wrongKeyBody = (await wrongKeyRes.json()) as { error: string };
+    expect(wrongKeyBody.error).not.toContain("sk-live-secret");
+    expect(wrongKeyBody.error).toContain("系统访问令牌");
+
+    fetchMock.mockImplementation(async (url) => {
+      if (String(url).includes("/api/status")) {
+        return { status: 200, data: { success: true, data: { quota_per_unit: 500000 } } };
+      }
+      if (String(url).includes("/api/user/self")) {
+        return { status: 200, data: { success: true, data: { quota: 100000 } } };
+      }
+      if (String(url).includes("/api/log/self/stat")) {
+        return { status: 200, data: { success: true, data: { quota: 2500 } } };
+      }
+      return { status: 404, data: {} };
+    });
+
+    const okRes = await probeDraftAccount(req("/api/accounts/probe-draft", "POST", {
+      adapter: "newapi",
+      baseUrl: "https://relay.example",
+      credential: "access-token-valid-1234",
+    }));
+    expect(okRes.status).toBe(200);
+    const okBody = (await okRes.json()) as { ok: boolean; capabilities: Record<string, boolean> };
+    expect(okBody.ok).toBe(true);
+    expect(okBody.capabilities.account).toBe(true);
+    expect(okBody.capabilities.todayUsage).toBe(true);
   });
 });

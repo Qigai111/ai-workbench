@@ -40,7 +40,7 @@ function sanitizeOptionalUrl(raw: string): string {
 }
 
 const kindHints: Record<z.infer<typeof requestSchema>["targetKind"], string> = {
-  skill: "目标类型是 Skill：提炼清晰的 title、task（适用任务）、tool（如 Antigravity/Claude Code/Codex）、version、license、tags，并在 body 中整理成结构清晰的 SKILL.md 草案（含触发场景、步骤与约束）。",
+  skill: "目标类型是 Skill：提炼清晰的 title、task（适用任务）、tool（如 Antigravity/Claude Code/Codex）、version、license、tags，在 body 中整理成结构清晰的 SKILL.md 草案，并在 promptExample 给出 1 句典型触发指令、在 outcome 给出一段精炼的输出效果预览样例。",
   channel: "目标类型是 AI 便宜订阅渠道：提炼渠道名称 title、公开官网入口 url（绝不要带任何邀请 token 或密钥参数）、task（适合什么任务）、tool、model、pricing（价格与账期）、region（国内直连/代理与支付条件）、body（开通步骤与避坑注意事项）、tags。",
   case: "目标类型是使用案例：提炼 title、task、tool、model、body（实际操作过程）、outcome（实际效果与经验）、promptExample（若有可复用提示词则脱敏提取）、tags。",
   guide: "目标类型是操作指南：提炼 title、task、tool、model、body（分步骤操作指南）、outcome（结果检查方法）、tags。",

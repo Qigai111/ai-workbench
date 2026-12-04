@@ -203,6 +203,231 @@ export function parseArenaLeaderboardJson(
   return rows;
 }
 
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stripHtmlTags(raw: string): string {
+  return decodeHtmlEntities(raw.replace(/<[^>]+>/g, " "));
+}
+
+function normalizeLicenseLabel(raw: string): string {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return "";
+  if (/open|apache|mit|bsd|gpl|llama|cc-by|qwen|deepseek/i.test(lower) && !/proprietary|closed/i.test(lower)) {
+    return "open";
+  }
+  return "proprietary";
+}
+
+/**
+ * Parses the live Chatbot Arena unified leaderboard HTML table from https://openlm.ai/chatbot-arena/
+ * into all 3 categories (text, code, vision) from a single HTTP fetch.
+ */
+export function parseOpenLmArenaHtml(
+  html: string,
+  fallbackFetchedAt = new Date().toISOString(),
+): Record<LeaderboardCategory, ParsedLeaderboardRow[]> {
+  const result: Record<LeaderboardCategory, ParsedLeaderboardRow[]> = {
+    text: [],
+    code: [],
+    vision: [],
+  };
+
+  const tables = html.match(/<table[\s\S]*?<\/table>/gi) ?? [];
+  const targetTable = tables.find((tbl) => /arena/i.test(tbl) && /coding/i.test(tbl)) ?? tables[0];
+  if (!targetTable) return result;
+
+  const rowMatches = [...targetTable.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
+  if (rowMatches.length < 2) return result;
+
+  let modelCol = 1;
+  let textCol = 2;
+  let codeCol = 3;
+  let visionCol = 4;
+  let orgCol = 7;
+  let licenseCol = 8;
+
+  const headerCells = [...rowMatches[0][1].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi)].map((m) =>
+    stripHtmlTags(m[1]).toLowerCase(),
+  );
+  if (headerCells.length >= 5) {
+    const findCol = (pattern: RegExp, fallback: number) => {
+      const idx = headerCells.findIndex((h) => pattern.test(h));
+      return idx >= 0 ? idx : fallback;
+    };
+    modelCol = findCol(/\bmodel\b/, modelCol);
+    textCol = findCol(/arena|overall|text|elo/, textCol);
+    codeCol = findCol(/coding|code/, codeCol);
+    visionCol = findCol(/vision|multimodal/, visionCol);
+    orgCol = findCol(/organization|creator|vendor|org/, orgCol);
+    licenseCol = findCol(/license/, licenseCol);
+  }
+
+  interface RawOpenLmItem {
+    modelName: string;
+    modelKey: string;
+    vendor: string;
+    license: string;
+    textScore: number | null;
+    codeScore: number | null;
+    visionScore: number | null;
+  }
+
+  const parsedItems: RawOpenLmItem[] = [];
+  for (let i = 1; i < rowMatches.length; i += 1) {
+    const cells = [...rowMatches[i][1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => stripHtmlTags(m[1]));
+    if (cells.length <= Math.max(modelCol, textCol)) continue;
+    const modelName = (cells[modelCol] ?? "").trim();
+    if (!modelName) continue;
+    const modelKey = normalizeModelMatchKey(modelName) || modelName.toLowerCase();
+    const textScore = toFiniteNumber(cells[textCol]);
+    const codeScore = codeCol < cells.length ? toFiniteNumber(cells[codeCol]) : null;
+    const visionScore = visionCol < cells.length ? toFiniteNumber(cells[visionCol]) : null;
+    const rawOrg = orgCol < cells.length ? cells[orgCol] : "";
+    const rawLic = licenseCol < cells.length ? cells[licenseCol] : "";
+
+    parsedItems.push({
+      modelName: modelName.slice(0, 120),
+      modelKey,
+      vendor: inferVendorName(rawOrg, modelName),
+      license: normalizeLicenseLabel(rawLic),
+      textScore: textScore !== null && textScore >= 500 ? Math.round(textScore * 10) / 10 : null,
+      codeScore: codeScore !== null && codeScore >= 500 ? Math.round(codeScore * 10) / 10 : null,
+      visionScore: visionScore !== null && visionScore >= 500 ? Math.round(visionScore * 10) / 10 : null,
+    });
+  }
+
+  const buildCategory = (
+    pickScore: (item: RawOpenLmItem) => number | null,
+  ): ParsedLeaderboardRow[] => {
+    const scored = parsedItems
+      .map((item) => ({ item, score: pickScore(item) }))
+      .filter((entry): entry is { item: RawOpenLmItem; score: number } => entry.score !== null)
+      .sort((a, b) => b.score - a.score);
+
+    const seen = new Set<string>();
+    const rows: ParsedLeaderboardRow[] = [];
+    for (const { item, score } of scored) {
+      if (seen.has(item.modelKey)) continue;
+      seen.add(item.modelKey);
+      rows.push({
+        modelKey: item.modelKey,
+        modelName: item.modelName,
+        vendor: item.vendor,
+        license: item.license,
+        rank: rows.length + 1,
+        score,
+        ci: null,
+        votes: null,
+        sourceName: "Chatbot Arena (OpenLM)",
+        fetchedAt: fallbackFetchedAt,
+      });
+      if (rows.length >= 60) break;
+    }
+    return rows;
+  };
+
+  result.text = buildCategory((item) => item.textScore);
+  result.code = buildCategory((item) => item.codeScore);
+  result.vision = buildCategory((item) => item.visionScore);
+  return result;
+}
+
+/**
+ * Parses Artificial Analysis live SSR RSC payload from https://artificialanalysis.ai/leaderboards/models
+ * into Intelligence Index (text) and Coding Index (code) leaderboards.
+ */
+export function parseArtificialAnalysisHtml(
+  html: string,
+  fallbackFetchedAt = new Date().toISOString(),
+): { text: ParsedLeaderboardRow[]; code: ParsedLeaderboardRow[] } {
+  const decoded = decodeNextRscPayload(html);
+  if (!decoded) return { text: [], code: [] };
+
+  interface RawAaModel {
+    name: string;
+    dedupKey: string;
+    vendor: string;
+    license: string;
+    intel: number | null;
+    codeScore: number | null;
+  }
+
+  const items: RawAaModel[] = [];
+  const itemRe = /"release":\{"slug":"([^"]+)","name":"([^"]+)"\}[\s\S]{0,1800}?"intelligenceIndex":(null|[\d.]+)[\s\S]{0,1200}?\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = itemRe.exec(decoded)) !== null) {
+    const chunk = match[0];
+    const releaseName = match[2].trim();
+    const shortName = (chunk.match(/"shortName":"([^"]+)"/) ?? [])[1]?.trim() || releaseName;
+    const creator = (chunk.match(/"modelCreatorName":"([^"]+)"/) ?? [])[1]?.trim() || "";
+    const openWeights = (chunk.match(/"isOpenWeights":(true|false)/) ?? [])[1];
+    const intel = match[3] === "null" ? null : toFiniteNumber(match[3]);
+    const fc2 = toFiniteNumber((chunk.match(/"frontiercode-2-0":([\d.]+)/) ?? [])[1]);
+    const tb4 = toFiniteNumber((chunk.match(/"terminalbench-4-1":([\d.]+)/) ?? [])[1]);
+    const rawCode = fc2 ?? tb4;
+    const codeScore =
+      rawCode === null
+        ? null
+        : rawCode > 0 && rawCode <= 1
+          ? Math.round(rawCode * 1000) / 10
+          : Math.round(rawCode * 10) / 10;
+
+    const dedupKey = normalizeModelMatchKey(releaseName) || normalizeModelMatchKey(shortName) || shortName.toLowerCase();
+    items.push({
+      name: shortName.slice(0, 120),
+      dedupKey,
+      vendor: inferVendorName(creator, shortName),
+      license: openWeights === "true" ? "open" : openWeights === "false" ? "proprietary" : "",
+      intel: intel !== null && intel > 0 ? Math.round(intel * 10) / 10 : null,
+      codeScore,
+    });
+    if (items.length >= 400) break;
+  }
+
+  const rankBy = (pick: (m: RawAaModel) => number | null, sourceName: string): ParsedLeaderboardRow[] => {
+    const sorted = items
+      .map((item) => ({ item, score: pick(item) }))
+      .filter((entry): entry is { item: RawAaModel; score: number } => entry.score !== null)
+      .sort((a, b) => b.score - a.score);
+
+    const seen = new Set<string>();
+    const rows: ParsedLeaderboardRow[] = [];
+    for (const { item, score } of sorted) {
+      if (seen.has(item.dedupKey)) continue;
+      seen.add(item.dedupKey);
+      rows.push({
+        modelKey: item.dedupKey,
+        modelName: item.name,
+        vendor: item.vendor,
+        license: item.license,
+        rank: rows.length + 1,
+        score,
+        ci: null,
+        votes: null,
+        sourceName,
+        fetchedAt: fallbackFetchedAt,
+      });
+      if (rows.length >= 60) break;
+    }
+    return rows;
+  };
+
+  return {
+    text: rankBy((m) => m.intel, "Artificial Analysis (官方)"),
+    code: rankBy((m) => m.codeScore, "Artificial Analysis Coding (官方)"),
+  };
+}
+
 function parsePerMillionPrice(raw: unknown): number | null {
   const perToken = toFiniteNumber(raw);
   if (perToken === null || perToken < 0) return null;

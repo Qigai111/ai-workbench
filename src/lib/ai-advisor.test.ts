@@ -4,7 +4,9 @@ import type { LibraryEntry } from "@/lib/library";
 import {
   ADVISOR_PLAYBOOK_COUNT,
   advisorInputSchema,
+  aiEnhancedPlanSchema,
   evaluateAiRecommendation,
+  normalizeAiEnhancedPlan,
   PRESET_PERSONAS,
 } from "@/lib/ai-advisor";
 
@@ -120,5 +122,48 @@ describe("ai-advisor v4 20-playbook decision tree & Top-3 alternatives", () => {
       expect(rec.alternatives.length).toBeGreaterThanOrEqual(2);
       expect(rec.buyingMatrix).toHaveLength(3);
     }
+  });
+
+  it("normalizes imperfect LLM JSON payloads (null arrays, comma strings, verbose text, wrapped objects) safely", () => {
+    const input = advisorInputSchema.parse({
+      goals: ["coding"],
+      subScenarios: ["code_ide"],
+      budget: "low",
+      environment: "cn_direct",
+      concerns: ["no_waste"],
+    });
+    const baseline = evaluateAiRecommendation(input, mockEntries);
+
+    const normalized = normalizeAiEnhancedPlan(
+      {
+        plan: {
+          headline: "  国内写代码直接上 GLM Coding Plan 最省心  ",
+          primaryTitle: "GLM Coding Plan + Cline",
+          primaryMode: "IDE 插件直连",
+          primaryModels: "GLM-4.7、DeepSeek-R1、Qwen3-Coder",
+          estimatedCost: "¥40/月",
+          whyFit: "非常适合国内直连且预算有限的开发者。".repeat(30),
+          actionSteps: [{ step: "1. 去智谱官网开通包月" }],
+          backupTip: "轻度提问可以按量切 DeepSeek 官方 API。",
+          pitfalls: null,
+          recommendedChannels: null,
+          recommendedSkills: ["PR Security Reviewer", "Extra 2", "Extra 3", "Extra 4"],
+        },
+      },
+      baseline,
+    );
+
+    const parsed = aiEnhancedPlanSchema.parse(normalized);
+    expect(parsed.primaryModels).toEqual(["GLM-4.7", "DeepSeek-R1", "Qwen3-Coder"]);
+    expect(parsed.whyFit.length).toBeLessThanOrEqual(500);
+    expect(parsed.actionSteps.length).toBeGreaterThanOrEqual(2);
+    expect(parsed.actionSteps[0]).toBe("去智谱官网开通包月");
+    expect(parsed.pitfalls.length).toBeGreaterThanOrEqual(1);
+    expect(parsed.recommendedChannels).toEqual([]);
+    expect(parsed.recommendedSkills).toHaveLength(3);
+
+    // Completely empty object must still fail schema so site-ai triggers retry.
+    const junk = normalizeAiEnhancedPlan({}, baseline);
+    expect(aiEnhancedPlanSchema.safeParse(junk).success).toBe(false);
   });
 });
