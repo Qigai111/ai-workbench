@@ -170,8 +170,13 @@ export function parseArenaLeaderboardJson(
     if (seen.has(modelKey)) continue;
     seen.add(modelKey);
 
-    const rankVal = toFiniteNumber(rec.rank);
     const scoreVal = toFiniteNumber(rec.score ?? rec.elo_rating ?? rec.elo ?? rec.rating);
+    const normalizedScore =
+      scoreVal === null
+        ? null
+        : scoreVal > 0 && scoreVal <= 1
+          ? Math.round(scoreVal * 1000) / 10
+          : Math.round(scoreVal * 10) / 10;
     const ciVal = parseCiValue(rec.ci ?? rec.ci_95 ?? rec.ci95 ?? rec.confidence_interval);
     const votesVal = toFiniteNumber(rec.votes);
     const rawLicense = String(rec.license ?? "").trim().toLowerCase();
@@ -186,8 +191,8 @@ export function parseArenaLeaderboardJson(
       modelName: modelName.slice(0, 120),
       vendor: inferVendorName(String(rec.vendor ?? rec.creator ?? rec.organization ?? rec.provider ?? ""), modelName),
       license,
-      rank: rankVal && rankVal >= 1 ? Math.round(rankVal) : rows.length + 1,
-      score: scoreVal !== null ? Math.round(scoreVal * 10) / 10 : null,
+      rank: rows.length + 1,
+      score: normalizedScore,
       ci: ciVal,
       votes: votesVal !== null && votesVal >= 0 ? Math.round(votesVal) : null,
       sourceName,
@@ -195,7 +200,7 @@ export function parseArenaLeaderboardJson(
     });
   }
 
-  return rows.sort((a, b) => a.rank - b.rank || (b.score ?? 0) - (a.score ?? 0));
+  return rows;
 }
 
 function parsePerMillionPrice(raw: unknown): number | null {

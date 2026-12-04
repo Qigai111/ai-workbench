@@ -30,10 +30,10 @@ export interface RadarSyncSummary {
 }
 
 const AA_INDEX_CDN_BASE = "https://cdn.jsdelivr.net/gh/EvanZhouDev/ai-model-index@main/data";
-const AA_CATEGORY_PATHS: Record<LeaderboardCategory, string> = {
-  text: "llm/aa-intelligence.json",
-  code: "llm/aa-coding.json",
-  vision: "text-to-image/elo.json",
+const AA_CATEGORY_PATHS: Record<LeaderboardCategory, readonly string[]> = {
+  text: ["llm/aa-intelligence.json"],
+  code: ["llm/aa-coding.json", "llm/livecodebench.json"],
+  vision: ["text-to-image/elo.json", "image-editing/elo.json"],
 };
 const ARENA_API_BASE = "https://api.wulong.dev/arena-ai-leaderboards/v1/leaderboard";
 const ARENA_CDN_LATEST = "https://cdn.jsdelivr.net/gh/oolong-tea-2026/arena-ai-leaderboards@main/data/latest.json";
@@ -60,14 +60,17 @@ async function fetchArenaCategory(
 ) {
   const errors: string[] = [];
 
-  // 1. Primary: Artificial Analysis Intelligence / Coding / Image Elo via jsDelivr CDN (fast & reliable in CN)
-  try {
-    const res = await fetcher(`${AA_INDEX_CDN_BASE}/${AA_CATEGORY_PATHS[category]}`, { accept: "application/json" });
-    const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, "Artificial Analysis");
-    if (parsed.length > 0) return parsed;
-    errors.push("Artificial Analysis 返回空榜单");
-  } catch (error) {
-    errors.push(error instanceof Error ? error.message : "Artificial Analysis 请求失败");
+  // 1. Primary: Artificial Analysis Intelligence / Coding (LiveCodeBench fallback) / Image Elo via jsDelivr CDN
+  for (const relPath of AA_CATEGORY_PATHS[category]) {
+    try {
+      const res = await fetcher(`${AA_INDEX_CDN_BASE}/${relPath}`, { accept: "application/json" });
+      const label = relPath.includes("livecodebench") ? "LiveCodeBench" : "Artificial Analysis";
+      const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, label);
+      if (parsed.length > 0) return parsed;
+      errors.push(`${label} 返回空榜单`);
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "Artificial Analysis 请求失败");
+    }
   }
 
   // 2. Fallback: Arena AI REST mirror (wulong.dev)
