@@ -74,7 +74,7 @@ export default function CodexConnectorPage() {
   async function copyWindowsTunnel() {
     const target = sshTarget.trim();
     if (target.length > 200 || !/^(?:[a-z0-9_][a-z0-9_.-]*@)?[a-z0-9][a-z0-9.-]*$/i.test(target)) {
-      setMessage("请输入已获准登录 Workbench 服务器的 SSH 用户和主机，例如 ubuntu@server.example.com。");
+      setMessage("请输入已获准登录爱之家服务器的 SSH 用户和主机，例如 ubuntu@server.example.com。");
       return;
     }
     const command = `ssh.exe -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13100:127.0.0.1:3100 '${target}'`;
@@ -130,7 +130,7 @@ export default function CodexConnectorPage() {
               <li>收到回执后刷新本页，重启 Codex 桌面端，运行 <code>$aiw-codex-quota 同步一次</code>。如有授权提示，在 Codex 内确认 <code>sync_codex_quota</code>。</li>
             </ol>
             <div className="field">
-              <label htmlFor={`codex-workbench-url-${mode}`}>Windows 可访问的 Workbench 地址</label>
+              <label htmlFor={`codex-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址</label>
               <input id={`codex-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
             </div>
             {!validOrigin && <p className="secondary-text">请输入 HTTPS 根地址或本机 SSH 隧道地址。</p>}
@@ -141,7 +141,7 @@ export default function CodexConnectorPage() {
               <summary>通过 Windows SSH 隧道连接</summary>
               <p className="secondary-text">Linux 电脑上的 localhost 隧道不能给 Windows 使用。在运行 Codex 的 Windows 电脑上，使用自己的 SSH 登录权限创建隧道；不要复制其他电脑的私钥。</p>
               <div className="field">
-                <label htmlFor={`codex-ssh-target-${mode}`}>有权访问 Workbench 服务器的 SSH 用户和主机</label>
+                <label htmlFor={`codex-ssh-target-${mode}`}>有权访问爱之家服务器的 SSH 用户和主机</label>
                 <input id={`codex-ssh-target-${mode}`} value={sshTarget} onChange={(event) => setSshTarget(event.target.value)} placeholder="ubuntu@server.example.com" autoComplete="off" />
               </div>
               <button className="button small" disabled={!sshTarget.trim()} onClick={() => void copyWindowsTunnel()}>复制 Windows 隧道命令</button>

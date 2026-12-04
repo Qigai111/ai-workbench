@@ -30,7 +30,7 @@ export const RESET_JITTER_TOLERANCE_MS: Record<WindowKind, number> = {
 
 export const modelPoolLabels: Record<ModelPool, string> = {
   gemini: "Gemini 池",
-  claude: "Claude · 3P 池",
+  claude: "Claude / GPT 池",
   argon: "Argon 独立池",
 };
 

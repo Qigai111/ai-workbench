@@ -1352,7 +1352,7 @@ export function buildAdvisorAiPrompts(
     .join("、");
 
   const systemPrompt = [
-    "你是 AI Workbench 的一线 AI 工具选型顾问。说话直接、克制、说人话、直接给可落地的模型+用法+买法组合，拒绝空话与营销腔。",
+    "你是爱之家 AI 工作台的一线 AI 工具选型顾问。说话直接、克制、说人话、直接给可落地的模型+用法+买法组合，拒绝空话与营销腔。",
     "严格只输出一个 JSON 对象，不要附带任何解释或 Markdown 围栏，字段如下：",
     '{"headline":"一句话拍板结论","primaryTitle":"首选方案名称","primaryMode":"最适合的使用方式（网页/客户端/IDE/CLI/中转等）","primaryModels":["模型1","模型2"],"estimatedCost":"预估月费用","whyFit":"紧扣用户多选场景、预算、网络和痛点的匹配说明（2-3句）","actionSteps":["今天就能做的步骤1","步骤2","步骤3"],"backupTip":"针对多场景的互补搭配或省钱退路（1-2句）","pitfalls":["针对性避坑1","避坑2"],"recommendedChannels":["站内匹配渠道原名，无则空数组"],"recommendedSkills":["站内匹配Skill原名，无则空数组"]}',
     "强约束：若用户选了国内直连，绝不推荐必须翻墙才能用的海外直连官订作为首选；若选了高度涉密，必须坚持本地离线；recommendedChannels 和 recommendedSkills 只能从给定的站内清单挑选，不能编造。",

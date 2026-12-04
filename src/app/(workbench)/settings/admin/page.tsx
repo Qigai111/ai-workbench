@@ -697,7 +697,7 @@ export default function AdminConsolePage() {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const deliveryMessage = provisioned
     ? [
-        `AI Workbench 登录地址：${origin}/login`,
+        `爱之家登录地址：${origin}/login`,
         `登录名：${provisioned.username}`,
         `${provisioned.mode === "created" ? "初始密码" : "新密码"}：${provisioned.password}`,
         "首次登录后可在右上角「个人设置 → 资料与安全」修改为你自己的密码。",

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AI Workbench",
-  description: "AI 账户额度、账单订阅与团队空间工作台",
+  title: "爱之家 · AI 工作台",
+  description: "爱之家 — AI 账户额度、账单订阅、选型发现与团队空间",
   robots: { index: false, follow: false },
 };
 

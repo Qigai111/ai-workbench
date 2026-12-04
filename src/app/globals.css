@@ -77,10 +77,37 @@ code {
 .shell-inner, .main { width: 100%; max-width: 1440px; margin-inline: auto; padding-inline: var(--gutter); }
 .shell-inner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: clamp(12px, 2vw, 28px); padding-block: 11px; }
 .brand-link { justify-self: start; display: inline-flex; border-radius: var(--radius-sm); }
-.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
-.brand-mark { width: 34px; height: 34px; display: inline-flex; align-items: end; justify-content: center; gap: 2.5px; padding-bottom: 8px; background: var(--forest); color: var(--mint); border-radius: 9px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%); }
-.brand-mark i { width: 4px; height: 8px; border-radius: 2px; background: currentColor; transform: skewY(-16deg); }
-.brand-mark i:nth-child(2) { height: 13px; } .brand-mark i:last-child { height: 17px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 17.5px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
+.brand-mark {
+  --brand-house: #c8f0da;
+  --brand-heart: #ff9f7f;
+  --brand-spark: #ffe6b8;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: linear-gradient(145deg, #0f352e 0%, #175a4e 100%);
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 16%), 0 2px 6px rgb(18 61 53 / 16%);
+}
+.brand-mark svg { width: 100%; height: 100%; display: block; }
+.brand-wordmark { display: inline-flex; align-items: center; gap: 6px; }
+.brand-wordmark strong { font-weight: 700; line-height: 1.1; }
+.brand-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  color: var(--cyan);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+}
 .nav { display: flex; justify-self: center; gap: 3px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .nav-link { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; color: var(--muted); padding: 8px 14px; border-radius: 8px; font-size: 15px; font-weight: 500; white-space: nowrap; transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease; }
 .nav-link:hover { color: var(--text); background: var(--panel-strong); }
@@ -317,7 +344,21 @@ select.analytics-input { max-width: min(100%, 280px); }
 .login-page { min-height: 100svh; display: grid; place-items: center; padding: 24px var(--gutter); background: radial-gradient(ellipse at 12% 16%, #e4ede4, transparent 58%), var(--bg); }
 .login-card { width: min(100%, 860px); display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr); overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); }
 .login-identity { position: relative; isolation: isolate; overflow: hidden; padding: clamp(28px, 4vw, 44px); background: linear-gradient(155deg, #0f2f2b, #1d5747); color: #ffffff; }
-.login-identity .brand-mark { color: var(--forest); background: var(--mint); }
+.login-identity .brand-mark {
+  --brand-house: #123d35;
+  --brand-heart: #e06d53;
+  --brand-spark: #16685d;
+  width: 38px;
+  height: 38px;
+  background: linear-gradient(145deg, #edf8f2 0%, #c8ead7 100%);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 20%);
+}
+.login-identity .brand { font-size: 20px; }
+.login-identity .brand-badge {
+  color: var(--mint);
+  background: rgb(183 230 204 / 16%);
+  border-color: rgb(183 230 204 / 32%);
+}
 .login-art { position: absolute; z-index: -1; width: 145%; height: 130%; left: -23%; top: 25%; border-radius: 50%; transform: rotate(-33deg) skewY(12deg); background: repeating-radial-gradient(ellipse at 46% 82%, transparent 0 10px, rgb(166 225 189 / 40%) 10.5px 11px, transparent 12px 17px); mask-image: linear-gradient(160deg, transparent 6%, #000 55%); }
 .login-content { padding: clamp(28px, 4vw, 48px); align-self: center; }
 .login-card h1 { font-size: 30px; }

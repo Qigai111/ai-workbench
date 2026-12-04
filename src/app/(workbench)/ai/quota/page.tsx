@@ -667,7 +667,7 @@ export default function SharedQuotaPage() {
               <div className={styles.setupBox}>
                 <h3>2. 客户端配对与定时同步</h3>
                 <div className="field">
-                  <label htmlFor="shared-quota-url">客户端访问的 Workbench 地址（备案前填 SSH 隧道，备案后换 HTTPS 域名）</label>
+                  <label htmlFor="shared-quota-url">客户端访问的爱之家站点地址（填 HTTPS 域名或本机 SSH 隧道）</label>
                   <input
                     id="shared-quota-url"
                     type="url"

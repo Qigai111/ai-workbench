@@ -4,7 +4,7 @@ import { LoginForm } from "@/components/LoginForm";
 import { WorkbenchBrand } from "@/components/WorkbenchBrand";
 import { librarySharePath } from "@/lib/library";
 
-export const metadata = { title: "登录 · AI Workbench" };
+export const metadata = { title: "登录 · 爱之家" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ updated?: string; entry?: string | string[] }> }) {
   const { updated, entry } = await searchParams;
@@ -14,7 +14,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <div className="login-card">
       <div className="login-identity"><WorkbenchBrand /><div className="login-art" aria-hidden="true" /></div>
       <div className="login-content">
-        <h1>登录工作台</h1>
+        <h1>登录爱之家</h1>
         <p>{destination === "/" ? "查看你的 AI 用量、余额和套餐额度。" : "使用自己的工作台账号登录后，即可查看团队分享。"}</p>
         {updated === "1" && <div className="notice" role="status">登录信息已更新，请重新登录。</div>}
         <LoginForm destination={destination} />

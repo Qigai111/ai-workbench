@@ -7,7 +7,7 @@ import { currentUser } from "@/lib/auth";
 import { informationKinds, librarySharePath } from "@/lib/library";
 import { inWorkspace } from "@/lib/workspace";
 
-export const metadata = { title: "团队分享 · AI Workbench", robots: { index: false, follow: false } };
+export const metadata = { title: "团队分享 · 爱之家", robots: { index: false, follow: false } };
 
 export default async function SharedEntryPage({ params }: { params: Promise<{ id: string }> }) {
   const id = (await params).id.toLowerCase();

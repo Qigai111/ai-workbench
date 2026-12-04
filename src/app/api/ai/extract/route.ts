@@ -55,7 +55,7 @@ export const POST = withWorkspace(async (request) => {
     const userId = workspaceId();
 
     const systemPrompt = [
-      "你是 AI Workbench 的知识库结构化整理助手。请根据用户粘贴的原始说明，提取并整理为严格 JSON 字段，方便用户审核入库。",
+      "你是爱之家的知识库结构化整理助手。请根据用户粘贴的原始说明，提取并整理为严格 JSON 字段，方便用户审核入库。",
       kindHints[parsed.targetKind],
       "严格只输出一个 JSON 对象，不要附加任何说明文字，允许字段：title, task, tool, model, url, pricing, region, version, license, tags, body, outcome, promptExample。",
       "规则：原文未提及的字段留空字符串，绝不编造价格、链接或版本号；若原文中疑似包含个人邮箱、密钥、token，务必用占位符替换或移除；tags 用中文逗号分隔（最多 4 个）。",

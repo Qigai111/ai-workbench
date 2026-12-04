@@ -6,7 +6,7 @@ import { InviteRegisterForm } from "@/components/InviteRegisterForm";
 import { WorkbenchBrand } from "@/components/WorkbenchBrand";
 
 export const metadata = {
-  title: "受邀注册 · AI Workbench",
+  title: "受邀注册 · 爱之家",
   robots: { index: false, follow: false },
 };
 
