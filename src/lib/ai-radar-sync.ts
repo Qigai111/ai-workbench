@@ -29,11 +29,15 @@ export interface RadarSyncSummary {
   priceai?: { ok: boolean; count: number; error?: string };
 }
 
+const AA_INDEX_CDN_BASE = "https://cdn.jsdelivr.net/gh/EvanZhouDev/ai-model-index@main/data";
+const AA_CATEGORY_PATHS: Record<LeaderboardCategory, string> = {
+  text: "llm/aa-intelligence.json",
+  code: "llm/aa-coding.json",
+  vision: "text-to-image/elo.json",
+};
 const ARENA_API_BASE = "https://api.wulong.dev/arena-ai-leaderboards/v1/leaderboard";
 const ARENA_CDN_LATEST = "https://cdn.jsdelivr.net/gh/oolong-tea-2026/arena-ai-leaderboards@main/data/latest.json";
 const ARENA_CDN_DATA = "https://cdn.jsdelivr.net/gh/oolong-tea-2026/arena-ai-leaderboards@main/data";
-const ARENA_RAW_LATEST = "https://raw.githubusercontent.com/oolong-tea-2026/arena-ai-leaderboards/main/data/latest.json";
-const ARENA_RAW_DATA = "https://raw.githubusercontent.com/oolong-tea-2026/arena-ai-leaderboards/main/data";
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
 
 function extractLatestDate(raw: unknown): string | null {
@@ -52,21 +56,31 @@ function extractLatestDate(raw: unknown): string | null {
 async function fetchArenaCategory(
   category: LeaderboardCategory,
   fetcher: RadarFetcher,
-  cachedDates: { cdn?: string | null; raw?: string | null },
+  cachedDates: { cdn?: string | null },
 ) {
   const errors: string[] = [];
 
-  // 1. Primary public JSON API (wulong.dev mirror of LMArena)
+  // 1. Primary: Artificial Analysis Intelligence / Coding / Image Elo via jsDelivr CDN (fast & reliable in CN)
+  try {
+    const res = await fetcher(`${AA_INDEX_CDN_BASE}/${AA_CATEGORY_PATHS[category]}`, { accept: "application/json" });
+    const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, "Artificial Analysis");
+    if (parsed.length > 0) return parsed;
+    errors.push("Artificial Analysis 返回空榜单");
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : "Artificial Analysis 请求失败");
+  }
+
+  // 2. Fallback: Arena AI REST mirror (wulong.dev)
   try {
     const res = await fetcher(`${ARENA_API_BASE}?name=${category}`, { accept: "application/json" });
     const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, "LMArena (Arena AI)");
     if (parsed.length > 0) return parsed;
-    errors.push("wulong API 返回空榜单");
+    errors.push("Arena API 返回空榜单");
   } catch (error) {
-    errors.push(error instanceof Error ? error.message : "wulong API 请求失败");
+    errors.push(error instanceof Error ? error.message : "Arena API 请求失败");
   }
 
-  // 2. Fallback: jsDelivr CDN (reliable from mainland China)
+  // 3. Fallback: oolong-tea-2026 jsDelivr CDN
   try {
     if (cachedDates.cdn === undefined) {
       const latestRes = await fetcher(ARENA_CDN_LATEST, { accept: "application/json" });
@@ -81,26 +95,11 @@ async function fetchArenaCategory(
     errors.push(error instanceof Error ? error.message : "jsDelivr 镜像请求失败");
   }
 
-  // 3. Fallback: GitHub Raw
-  try {
-    if (cachedDates.raw === undefined) {
-      const latestRes = await fetcher(ARENA_RAW_LATEST, { accept: "application/json" });
-      cachedDates.raw = extractLatestDate(JSON.parse(latestRes.body));
-    }
-    if (cachedDates.raw) {
-      const res = await fetcher(`${ARENA_RAW_DATA}/${cachedDates.raw}/${category}.json`, { accept: "application/json" });
-      const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, "LMArena (GitHub 镜像)");
-      if (parsed.length > 0) return parsed;
-    }
-  } catch (error) {
-    errors.push(error instanceof Error ? error.message : "GitHub 镜像请求失败");
-  }
-
   throw new Error(errors[0] || "无法拉取榜单数据");
 }
 
 async function syncLeaderboards(fetcher: RadarFetcher): Promise<{ ok: boolean; count: number; error?: string }> {
-  const cachedDates: { cdn?: string | null; raw?: string | null } = {};
+  const cachedDates: { cdn?: string | null } = {};
   let totalSaved = 0;
   let lastError = "";
 
@@ -144,16 +143,14 @@ async function syncPriceAi(fetcher: RadarFetcher): Promise<{ ok: boolean; count:
   const customUrl = process.env.AIW_PRICEAI_JSON_URL?.trim();
   const candidates = [
     ...(customUrl ? [customUrl] : []),
-    `${PRICEAI_HOME_URL}/api/explorer`,
-    `${PRICEAI_HOME_URL}/official`,
-    PRICEAI_HOME_URL,
+    `${PRICEAI_HOME_URL}/channels`,
   ];
 
   let lastError = "";
   for (const url of candidates) {
     try {
-      const res = await fetcher(url, { accept: "application/json, text/html;q=0.9, */*;q=0.1" });
-      const offers = parsePriceAiPayload(res.body, res.contentType, PRICEAI_HOME_URL);
+      const res = await fetcher(url, { accept: "text/html,application/json;q=0.9,*/*;q=0.1" });
+      const offers = parsePriceAiPayload(res.body, res.contentType, `${PRICEAI_HOME_URL}/channels`);
       if (offers.length > 0) {
         const count = mergePriceAiOffers(offers);
         recordRadarSyncResult("priceai", { ok: true, itemCount: count });

@@ -93,6 +93,11 @@ function isChineseModel(vendor: string, name: string): boolean {
   return /deepseek|qwen|glm|kimi|minimax|doubao|hunyuan|ernie|step-|baichuan/i.test(name);
 }
 
+function formatBoardScore(score: number | null): string {
+  if (score == null) return "已上榜";
+  return score >= 500 ? `Elo ${score}` : `指数 ${score}`;
+}
+
 export function AiRadarBoard() {
   const params = useSearchParams();
   const initialTab: MainTab =
@@ -250,24 +255,28 @@ export function AiRadarBoard() {
       {/* Top Snapshot Strip: Who is #1 right now? */}
       <section className={styles.homeNewsGrid} aria-label="AI 实力与更新速览">
         <div className={styles.card} style={{ padding: "15px 18px", gap: 4 }}>
-          <span className="secondary-text" style={{ fontSize: 13.5 }}>综合最强 #1（LMArena）</span>
+          <span className="secondary-text" style={{ fontSize: 13.5 }}>
+            综合最强 #1（{topText?.sourceName || "能力榜"}）
+          </span>
           <strong style={{ fontSize: 18, lineHeight: 1.3, color: "var(--forest)", overflowWrap: "anywhere" }}>
             {topText ? topText.modelName : "等待首次同步"}
           </strong>
           <span className="secondary-text" style={{ fontSize: 13 }}>
             {topText
-              ? `${topText.vendor || "综合榜"}${topText.score ? ` · Elo ${topText.score}` : ""}`
-              : "后台每 4 小时自动拉取最新盲测排名"}
+              ? `${topText.vendor || "综合榜"}${topText.score != null ? ` · ${formatBoardScore(topText.score)}` : ""}`
+              : "后台每 4 小时自动拉取最新评测排名"}
           </span>
         </div>
         <div className={styles.card} style={{ padding: "15px 18px", gap: 4 }}>
-          <span className="secondary-text" style={{ fontSize: 13.5 }}>写代码最强 #1（Code）</span>
+          <span className="secondary-text" style={{ fontSize: 13.5 }}>
+            写代码最强 #1（{topCode?.sourceName || "编程榜"}）
+          </span>
           <strong style={{ fontSize: 18, lineHeight: 1.3, color: "var(--forest)", overflowWrap: "anywhere" }}>
             {topCode ? topCode.modelName : "等待首次同步"}
           </strong>
           <span className="secondary-text" style={{ fontSize: 13 }}>
             {topCode
-              ? `${topCode.vendor || "编程榜"}${topCode.score ? ` · Elo ${topCode.score}` : ""}`
+              ? `${topCode.vendor || "编程榜"}${topCode.score != null ? ` · ${formatBoardScore(topCode.score)}` : ""}`
               : "覆盖代码生成、排错与工程重构"}
           </span>
         </div>
@@ -439,7 +448,7 @@ export function AiRadarBoard() {
 
                     <div style={{ minWidth: 150, display: "grid", gap: 4, justifyItems: "end" }}>
                       <strong style={{ fontSize: 16, fontVariantNumeric: "tabular-nums", color: "var(--forest)" }}>
-                        {row.score != null ? `Elo ${row.score}` : "已上榜"}
+                        {formatBoardScore(row.score)}
                         {row.ci != null ? <small style={{ fontWeight: 400, color: "var(--muted)", marginLeft: 4 }}>±{row.ci}</small> : null}
                       </strong>
                       {row.score != null && (

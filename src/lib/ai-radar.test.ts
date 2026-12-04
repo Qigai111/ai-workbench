@@ -52,7 +52,19 @@ describe("AI radar parsers", () => {
     expect(parsed).toHaveLength(3);
     expect(parsed[0]).toMatchObject({ rank: 1, vendor: "Google", score: 1528, license: "proprietary" });
     expect(parsed[1]).toMatchObject({ rank: 2, vendor: "Anthropic", score: 1516 });
-    expect(parsed[2]).toMatchObject({ rank: 3, vendor: "DeepSeek", license: "open" });
+    const aaParsed = parseArenaLeaderboardJson(
+      {
+        generated_at: "2026-11-04T15:27:45.740Z",
+        models: [
+          { rank: 1, name: "GPT Image 2.5 Sunburst", creator: "OpenAI", score: 1199, ci95: "-11/11" },
+          { rank: 2, name: "Gemini 4 Carbon", creator: "Google", score: 78.5 },
+        ],
+      },
+      "vision",
+      "Artificial Analysis",
+    );
+    expect(aaParsed[0]).toMatchObject({ rank: 1, vendor: "OpenAI", score: 1199, ci: 11 });
+    expect(aaParsed[1]).toMatchObject({ rank: 2, vendor: "Google", score: 78.5, ci: null });
   });
 
   it("parses OpenRouter models, converts per-token pricing to per-1M USD, and filters router aliases", () => {
@@ -136,6 +148,19 @@ describe("AI radar parsers", () => {
     const fromRsc = parsePriceAiPayload(htmlWithRsc, "text/html");
     expect(fromRsc.find((o) => o.slug === "cursor_pro")?.channelLowCny).toBe(112);
 
+    const channelsRsc = JSON.stringify(
+      '{"id":"chatgpt-plus-recharge","slug":"chatgpt-plus-recharge","spec":"官方充值","platform":"ChatGPT","displayName":"ChatGPT Plus 正价代充","lowestPrice":107.93,"warrantyLowestPrice":133.64,"inStockCount":792},' +
+      '{"id":"chatgpt-plus","slug":"chatgpt-plus","spec":"日抛","platform":"ChatGPT","displayName":"ChatGPT Plus 试用订阅","lowestPrice":10.19,"inStockCount":1504},' +
+      '{"id":"claude-pro-month","slug":"claude-pro-month","spec":"Pro · 代充","platform":"Claude","displayName":"Claude Pro 代充","lowestPrice":140.83,"inStockCount":60}',
+    );
+    const fromChannels = parsePriceAiPayload(
+      `<html><body><script>self.__next_f.push([1,${channelsRsc}])</script></body></html>`,
+      "text/html",
+    );
+    // Higher-priority official recharge (with warrantyLowestPrice) beats throwaway trial listing!
+    expect(fromChannels.find((o) => o.slug === "chatgpt_plus")?.channelLowCny).toBe(133.64);
+    expect(fromChannels.find((o) => o.slug === "claude_pro")?.channelLowCny).toBe(140.83);
+
     const plainHtml = `<html><body><div>Gemini Pro 家庭车位 最低 ¥28.5 /月</div></body></html>`;
     const fromHtml = parsePriceAiPayload(plainHtml, "text/html");
     expect(fromHtml.find((o) => o.slug === "gemini_pro")?.channelLowCny).toBe(28.5);
@@ -171,14 +196,14 @@ describe("AI radar sync orchestration & SQLite persistence", () => {
         return { url, status: 200, contentType: "application/json", body: JSON.stringify({ data: models }) };
       }
 
-      // Simulate primary Arena API failing on run 1 so jsDelivr fallback is exercised!
-      if (url.includes("api.wulong.dev") && runNumber === 1) {
+      // Simulate primary Artificial Analysis CDN failing on run 1 so fallback is exercised!
+      if (url.includes("EvanZhouDev/ai-model-index") && runNumber === 1) {
         throw new Error("timeout");
       }
       if (url.includes("latest.json")) {
         return { url, status: 200, contentType: "application/json", body: JSON.stringify({ date: "2026-12-04" }) };
       }
-      if (url.includes("arena-ai-leaderboards")) {
+      if (url.includes("arena-ai-leaderboards") || url.includes("ai-model-index")) {
         const models = runNumber === 1
           ? [
               { rank: 1, model: "gemini-4-carbon", vendor: "Google", score: 1528, ci: 7, votes: 14000 },

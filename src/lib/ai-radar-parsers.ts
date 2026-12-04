@@ -114,6 +114,19 @@ function toFiniteNumber(value: unknown): number | null {
   return null;
 }
 
+function parseCiValue(raw: unknown): number | null {
+  const direct = toFiniteNumber(raw);
+  if (direct !== null) return Math.round(Math.abs(direct) * 10) / 10;
+  if (typeof raw === "string") {
+    const nums = raw.match(/\d+(?:\.\d+)?/g);
+    if (nums && nums.length > 0) {
+      const val = Number(nums[nums.length - 1]);
+      if (Number.isFinite(val)) return Math.round(Math.abs(val) * 10) / 10;
+    }
+  }
+  return null;
+}
+
 export function parseArenaLeaderboardJson(
   raw: unknown,
   _category: LeaderboardCategory,
@@ -132,11 +145,13 @@ export function parseArenaLeaderboardJson(
     const meta = obj.meta && typeof obj.meta === "object" ? (obj.meta as Record<string, unknown>) : null;
     const rawTs = typeof meta?.fetched_at === "string"
       ? meta.fetched_at
-      : typeof obj.fetched_at === "string"
-        ? obj.fetched_at
-        : typeof obj.updated_at === "string"
-          ? obj.updated_at
-          : "";
+      : typeof obj.generated_at === "string"
+        ? obj.generated_at
+        : typeof obj.fetched_at === "string"
+          ? obj.fetched_at
+          : typeof obj.updated_at === "string"
+            ? obj.updated_at
+            : "";
     if (rawTs && Number.isFinite(Date.parse(rawTs))) {
       fetchedAt = new Date(Date.parse(rawTs)).toISOString();
     }
@@ -157,7 +172,7 @@ export function parseArenaLeaderboardJson(
 
     const rankVal = toFiniteNumber(rec.rank);
     const scoreVal = toFiniteNumber(rec.score ?? rec.elo_rating ?? rec.elo ?? rec.rating);
-    const ciVal = toFiniteNumber(rec.ci ?? rec.ci_95 ?? rec.confidence_interval);
+    const ciVal = parseCiValue(rec.ci ?? rec.ci_95 ?? rec.ci95 ?? rec.confidence_interval);
     const votesVal = toFiniteNumber(rec.votes);
     const rawLicense = String(rec.license ?? "").trim().toLowerCase();
     const license = rawLicense.includes("open") || rawLicense.includes("apache") || rawLicense.includes("mit")
@@ -169,11 +184,11 @@ export function parseArenaLeaderboardJson(
     rows.push({
       modelKey,
       modelName: modelName.slice(0, 120),
-      vendor: inferVendorName(String(rec.vendor ?? rec.organization ?? rec.provider ?? ""), modelName),
+      vendor: inferVendorName(String(rec.vendor ?? rec.creator ?? rec.organization ?? rec.provider ?? ""), modelName),
       license,
       rank: rankVal && rankVal >= 1 ? Math.round(rankVal) : rows.length + 1,
       score: scoreVal !== null ? Math.round(scoreVal * 10) / 10 : null,
-      ci: ciVal !== null ? Math.round(Math.abs(ciVal) * 10) / 10 : null,
+      ci: ciVal,
       votes: votesVal !== null && votesVal >= 0 ? Math.round(votesVal) : null,
       sourceName,
       fetchedAt,
@@ -379,7 +394,119 @@ function collectOfferObjects(node: unknown, out: Map<string, ParsedPriceAiOffer>
   }
 }
 
-function tryExtractEmbeddedJsonFromHtml(html: string): unknown[] {
+const PRICEAI_SLUG_PRIORITY_MAP: Record<string, { targetSlug: string; priority: number }> = {
+  "chatgpt-plus-recharge": { targetSlug: "chatgpt_plus", priority: 10 },
+  "chatgpt-plus": { targetSlug: "chatgpt_plus", priority: 5 },
+  "chatgpt-team-business": { targetSlug: "chatgpt_team", priority: 10 },
+  "chatgpt-pro-20x": { targetSlug: "chatgpt_pro", priority: 10 },
+  "chatgpt-pro-5x": { targetSlug: "chatgpt_pro", priority: 6 },
+  "claude-pro-month": { targetSlug: "claude_pro", priority: 10 },
+  "claude-pro-month-account": { targetSlug: "claude_pro", priority: 6 },
+  "claude-max-5x": { targetSlug: "claude_max", priority: 10 },
+  "claude-max-20x": { targetSlug: "claude_max", priority: 8 },
+  "gemini-pro-year": { targetSlug: "gemini_pro", priority: 8 },
+  "gemini-pro": { targetSlug: "gemini_pro", priority: 10 },
+  "gemini-plus": { targetSlug: "gemini_pro", priority: 5 },
+  "gemini-ultra": { targetSlug: "gemini_ultra", priority: 10 },
+  "cursor-pro": { targetSlug: "cursor_pro", priority: 10 },
+  "windsurf-pro": { targetSlug: "windsurf_pro", priority: 10 },
+  "github-copilot": { targetSlug: "github_copilot_pro", priority: 10 },
+  "supergrok": { targetSlug: "grok_super", priority: 10 },
+  "grok-super": { targetSlug: "grok_super", priority: 10 },
+  "perplexity-pro": { targetSlug: "perplexity_pro", priority: 10 },
+};
+
+function decodeNextRscPayload(html: string): string {
+  const rscRegex = /self\.__next_f\.push\(\[\d+\s*,\s*"((?:\\.|[^"\\])*)"\]\)/g;
+  let match: RegExpExecArray | null;
+  let combinedRsc = "";
+  while ((match = rscRegex.exec(html)) !== null) {
+    try {
+      const decoded = JSON.parse(`"${match[1]}"`) as string;
+      combinedRsc += `${decoded}\n`;
+    } catch {
+      // Ignore malformed chunk.
+    }
+    if (combinedRsc.length > 2_000_000) break;
+  }
+  return combinedRsc;
+}
+
+function parsePriceAiChannelsRsc(decodedRsc: string, offers: Map<string, ParsedPriceAiOffer>): void {
+  // PriceAI `/channels` embeds catalog items as compact JSON objects with id, slug, displayName, lowestPrice, warrantyLowestPrice, inStockCount.
+  const bestPriority = new Map<string, number>();
+  const itemRe = /\{"id":"[^"]+","slug":"([^"]+)"[\s\S]{0,1600}?"inStockCount":(\d+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = itemRe.exec(decodedRsc)) !== null) {
+    const chunk = m[0];
+    const rawSlug = m[1].replace(/\s+/g, "").toLowerCase();
+    const inStockCount = Number(m[2]);
+    if (!Number.isFinite(inStockCount) || inStockCount <= 0) continue;
+
+    const displayName = (chunk.match(/"displayName":"([^"]+)"/) ?? [])[1] ?? "";
+    const platform = (chunk.match(/"platform":"([^"]+)"/) ?? [])[1] ?? "";
+    const spec = (chunk.match(/"spec":"([^"]+)"/) ?? [])[1] ?? "";
+    const lowestRaw = (chunk.match(/"lowestPrice":([\d.]+)/) ?? [])[1];
+    const warrantyRaw = (chunk.match(/"warrantyLowestPrice":([\d.]+)/) ?? [])[1];
+    const lowestPrice = lowestRaw ? Number(lowestRaw) : null;
+    const warrantyPrice = warrantyRaw ? Number(warrantyRaw) : null;
+
+    // Prefer warranty price when available and sensible, else lowestPrice; skip zero-cost free-account listings.
+    const chosenPrice =
+      warrantyPrice && Number.isFinite(warrantyPrice) && warrantyPrice >= 1 && warrantyPrice <= 20_000
+        ? Math.round(warrantyPrice * 100) / 100
+        : lowestPrice && Number.isFinite(lowestPrice) && lowestPrice >= 1 && lowestPrice <= 20_000
+          ? Math.round(lowestPrice * 100) / 100
+          : null;
+    if (chosenPrice === null) continue;
+
+    let targetSlug = "";
+    let priority = 0;
+    const mapped = PRICEAI_SLUG_PRIORITY_MAP[rawSlug];
+    if (mapped) {
+      targetSlug = mapped.targetSlug;
+      priority = mapped.priority;
+    } else {
+      const matched = matchPlan(`${platform} ${displayName} ${rawSlug}`);
+      if (!matched) continue;
+      // Avoid mapping KYC / accessories / free accounts onto core paid subscriptions.
+      if (/kyc|普号|周边|服务|接码|邮箱/i.test(`${displayName} ${rawSlug}`)) continue;
+      targetSlug = matched.slug;
+      priority = /代充|正价|官方/.test(`${displayName} ${spec}`) ? 9 : 4;
+    }
+
+    const prevPri = bestPriority.get(targetSlug) ?? -1;
+    const existing = offers.get(targetSlug);
+    if (priority < prevPri) continue;
+    if (priority === prevPri && existing?.channelLowCny != null && chosenPrice >= existing.channelLowCny) continue;
+
+    bestPriority.set(targetSlug, priority);
+    const baseline = baselineBySlug.get(targetSlug);
+    const matcher = PLAN_MATCHERS.find((p) => p.slug === targetSlug);
+    const noteParts = [
+      displayName ? `PriceAI「${displayName}」` : "PriceAI 实时渠道",
+      warrantyPrice && lowestPrice && warrantyPrice > lowestPrice
+        ? `质保底价 ¥${warrantyPrice}（全网最低 ¥${lowestPrice}）`
+        : `有货底价 ¥${chosenPrice}`,
+      `现货 ${inStockCount} 个报价`,
+    ];
+    offers.set(targetSlug, {
+      slug: targetSlug,
+      service: baseline?.service ?? matcher?.service ?? platform,
+      planName: baseline?.planName ?? matcher?.planName ?? displayName,
+      category: baseline?.category ?? matcher?.category ?? "chat",
+      officialPriceUsd: baseline?.officialPriceUsd ?? null,
+      officialPriceCny: baseline?.officialPriceCny ?? null,
+      channelLowCny: chosenPrice,
+      channelNote: noteParts.join(" · "),
+      stockStatus: `有货 (${inStockCount})`,
+      sourceName: "PriceAI 实时同步",
+      sourceUrl: `${PRICEAI_HOME_URL}/channels`,
+    });
+  }
+}
+
+function tryExtractEmbeddedJsonFromHtml(html: string): { blobs: unknown[]; decodedRsc: string } {
   const blobs: unknown[] = [];
 
   // 1. Standard Next.js __NEXT_DATA__ script tag
@@ -393,22 +520,11 @@ function tryExtractEmbeddedJsonFromHtml(html: string): unknown[] {
   }
 
   // 2. Next.js App Router RSC payload chunks: self.__next_f.push([1,"..."])
-  const rscRegex = /self\.__next_f\.push\(\[\d+\s*,\s*"((?:\\.|[^"\\])*)"\]\)/g;
-  let match: RegExpExecArray | null;
-  let combinedRsc = "";
-  while ((match = rscRegex.exec(html)) !== null) {
-    try {
-      const decoded = JSON.parse(`"${match[1]}"`) as string;
-      combinedRsc += `${decoded}\n`;
-    } catch {
-      // Ignore malformed chunk.
-    }
-    if (combinedRsc.length > 1_500_000) break;
-  }
+  const combinedRsc = decodeNextRscPayload(html);
 
   // Extract JSON objects/arrays that look like product/price records inside decoded RSC text.
   if (combinedRsc) {
-    const jsonCandidateRe = /\{[^{}]{10,800}?"(?:price_cny|priceCny|min_price|lowest_price|price)"\s*:\s*[\d."]+[^}]{0,600}?\}/g;
+    const jsonCandidateRe = /\{[^{}]{10,800}?"(?:price_cny|priceCny|min_price|lowest_price|lowestPrice|price)"\s*:\s*[\d."]+[^}]{0,600}?\}/g;
     let jm: RegExpExecArray | null;
     while ((jm = jsonCandidateRe.exec(combinedRsc)) !== null) {
       try {
@@ -420,7 +536,7 @@ function tryExtractEmbeddedJsonFromHtml(html: string): unknown[] {
     }
   }
 
-  return blobs;
+  return { blobs, decodedRsc: combinedRsc };
 }
 
 export function parsePriceAiPayload(
@@ -442,9 +558,14 @@ export function parsePriceAiPayload(
   }
 
   if (offers.size === 0 && /<html|<script|<body|<div/i.test(trimmed)) {
-    const blobs = tryExtractEmbeddedJsonFromHtml(trimmed);
-    for (const blob of blobs) {
-      collectOfferObjects(blob, offers, sourceUrl);
+    const { blobs, decodedRsc } = tryExtractEmbeddedJsonFromHtml(trimmed);
+    if (decodedRsc) {
+      parsePriceAiChannelsRsc(decodedRsc, offers);
+    }
+    if (offers.size === 0) {
+      for (const blob of blobs) {
+        collectOfferObjects(blob, offers, sourceUrl);
+      }
     }
   }
 

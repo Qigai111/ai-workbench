@@ -13,7 +13,7 @@ import {
 } from "@/lib/ai-radar";
 
 const SYNC_LABELS: Record<RadarSyncKey, string> = {
-  leaderboard: "AI 能力榜单（LMArena）",
+  leaderboard: "AI 能力榜单（Artificial Analysis / Arena）",
   releases: "新模型发布目录（OpenRouter）",
   priceai: "AI 订阅比价（PriceAI）",
 };
