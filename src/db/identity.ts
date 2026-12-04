@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { dataRoot } from "@/lib/paths";
 import { isNewPasswordLengthValid, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 import { codexMockEnabled, quotaReportSchema, type ConnectorMode, type ConnectorState, type QuotaReport } from "@/lib/codex-connector";
+import { formatRetryWait, USERNAME_PATTERN, validateUsernameInput } from "@/lib/username-policy";
 
 const dummySalt = randomBytes(16);
 const dummyHash = randomBytes(64);
-const usernamePattern = /^[a-z0-9][a-z0-9_.-]{2,39}$/;
+const usernamePattern = USERNAME_PATTERN;
 const passwordOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 export const sessionSeconds = 7 * 24 * 60 * 60;
 
@@ -146,8 +147,9 @@ export function findWorkspaceId(username: string): number | null {
 }
 
 export async function setLogin(username: string, password: string, reset = false) {
-  username = normalizeUsername(username);
-  if (!usernamePattern.test(username)) throw new Error("用户名须为 3–40 位字母、数字、点、短横线或下划线，并以字母或数字开头");
+  const checked = validateUsernameInput(username);
+  username = checked.normalized;
+  if (!checked.valid) throw new Error(checked.error);
   if (!isNewPasswordLengthValid(password)) throw new Error(`密码须为 ${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} 个字符`);
   const salt = randomBytes(16);
   const hash = await passwordDigest(password, salt);
@@ -253,8 +255,14 @@ export function revokeSession(token: string | undefined) {
   if (validToken(token)) identity().prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
 }
 
-function takeAuthAttempt(db: DatabaseSync, bucket: string) {
-  const now = Date.now();
+function takeAuthAttempt(
+  db: DatabaseSync,
+  bucket: string,
+  options?: { maxAttempts?: number; windowMs?: number; nowMs?: number },
+): { allowed: boolean; retryAfterSeconds: number } {
+  const now = options?.nowMs ?? Date.now();
+  const maxAttempts = options?.maxAttempts ?? 8;
+  const windowMs = options?.windowMs ?? 15 * 60_000;
   const take = db.prepare(`INSERT INTO login_limits(bucket, count, expires_at) VALUES (?, 1, ?)
     ON CONFLICT(bucket) DO UPDATE SET count = login_limits.count + 1
     WHERE login_limits.count < ? RETURNING count`);
@@ -262,10 +270,18 @@ function takeAuthAttempt(db: DatabaseSync, bucket: string) {
   try {
     db.prepare("DELETE FROM login_limits WHERE expires_at <= ?").run(now);
     // Check per-account bucket first and roll back if either limit fails so retrying a locked account cannot drain the global bucket.
-    const allowed = Boolean(take.get(bucket, now + 15 * 60_000, 8) && take.get("global", now + 60_000, 60));
-    if (allowed) db.exec("COMMIT");
-    else db.exec("ROLLBACK");
-    return allowed;
+    const bucketOk = Boolean(take.get(bucket, now + windowMs, maxAttempts));
+    const globalOk = bucketOk && Boolean(take.get("global", now + 60_000, 60));
+    if (bucketOk && globalOk) {
+      db.exec("COMMIT");
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+    const blockedBucket = bucketOk ? "global" : bucket;
+    const row = db.prepare("SELECT expires_at FROM login_limits WHERE bucket = ?").get(blockedBucket) as { expires_at?: number } | undefined;
+    db.exec("ROLLBACK");
+    const expiresAt = typeof row?.expires_at === "number" ? row.expires_at : now + (bucketOk ? 60_000 : windowMs);
+    const retryAfterSeconds = Math.max(1, Math.ceil((expiresAt - now) / 1000));
+    return { allowed: false, retryAfterSeconds };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
@@ -284,7 +300,7 @@ export async function changeCredentials(token: string | undefined, input: { user
   const db = identity();
   const user = db.prepare("SELECT salt, password_hash FROM users WHERE id = ? AND username = ?").get(session.id, session.username);
   if (!user) return "session";
-  if (!takeAuthAttempt(db, `user:${session.username}`)) return "limited";
+  if (!takeAuthAttempt(db, `user:${session.username}`).allowed) return "limited";
   const actual = await passwordDigest(currentPassword, Buffer.from(String(user.salt), "hex"));
   if (!timingSafeEqual(actual, Buffer.from(String(user.password_hash), "hex"))) return "invalid";
 
@@ -325,7 +341,14 @@ export async function login(username: string, password: string) {
   const user = db.prepare("SELECT id, salt, password_hash, disabled_at FROM users WHERE username = ?").get(username);
   // Always key by normalized username so existing and non-existing accounts share identical limit behavior.
   const bucket = `user:${username}`;
-  if (!takeAuthAttempt(db, bucket)) return { status: "limited" } as const;
+  const limit = takeAuthAttempt(db, bucket);
+  if (!limit.allowed) {
+    return {
+      status: "limited",
+      retryAfterSeconds: limit.retryAfterSeconds,
+      message: `登录尝试次数过多，请等待 ${formatRetryWait(limit.retryAfterSeconds)} 后再试`,
+    } as const;
+  }
 
   const salt = user ? Buffer.from(String(user.salt), "hex") : dummySalt;
   const expected = user ? Buffer.from(String(user.password_hash), "hex") : dummyHash;
@@ -565,19 +588,15 @@ export async function redeemInviteToken(
   nowMs = Date.now(),
 ): Promise<
   | { status: "ok"; userId: number; username: string; sessionToken: string }
-  | { status: "limited" | "invalid_invite" | "username" | "password" | "duplicate" | "alias_error"; message: string }
+  | { status: "limited"; message: string; retryAfterSeconds: number }
+  | { status: "invalid_invite" | "username" | "password" | "duplicate" | "alias_error"; message: string }
 > {
-  const db = identity();
-  if (!takeAuthAttempt(db, "invite-redeem")) {
-    return { status: "limited", message: "尝试次数过多，请稍后再试" };
+  // Validate pure input format before consuming any rate-limit quota so typos (e.g. spaces) never lock out users.
+  const usernameCheck = validateUsernameInput(input.username);
+  if (!usernameCheck.valid) {
+    return { status: "username", message: usernameCheck.error };
   }
-  if (!validInviteToken(token)) {
-    return { status: "invalid_invite", message: "邀请链接无效或已过期" };
-  }
-  const username = normalizeUsername(input.username);
-  if (!usernamePattern.test(username)) {
-    return { status: "username", message: "用户名须为 3–40 位字母、数字、点、短横线或下划线，并以字母或数字开头" };
-  }
+  const username = usernameCheck.normalized;
   if (!isNewPasswordLengthValid(input.password)) {
     return { status: "password", message: `密码须为 ${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} 个字符` };
   }
@@ -591,9 +610,24 @@ export async function redeemInviteToken(
     }
   }
 
+  const db = identity();
+  const isValidFormat = validInviteToken(token);
+  const tokenHash = isValidFormat ? hashToken(token) : "";
+  const inviteBucket = isValidFormat ? `invite:${tokenHash.slice(0, 16)}` : "invite:invalid";
+  const limit = takeAuthAttempt(db, inviteBucket, { maxAttempts: 15, windowMs: 5 * 60_000, nowMs });
+  if (!limit.allowed) {
+    return {
+      status: "limited",
+      retryAfterSeconds: limit.retryAfterSeconds,
+      message: `尝试次数过多，请等待 ${formatRetryWait(limit.retryAfterSeconds)} 后再试`,
+    };
+  }
+  if (!isValidFormat) {
+    return { status: "invalid_invite", message: "邀请链接无效或已过期" };
+  }
+
   const salt = randomBytes(16);
   const hash = await passwordDigest(input.password, salt);
-  const tokenHash = hashToken(token);
   const sessionToken = randomBytes(32).toString("base64url");
   const createdAt = new Date(nowMs).toISOString();
 
@@ -639,7 +673,7 @@ export async function redeemInviteToken(
       userId,
       nowMs + sessionSeconds * 1000,
     );
-    db.prepare("DELETE FROM login_limits WHERE bucket = 'invite-redeem'").run();
+    db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(inviteBucket);
     db.exec("COMMIT");
     return { status: "ok", userId, username, sessionToken };
   } catch (error) {

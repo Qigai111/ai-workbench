@@ -440,7 +440,7 @@ select.analytics-input { max-width: min(100%, 280px); }
 @media (max-width: 960px) {
   .analytics-day-select { display: block; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 1180px) {
   .content-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .shell-inner { grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; }
   .nav { grid-area: 2 / 1 / 3 / -1; justify-self: stretch; display: grid; grid-template-columns: minmax(0, 0.78fr) repeat(2, minmax(0, 1.15fr)) repeat(2, minmax(0, 1fr)); }
@@ -449,14 +449,14 @@ select.analytics-input { max-width: min(100%, 280px); }
 }
 @media (max-width: 640px) {
   .shell-inner { padding-block: 8px; }
-  .shell-session { grid-area: 1 / 2; gap: 6px; }
-  .shell-identity { max-width: min(26vw, 150px); }
+  .shell-session { grid-area: 1 / 2; gap: 5px; }
+  .shell-identity { max-width: min(22vw, 130px); }
   .shell-identity strong { max-width: 100%; font-size: 13.5px; }
   .shell-identity small { max-width: 100%; font-size: 12.5px; }
-  .shell-switch { width: 42px; height: 42px; min-height: 42px; padding: 0; }
+  .shell-switch { width: 38px; height: 38px; min-height: 38px; padding: 0; }
   .shell-switch span { display: none; }
-  .shell-admin-btn { width: 40px; height: 40px; min-height: 40px; padding: 0; }
-  .shell-admin-btn span { display: none; }
+  .shell-admin-btn, .shell-feedback-btn { width: 38px; height: 38px; min-height: 38px; padding: 0; }
+  .shell-admin-btn span, .shell-feedback-btn span { display: none; }
   .nav { grid-template-columns: minmax(0, 0.7fr) repeat(2, minmax(0, 1.22fr)) minmax(0, 0.96fr) minmax(0, 1fr); }
   .nav-link { min-height: 41px; padding-inline: 3px; gap: 3px; font-size: 13px; }
   .nav-link svg { flex-shrink: 0; }
@@ -482,5 +482,7 @@ select.analytics-input { max-width: min(100%, 280px); }
 }
 @media (max-width: 460px) {
   .nav-link svg { display: none; }
-  .brand { font-size: 15.5px; gap: 7px; }
+  .brand { font-size: 15px; gap: 7px; }
+  .shell-profile { width: 38px; height: 38px; min-height: 38px; padding: 0; justify-content: center; border: 1px solid var(--line); background: var(--panel); }
+  .shell-identity { display: none; }
 }

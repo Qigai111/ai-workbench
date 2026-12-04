@@ -20,8 +20,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "请输入用户名和密码" }, { status: 400, headers });
   }
   const result = await login(username, password);
-  if (result.status !== "ok") return NextResponse.json({ error: result.status === "limited" ? "尝试次数过多，请稍后再试" : "用户名或密码不正确" },
-    { status: result.status === "limited" ? 429 : 401, headers });
+  if (result.status !== "ok") {
+    if (result.status === "limited") {
+      return NextResponse.json(
+        { error: result.message, retryAfterSeconds: result.retryAfterSeconds },
+        { status: 429, headers: { ...headers, "Retry-After": String(result.retryAfterSeconds) } },
+      );
+    }
+    return NextResponse.json({ error: "用户名或密码不正确" }, { status: 401, headers });
+  }
   const response = NextResponse.json({ ok: true }, { headers });
   response.cookies.set(sessionCookie, result.token, { httpOnly: true, sameSite: "lax", secure: origin.protocol === "https:", path: "/", maxAge: sessionSeconds });
   return response;

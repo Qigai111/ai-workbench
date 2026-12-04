@@ -4,9 +4,10 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AdminProvider } from "@/components/AdminContext";
+import { FeedbackModal } from "@/components/FeedbackModal";
 import { WorkbenchBrand } from "@/components/WorkbenchBrand";
 import { activeWorkspace, primaryWorkspaces, workspaces } from "@/lib/navigation";
-import { Bot, Compass, LayoutDashboard, LogOut, Settings2, Shield, UsersRound, Wallet } from "lucide-react";
+import { Bot, Compass, LayoutDashboard, LogOut, MessageSquarePlus, Settings2, Shield, UsersRound, Wallet } from "lucide-react";
 
 const icons = { home: LayoutDashboard, ai: Bot, finance: Wallet, discover: Compass, team: UsersRound };
 
@@ -14,6 +15,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
   const pathname = usePathname();
   const active = activeWorkspace(pathname);
   const [signingOut, setSigningOut] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   async function handleLogout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,11 +48,21 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
               </Link>;
             })}</nav>
             <div className="shell-session">
+              <button
+                type="button"
+                className="button small shell-feedback-btn"
+                onClick={() => setFeedbackOpen(true)}
+                title="反馈体验问题或功能建议"
+                aria-label="意见反馈"
+              >
+                <MessageSquarePlus size={15} aria-hidden="true" />
+                <span>反馈</span>
+              </button>
               {isAdmin && (
                 <Link
                   href="/settings/admin"
                   className="button small shell-admin-btn"
-                  title="站长管理后台：成员分配、邀请链接与站点 AI 配置"
+                  title="站长管理后台：成员分配、用户反馈、邀请链接与站点 AI 配置"
                   aria-label="站长管理后台"
                   aria-current={pathname === "/settings/admin" ? "page" : undefined}
                 >
@@ -66,6 +78,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
           </div>
         </header>
         <main className="main" id="workspace-content" tabIndex={-1}>{children}</main>
+        {feedbackOpen && <FeedbackModal pathname={pathname} onClose={() => setFeedbackOpen(false)} />}
       </div>
     </AdminProvider>
   );

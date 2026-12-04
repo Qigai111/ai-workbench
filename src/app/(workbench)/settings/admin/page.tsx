@@ -9,6 +9,7 @@ import {
   KeyRound,
   Link2,
   LogOut,
+  MessageSquareText,
   Plus,
   RefreshCw,
   Rss,
@@ -22,10 +23,12 @@ import {
   Zap,
 } from "lucide-react";
 import { useIsAdmin } from "@/components/AdminContext";
+import { AdminFeedbackSection } from "@/components/AdminFeedbackSection";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import type { NewsSource } from "@/db/news";
+import type { FeedbackCounts, FeedbackRecord } from "@/lib/feedback";
 import { SITE_AI_PRESETS, type SiteAiPreset } from "@/lib/site-ai-presets";
 import styles from "@/app/(workbench)/discover/discover.module.css";
 
@@ -405,6 +408,10 @@ export default function AdminConsolePage() {
   const isAdmin = useIsAdmin();
   const usersApi = useApi<{ users: AdminUserRow[] }>("/api/admin/users", { users: [] });
   const invitesApi = useApi<{ invites: InviteRow[] }>("/api/admin/invites", { invites: [] });
+  const feedbackApi = useApi<{ items: FeedbackRecord[]; counts: FeedbackCounts }>("/api/admin/feedback", {
+    items: [],
+    counts: { all: 0, open: 0, in_progress: 0, resolved: 0, dismissed: 0 },
+  });
   const siteAiApi = useApi<SiteAiAdminResponse | null>("/api/site-ai/config", null);
   const sourcesApi = useApi<{ sources: NewsSource[] }>("/api/news/sources", { sources: [] });
 
@@ -700,6 +707,12 @@ export default function AdminConsolePage() {
   return (
     <div className={styles.pageStack}>
       <WorkspaceHeader area="settings">
+        {feedbackApi.data.counts.open > 0 && (
+          <a href="#admin-feedback" className="button">
+            <MessageSquareText size={15} aria-hidden="true" />
+            待处理反馈 ({feedbackApi.data.counts.open})
+          </a>
+        )}
         <button type="button" className="button" onClick={() => { setErr(""); setInviteOpen(true); }}>
           <Link2 size={15} aria-hidden="true" />
           生成邀请链接
@@ -923,7 +936,18 @@ export default function AdminConsolePage() {
         </div>
       </section>
 
-      {/* Section 2: Site AI Onboarding */}
+      {/* Section 2: User Feedback Inbox */}
+      <AdminFeedbackSection
+        items={feedbackApi.data.items}
+        counts={feedbackApi.data.counts}
+        loading={feedbackApi.loading}
+        error={feedbackApi.error}
+        onRefresh={async () => { await feedbackApi.refresh(); }}
+        onBanner={setBanner}
+        onError={setErr}
+      />
+
+      {/* Section 3: Site AI Onboarding */}
       {siteAiApi.data?.isAdmin && (
         <SiteAiConfigCard
           key={siteAiApi.data.adminConfig?.updatedAt ?? siteAiApi.data.adminConfig?.source ?? "init"}

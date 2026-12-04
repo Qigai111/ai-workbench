@@ -3,13 +3,13 @@ import { z } from "zod";
 import { inspectInviteToken, redeemInviteToken, sessionSeconds } from "@/db/identity";
 import { checkAuthOrigin, sessionCookie } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
-import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
+import { MAX_PASSWORD_LENGTH } from "@/lib/password-policy";
 
 const redeemSchema = z.strictObject({
-  token: z.string().trim().min(20).max(64),
-  username: z.string().trim().min(3).max(40),
-  teamAlias: z.string().trim().max(32).optional().default(""),
-  password: z.string().min(MIN_PASSWORD_LENGTH).max(MAX_PASSWORD_LENGTH),
+  token: z.string().trim().min(1).max(128),
+  username: z.string().max(80),
+  teamAlias: z.string().trim().max(64).optional().default(""),
+  password: z.string().max(MAX_PASSWORD_LENGTH + 16),
 });
 
 export function GET(request: Request) {
@@ -19,7 +19,7 @@ export function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const headers = { "Cache-Control": "no-store" };
+  const headers: Record<string, string> = { "Cache-Control": "no-store" };
   let origin: URL;
   try {
     origin = checkAuthOrigin(request);
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
 
   const parsed = redeemSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: `请检查输入：用户名 3–40 位，密码须为 ${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} 位` }, { status: 400, headers });
+    return NextResponse.json({ error: "注册信息格式有误，请重新填写后提交" }, { status: 400, headers });
   }
 
   const result = await redeemInviteToken(parsed.data.token, {
@@ -46,12 +46,25 @@ export async function POST(request: Request) {
   });
 
   if (result.status !== "ok") {
+    if (result.status === "limited") {
+      return NextResponse.json(
+        { error: result.message, retryAfterSeconds: result.retryAfterSeconds },
+        {
+          status: 429,
+          headers: { ...headers, "Retry-After": String(result.retryAfterSeconds) },
+        },
+      );
+    }
     const status =
-      result.status === "limited" ? 429 :
       result.status === "duplicate" || result.status === "alias_error" ? 409 :
       result.status === "invalid_invite" ? 410 :
       400;
-    return NextResponse.json({ error: result.message }, { status, headers });
+    const field =
+      result.status === "username" || result.status === "duplicate" ? "username" :
+      result.status === "password" ? "password" :
+      result.status === "alias_error" ? "teamAlias" :
+      undefined;
+    return NextResponse.json({ error: result.message, field }, { status, headers });
   }
 
   const response = NextResponse.json({ ok: true, username: result.username }, { headers });

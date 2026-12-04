@@ -114,4 +114,44 @@ describe("invite link lifecycle", () => {
     expect(inspectInviteToken(expToken, now + 2 * 3_600_000)).toMatchObject({ valid: false, status: "expired" });
     expect(listInviteTokens(now).length).toBe(3);
   });
+
+  it("explains username space errors clearly without burning rate-limit quota and reports exact wait time when rate-limited", async () => {
+    const now = Date.parse("2026-12-04T03:00:00Z");
+    const { token } = createInviteToken(1, { note: "体验测试", maxUses: 1, ttlHours: 24 }, now);
+
+    // Repeating username-with-space typos 20 times must NEVER trigger rate limit.
+    for (let i = 0; i < 20; i += 1) {
+      const bad = await redeemInviteToken(token, { username: "zhang san", password: "valid-password-123" }, now + i * 1000);
+      expect(bad.status).toBe("username");
+      if (bad.status !== "ok") {
+        expect(bad.message).toContain("空格");
+        expect(bad.message).toContain("zhangsan");
+      }
+    }
+
+    // Chinese username explains where to put Chinese nickname.
+    const cn = await redeemInviteToken(token, { username: "张三丰", password: "valid-password-123" }, now + 25_000);
+    expect(cn.status).toBe("username");
+    if (cn.status !== "ok") expect(cn.message).toContain("团队显示代号");
+
+    // Valid username still succeeds immediately on the same token.
+    const ok = await redeemInviteToken(token, { username: "zhangsan", password: "valid-password-123", teamAlias: "张三" }, now + 30_000);
+    expect(ok.status).toBe("ok");
+
+    // Brute-forcing an invalid token DOES hit rate limit and reports exact retryAfterSeconds.
+    let limitedResult: Awaited<ReturnType<typeof redeemInviteToken>> | null = null;
+    for (let i = 0; i < 20; i += 1) {
+      const res = await redeemInviteToken("invalid-token-123456789012345", { username: "tester1", password: "valid-password-123" }, now + 40_000 + i * 100);
+      if (res.status === "limited") {
+        limitedResult = res;
+        break;
+      }
+    }
+    expect(limitedResult?.status).toBe("limited");
+    if (limitedResult?.status === "limited") {
+      expect(limitedResult.retryAfterSeconds).toBeGreaterThan(0);
+      expect(limitedResult.retryAfterSeconds).toBeLessThanOrEqual(300);
+      expect(limitedResult.message).toMatch(/\d+\s*(分|秒)/);
+    }
+  });
 });
