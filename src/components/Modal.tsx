@@ -3,7 +3,7 @@
 import { X } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 
-export function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+export function Modal({ title, size = "default", children, onClose }: { title: string; size?: "default" | "wide"; children: React.ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current!;
@@ -15,7 +15,7 @@ export function Modal({ title, children, onClose }: { title: string; children: R
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
-  return <dialog ref={ref} className="modal" aria-label={title} onCancel={(event) => { event.preventDefault(); onClose(); }}
+  return <dialog ref={ref} className={size === "wide" ? "modal modal-wide" : "modal"} aria-label={title} onCancel={(event) => { event.preventDefault(); onClose(); }}
     onClick={(event) => {
       if (event.target !== event.currentTarget) return;
       const bounds = event.currentTarget.getBoundingClientRect();

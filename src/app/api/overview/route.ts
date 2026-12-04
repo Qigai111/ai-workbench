@@ -3,6 +3,7 @@ import { withWorkspace } from "@/lib/auth";
 import { listAccounts, listSubscriptions } from "@/db/repositories";
 import { readMonthBill } from "@/db/finance";
 import { readCodexConnectors } from "@/db/identity";
+import { listNewsItems } from "@/db/news";
 import { readHomeSharedQuotas } from "@/db/shared-quota";
 import { codexConnectorEnabled } from "@/lib/codex-connector";
 import { workspaceId } from "@/lib/workspace";
@@ -30,5 +31,8 @@ export const GET = withWorkspace(() => {
   return NextResponse.json({ today, timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", accounts, subscriptions: listSubscriptions(),
     personalCodex: codexConnectorEnabled() ? { report: readCodexConnectors(workspaceId()).find(({ mode }) => mode === "local")?.report ?? null } : null,
     sharedQuotas: readHomeSharedQuotas(workspaceId()),
+    latestNews: listNewsItems({ limit: 3 }).map(({ id, sourceName, category, title, titleZh, url, publishedAt, aiSummary, rawExcerpt }) => ({
+      id, sourceName, category, title, titleZh, url, publishedAt, summary: aiSummary || rawExcerpt.slice(0, 110),
+    })),
     usage, bill: readMonthBill(analyticsToday.slice(0, 7), analyticsToday) });
 });

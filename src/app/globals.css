@@ -241,6 +241,7 @@ tbody tr:last-child td { border-bottom: 0; }
 html:has(.modal[open]) { overflow: hidden; }
 .modal::backdrop { background: rgb(18 32 34 / 42%); backdrop-filter: blur(2px); }
 .modal { width: min(580px, calc(100% - 32px)); max-height: min(780px, 90dvh); overflow: auto; overscroll-behavior: contain; padding: 0; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+.modal.modal-wide { width: min(740px, calc(100% - 28px)); max-height: min(820px, 92dvh); }
 .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px; border-bottom: 1px solid var(--line); }
 .form { padding: 22px; display: grid; gap: 16px; }
 .form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
@@ -439,10 +440,10 @@ select.analytics-input { max-width: min(100%, 280px); }
 @media (max-width: 960px) {
   .analytics-day-select { display: block; }
 }
-@media (max-width: 1024px) {
+@media (max-width: 1120px) {
   .content-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .shell-inner { grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; }
-  .nav { grid-area: 2 / 1 / 3 / -1; justify-self: stretch; display: grid; grid-template-columns: minmax(0, 0.8fr) repeat(2, minmax(0, 1.15fr)) minmax(0, 1fr); }
+  .nav { grid-area: 2 / 1 / 3 / -1; justify-self: stretch; display: grid; grid-template-columns: minmax(0, 0.78fr) repeat(2, minmax(0, 1.15fr)) repeat(2, minmax(0, 1fr)); }
   .shell-session { grid-area: 1 / 2; }
   .nav-link { min-width: 0; padding-inline: 6px; }
 }
@@ -454,7 +455,8 @@ select.analytics-input { max-width: min(100%, 280px); }
   .shell-identity small { max-width: 100%; font-size: 12.5px; }
   .shell-switch { width: 42px; height: 42px; min-height: 42px; padding: 0; }
   .shell-switch span { display: none; }
-  .nav-link { min-height: 41px; padding-inline: 4px; gap: 5px; font-size: 14px; }
+  .nav { grid-template-columns: minmax(0, 0.7fr) repeat(2, minmax(0, 1.22fr)) minmax(0, 0.96fr) minmax(0, 1fr); }
+  .nav-link { min-height: 41px; padding-inline: 3px; gap: 3px; font-size: 13px; }
   .nav-link svg { flex-shrink: 0; }
   .main { padding-block: 20px 38px; }
   .topbar { margin-bottom: 18px; }

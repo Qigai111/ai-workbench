@@ -1,6 +1,8 @@
 import { hasWorkspaceDb } from "@/db/client";
 import { workspaceIds } from "@/db/identity";
+import { pruneNewsItems } from "@/db/news";
 import { pruneSharedQuotaHistory } from "@/db/shared-quota";
+import { pruneSiteAiCache } from "@/db/site-ai";
 import {
   claimSyncRequest,
   failInterruptedSyncRuns,
@@ -18,6 +20,8 @@ import { inWorkspace, workspaceId } from "@/lib/workspace";
 
 export interface WorkerLoopOptions {
   sync?: typeof syncAccount;
+  syncNews?: () => Promise<unknown>;
+  newsIntervalMs?: number;
   now?: () => number;
   isShuttingDown?: () => boolean;
   onError?: (message: string, error: unknown) => void;
@@ -25,8 +29,16 @@ export interface WorkerLoopOptions {
 
 const PRUNE_INTERVAL_MS = 24 * 60 * 60_000;
 
+function defaultNewsIntervalMs(): number {
+  const envMinutes = Number(process.env.AIW_FEED_SYNC_INTERVAL_MINUTES);
+  const minutes = Number.isFinite(envMinutes) && envMinutes >= 10 && envMinutes <= 1440 ? envMinutes : 60;
+  return minutes * 60_000;
+}
+
 export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   const sync = options.sync ?? syncAccount;
+  const syncNews = options.syncNews;
+  const newsIntervalMs = options.newsIntervalMs ?? defaultNewsIntervalMs();
   const now = options.now ?? (() => Date.now());
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const onError = options.onError ?? ((message: string, error: unknown) => console.error(message, error));
@@ -37,6 +49,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   const initialized = new Set<number>();
   const lastPrunedAt = new Map<number, number>();
   let lastSharedQuotaPrunedAt = 0;
+  let lastNewsSyncAt = 0;
   let tickRunning = false;
 
   const syncKey = (accountId: number) => `${workspaceId()}:${accountId}`;
@@ -148,12 +161,22 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
       }
       if (!isShuttingDown()) {
         const currentNow = now();
+        if (syncNews && currentNow - lastNewsSyncAt >= newsIntervalMs) {
+          lastNewsSyncAt = currentNow;
+          try {
+            await syncNews();
+          } catch (error) {
+            onError("worker news feed sync failed", error);
+          }
+        }
         if (currentNow - lastSharedQuotaPrunedAt >= PRUNE_INTERVAL_MS) {
           try {
             pruneSharedQuotaHistory(currentNow);
+            pruneNewsItems(currentNow);
+            pruneSiteAiCache(currentNow);
             lastSharedQuotaPrunedAt = currentNow;
           } catch (error) {
-            onError("worker shared quota pruning failed", error);
+            onError("worker global pruning failed", error);
           }
         }
       }

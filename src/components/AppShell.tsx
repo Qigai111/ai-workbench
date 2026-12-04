@@ -4,9 +4,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { WorkbenchBrand } from "@/components/WorkbenchBrand";
 import { activeWorkspace, primaryWorkspaces, workspaces } from "@/lib/navigation";
-import { Bot, LayoutDashboard, LogOut, Settings2, UsersRound, Wallet } from "lucide-react";
+import { Bot, Compass, LayoutDashboard, LogOut, Settings2, UsersRound, Wallet } from "lucide-react";
 
-const icons = { home: LayoutDashboard, ai: Bot, finance: Wallet, team: UsersRound };
+const icons = { home: LayoutDashboard, ai: Bot, finance: Wallet, discover: Compass, team: UsersRound };
 
 export function AppShell({ children, username, teamAlias }: { children: React.ReactNode; username: string; teamAlias: string }) {
   const pathname = usePathname();

@@ -66,6 +66,16 @@ export function readSharedEntry(entryId: string): LibraryEntry | null {
   return withAuthor(row, owner.id, owner.teamAlias, viewer);
 }
 
+export function readAccessibleEntry(entryId: string): LibraryEntry | null {
+  const viewer = workspaceId();
+  const self = findWorkspaceUser(viewer);
+  if (hasWorkspaceDb()) {
+    const own = getDb().prepare(`SELECT ${columns} FROM library_entries WHERE id = ?`).get(entryId) as StoredEntry | undefined;
+    if (own) return withAuthor(own, viewer, self?.teamAlias ?? "", viewer);
+  }
+  return readSharedEntry(entryId);
+}
+
 export function saveLibrary(fields: LibraryFields, id?: string) {
   const now = nowIso();
   const values = [fields.kind, fields.title, fields.body, fields.url, fields.tags, fields.tool, fields.version, fields.license,

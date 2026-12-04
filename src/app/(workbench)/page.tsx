@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Compass } from "lucide-react";
 import Link from "next/link";
 import { ClientPage, useApi } from "@/components/ClientPage";
 import { ResourceCard } from "@/components/ResourceCard";
@@ -15,8 +15,10 @@ import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { UsageOverview } from "@/components/UsageOverview";
 import type { UsageOverview as UsageSummary } from "@/lib/usage-overview";
 import type { Account, Subscription } from "@/lib/types";
+import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
-interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; bill: MonthBill | null; usage: UsageSummary | null; personalCodex: { report: QuotaReport | null } | null; sharedQuotas?: HomeSharedQuotaSummary[]; }
+interface HomeNewsItem { id: number; sourceName: string; category: string; title: string; titleZh: string; url: string; publishedAt: string; summary: string; }
+interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; bill: MonthBill | null; usage: UsageSummary | null; personalCodex: { report: QuotaReport | null } | null; sharedQuotas?: HomeSharedQuotaSummary[]; latestNews?: HomeNewsItem[]; }
 
 function daysUntil(date: string | null, today: string): number | null {
   if (!date) return null;
@@ -51,6 +53,30 @@ export default function HomePage() {
     <div className="topbar"><div><h1>AI 工作台</h1><p className="topbar-copy">{dateText}</p></div><Link className="text-link" href="/ai/usage">查看用量明细 <ArrowUpRight size={14} /></Link></div>
     {error && <div className="notice page-error" role="alert">{error}</div>}
     {data.usage ? <UsageOverview usage={data.usage} billing={billing} resources={resources} /> : !error && <div className="empty" role="status">正在读取总览…</div>}
+    <section className={discoverStyles.homeDiscoverBar} aria-label="AI 发现速览">
+      <div className={discoverStyles.cardHead}>
+        <div>
+          <h2><Compass size={17} style={{ display: "inline", verticalAlign: "-3px", marginRight: 6, color: "var(--cyan)" }} aria-hidden="true" />AI 发现</h2>
+          <p className={discoverStyles.cardSub}>不知道该选哪款 AI 或哪种用法？或想逛最新模型动态与 Skill 仓库，从这里直达。</p>
+        </div>
+        <div className={discoverStyles.actionRow}>
+          <Link className="button small primary" href="/discover?wizard=1">开始 AI 选型</Link>
+          <Link className="button small" href="/discover/news">资讯与渠道</Link>
+          <Link className="button small" href="/discover/skills">Skill 仓库</Link>
+        </div>
+      </div>
+      {(data.latestNews?.length ?? 0) > 0 && (
+        <div className={discoverStyles.homeNewsGrid}>
+          {data.latestNews!.map((item) => (
+            <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer" className={discoverStyles.homeNewsCard}>
+              <span className="secondary-text">{item.sourceName} · {item.category === "model_release" ? "模型发布" : "科技资讯"}</span>
+              <strong>{item.titleZh || item.title}</strong>
+              {item.summary && <p>{item.summary}</p>}
+            </a>
+          ))}
+        </div>
+      )}
+    </section>
     {message && <button className="toast" onClick={() => setMessage("")}>{message}</button>}
   </ClientPage>;
 }

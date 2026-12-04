@@ -22,7 +22,9 @@ export default async function SharedEntryPage({ params }: { params: Promise<{ id
       <Link className="text-link" href={information ? "/resources?kind=updates" : "/resources"}>← 返回团队空间</Link>
       <EntryByline entry={entry} /><h1>{entry.title}</h1>
       {entry.tags && <p className="secondary-text">标签 · {entry.tags}</p>}
-      <LibraryEntryContent entry={entry} /><div className="library-actions"><EntrySource entry={entry} /><EntryCopyAction entry={entry} />
+      <LibraryEntryContent entry={entry} /><div className="library-actions">
+        {entry.kind === "skill" && <a className="button small primary" href={`/api/library/${entry.id}/download`}>下载 ZIP</a>}
+        <EntrySource entry={entry} /><EntryCopyAction entry={entry} />
         {entry.kind === "channel" && <Link className="button small" href={`/resources?channel=${encodeURIComponent(entry.title)}`}>相关案例与指南</Link>}
       </div>
     </article>

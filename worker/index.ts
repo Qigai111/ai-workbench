@@ -1,10 +1,14 @@
 import { closeDb } from "@/db/client";
 import { closeIdentity } from "@/db/identity";
+import { syncNewsFeeds } from "@/lib/news-sync";
 import { createWorkerLoop } from "@/lib/sync/worker-loop";
 
 let shuttingDown = false;
 let inFlight: Promise<void> | null = null;
-const loop = createWorkerLoop({ isShuttingDown: () => shuttingDown });
+const loop = createWorkerLoop({
+  isShuttingDown: () => shuttingDown,
+  syncNews: () => syncNewsFeeds(),
+});
 
 function runTick(): Promise<void> {
   if (shuttingDown || inFlight) return inFlight ?? Promise.resolve();

@@ -1,0 +1,219 @@
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { closeIdentity, setLogin } from "@/db/identity";
+import {
+  isSiteAdmin,
+  maskApiKey,
+  pruneSiteAiCache,
+  readUserDailyAiCalls,
+  resolveSiteAiConfig,
+  saveSiteAiConfig,
+} from "@/db/site-ai";
+import {
+  buildChatCompletionsUrl,
+  callSiteAiJson,
+  extractJsonFromModelText,
+  SiteAiError,
+  testSiteAiConnection,
+} from "@/lib/site-ai";
+
+let tempDir = "";
+const prevEnv: Record<string, string | undefined> = {};
+const envKeys = [
+  "AIW_DATA_DIR",
+  "AIW_MASTER_KEY",
+  "AIW_ADMIN_USER_IDS",
+  "AIW_SITE_AI_BASE_URL",
+  "AIW_SITE_AI_API_KEY",
+  "AIW_SITE_AI_MODEL",
+  "AIW_SITE_AI_DAILY_LIMIT",
+];
+
+beforeEach(async () => {
+  for (const key of envKeys) prevEnv[key] = process.env[key];
+  tempDir = mkdtempSync(join(tmpdir(), "aiw-site-ai-"));
+  process.env.AIW_DATA_DIR = tempDir;
+  process.env.AIW_MASTER_KEY = randomBytes(32).toString("base64");
+  delete process.env.AIW_ADMIN_USER_IDS;
+  delete process.env.AIW_SITE_AI_BASE_URL;
+  delete process.env.AIW_SITE_AI_API_KEY;
+  delete process.env.AIW_SITE_AI_MODEL;
+  delete process.env.AIW_SITE_AI_DAILY_LIMIT;
+  closeIdentity();
+  await setLogin("owner", "owner-pass-123");
+  await setLogin("member", "member-pass-123");
+});
+
+afterEach(() => {
+  closeIdentity();
+  for (const key of envKeys) {
+    if (prevEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = prevEnv[key];
+  }
+  if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+});
+
+describe("site-ai helpers", () => {
+  it("normalizes OpenAI-compatible base URLs across providers", () => {
+    expect(buildChatCompletionsUrl("https://api.openai.com")).toBe("https://api.openai.com/v1/chat/completions");
+    expect(buildChatCompletionsUrl("https://api.deepseek.com/v1")).toBe("https://api.deepseek.com/v1/chat/completions");
+    expect(buildChatCompletionsUrl("https://open.bigmodel.cn/api/paas/v4/")).toBe("https://open.bigmodel.cn/api/paas/v4/chat/completions");
+    expect(buildChatCompletionsUrl("https://relay.example.com/v1/chat/completions")).toBe("https://relay.example.com/v1/chat/completions");
+  });
+
+  it("extracts JSON from fenced and thinking-wrapped responses", () => {
+    expect(extractJsonFromModelText("<think>reasoning</think>\n```json\n{\"ok\":true,\"items\":[1,2]}\n```")).toEqual({
+      ok: true,
+      items: [1, 2],
+    });
+    expect(extractJsonFromModelText("Here is the JSON:\n{\"score\":95}\nDone.")).toEqual({ score: 95 });
+  });
+
+  it("checks admin role and masks API keys safely", () => {
+    expect(isSiteAdmin(1)).toBe(true);
+    expect(isSiteAdmin(2)).toBe(false);
+    process.env.AIW_ADMIN_USER_IDS = "1, 2";
+    expect(isSiteAdmin(2)).toBe(true);
+    expect(maskApiKey("sk-1234567890abcd")).toBe("sk-1…abcd");
+    expect(maskApiKey("short")).toBe("••••");
+  });
+});
+
+describe("site-ai config, quota, and cache", () => {
+  it("falls back to env vars and overrides with encrypted DB config", () => {
+    expect(resolveSiteAiConfig().enabled).toBe(false);
+    process.env.AIW_SITE_AI_BASE_URL = "https://api.deepseek.com/v1";
+    process.env.AIW_SITE_AI_API_KEY = "sk-env-secret-1234";
+    process.env.AIW_SITE_AI_MODEL = "deepseek-chat";
+    const envCfg = resolveSiteAiConfig();
+    expect(envCfg.source).toBe("env");
+    expect(envCfg.enabled).toBe(true);
+    expect(envCfg.apiKey).toBe("sk-env-secret-1234");
+
+    saveSiteAiConfig(1, {
+      enabled: true,
+      baseUrl: "https://relay.example.com/v1",
+      apiKey: "sk-db-secret-9999",
+      model: "gpt-4o-mini",
+      dailyUserLimit: 5,
+    });
+    const dbCfg = resolveSiteAiConfig();
+    expect(dbCfg.source).toBe("db");
+    expect(dbCfg.apiKey).toBe("sk-db-secret-9999");
+    expect(dbCfg.apiKeyHint).toBe("sk-d…9999");
+
+    // Saving without apiKey preserves the stored secret.
+    saveSiteAiConfig(1, {
+      enabled: true,
+      baseUrl: "https://relay.example.com/v1",
+      model: "gpt-4.1-mini",
+      dailyUserLimit: 3,
+    });
+    const preserved = resolveSiteAiConfig();
+    expect(preserved.apiKey).toBe("sk-db-secret-9999");
+    expect(preserved.model).toBe("gpt-4.1-mini");
+    expect(preserved.dailyUserLimit).toBe(3);
+  });
+
+  it("enforces daily quotas and serves cached responses without extra calls", async () => {
+    saveSiteAiConfig(1, {
+      enabled: true,
+      baseUrl: "https://relay.example.com/v1",
+      apiKey: "sk-test-secret-0001",
+      model: "test-model",
+      dailyUserLimit: 2,
+    });
+
+    let fetchCount = 0;
+    const mockFetch = async () => {
+      fetchCount += 1;
+      return {
+        status: 200,
+        text: JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ headline: `plan-${fetchCount}` }) } }],
+          usage: { prompt_tokens: 100, completion_tokens: 50 },
+        }),
+      };
+    };
+
+    const schema = z.object({ headline: z.string() });
+    const first = await callSiteAiJson({
+      userId: 2,
+      feature: "advisor",
+      systemPrompt: "sys",
+      userPrompt: "u1",
+      schema,
+      cacheKey: "same-key",
+      cacheTtlMs: 60_000,
+      fetchImpl: mockFetch,
+    });
+    expect(first.cached).toBe(false);
+    expect(first.data.headline).toBe("plan-1");
+    expect(first.remainingToday).toBe(1);
+
+    // Cache hit should NOT consume quota or invoke fetch.
+    const second = await callSiteAiJson({
+      userId: 2,
+      feature: "advisor",
+      systemPrompt: "sys",
+      userPrompt: "u1",
+      schema,
+      cacheKey: "same-key",
+      cacheTtlMs: 60_000,
+      fetchImpl: mockFetch,
+    });
+    expect(second.cached).toBe(true);
+    expect(second.data.headline).toBe("plan-1");
+    expect(fetchCount).toBe(1);
+    expect(readUserDailyAiCalls(2)).toBe(1);
+
+    // Second uncached call consumes last slot.
+    await callSiteAiJson({
+      userId: 2,
+      feature: "extract",
+      systemPrompt: "sys",
+      userPrompt: "u2",
+      schema,
+      fetchImpl: mockFetch,
+    });
+    expect(readUserDailyAiCalls(2)).toBe(2);
+
+    // Third uncached call hits quota limit.
+    await expect(
+      callSiteAiJson({
+        userId: 2,
+        feature: "extract",
+        systemPrompt: "sys",
+        userPrompt: "u3",
+        schema,
+        fetchImpl: mockFetch,
+      }),
+    ).rejects.toMatchObject({ status: 429, code: "quota" });
+
+    // Connectivity probe works independently.
+    const probe = await testSiteAiConnection(undefined, async () => ({
+      status: 200,
+      text: JSON.stringify({ choices: [{ message: { content: "{\"ok\":true}" } }] }),
+    }));
+    expect(probe.ok).toBe(true);
+
+    // Cache pruning removes expired entries.
+    pruneSiteAiCache(Date.now() + 120_000);
+    await expect(
+      callSiteAiJson({
+        userId: 2,
+        feature: "advisor",
+        systemPrompt: "sys",
+        userPrompt: "u1",
+        schema,
+        cacheKey: "same-key",
+        cacheTtlMs: 60_000,
+        fetchImpl: mockFetch,
+      }),
+    ).rejects.toBeInstanceOf(SiteAiError);
+  });
+});
