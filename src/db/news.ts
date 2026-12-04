@@ -1,5 +1,5 @@
 import { getIdentityDb } from "@/db/identity";
-import type { ParsedFeedItem } from "@/lib/rss";
+import { parseDigestJson, type ParsedDailyDigest, type ParsedFeedItem } from "@/lib/rss";
 import { nowIso } from "@/lib/time";
 
 export type NewsCategory = "model_release" | "tech_news";
@@ -34,29 +34,25 @@ export interface NewsItem {
   aiTags: string;
   aiStatus: "pending" | "done" | "skipped" | "error";
   pinned: boolean;
+  digest: ParsedDailyDigest | null;
 }
 
+export const JUYA_DAILY_FEED_URL = "https://daily.juya.uk/rss.xml";
+
 export const BUILTIN_NEWS_SOURCES: ReadonlyArray<{ name: string; category: NewsCategory; url: string }> = [
-  { name: "OpenAI News", category: "model_release", url: "https://openai.com/news/rss.xml" },
-  { name: "Google AI Blog", category: "model_release", url: "https://blog.google/technology/ai/rss/" },
-  { name: "Hugging Face Blog", category: "model_release", url: "https://huggingface.co/blog/feed.xml" },
-  { name: "Claude Code Releases", category: "model_release", url: "https://github.com/anthropics/claude-code/releases.atom" },
-  { name: "OpenAI Codex Releases", category: "model_release", url: "https://github.com/openai/codex/releases.atom" },
-  { name: "Ollama Releases", category: "model_release", url: "https://github.com/ollama/ollama/releases.atom" },
-  { name: "Simon Willison's Weblog", category: "tech_news", url: "https://simonwillison.net/atom/everything/" },
-  { name: "Hacker News AI 精选", category: "tech_news", url: "https://hnrss.org/newest?q=LLM+OR+Claude+OR+OpenAI+OR+DeepSeek+OR+Gemini&points=80" },
-  { name: "机器之心", category: "tech_news", url: "https://www.jiqizhixin.com/rss" },
+  { name: "橘鸦 AI 早报", category: "tech_news", url: JUYA_DAILY_FEED_URL },
 ];
 
 export function ensureDefaultNewsSources(): void {
   const db = getIdentityDb();
-  const seeded = db.prepare("SELECT 1 FROM identity_meta WHERE key = 'news_sources_seeded_v1'").get();
+  const seeded = db.prepare("SELECT 1 FROM identity_meta WHERE key = 'news_sources_seeded_v2'").get();
   if (seeded) return;
 
   const now = nowIso();
   db.exec("BEGIN IMMEDIATE");
   try {
-    if (!db.prepare("SELECT 1 FROM identity_meta WHERE key = 'news_sources_seeded_v1'").get()) {
+    if (!db.prepare("SELECT 1 FROM identity_meta WHERE key = 'news_sources_seeded_v2'").get()) {
+      db.prepare("DELETE FROM news_sources WHERE is_builtin = 1 AND url <> ?").run(JUYA_DAILY_FEED_URL);
       const insert = db.prepare(`
         INSERT OR IGNORE INTO news_sources (name, category, url, enabled, is_builtin, created_at)
         VALUES (?, ?, ?, 1, 1, ?)
@@ -64,7 +60,7 @@ export function ensureDefaultNewsSources(): void {
       for (const src of BUILTIN_NEWS_SOURCES) {
         insert.run(src.name, src.category, src.url, now);
       }
-      db.prepare("INSERT OR REPLACE INTO identity_meta(key, value) VALUES ('news_sources_seeded_v1', '1')").run();
+      db.prepare("INSERT OR REPLACE INTO identity_meta(key, value) VALUES ('news_sources_seeded_v2', '1')").run();
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -106,13 +102,14 @@ function mapItem(row: Record<string, unknown>): NewsItem {
     aiTags: String(row.ai_tags ?? ""),
     aiStatus: row.ai_status as NewsItem["aiStatus"],
     pinned: Boolean(Number(row.pinned)),
+    digest: parseDigestJson(String(row.content_json ?? "")),
   };
 }
 
 export function listNewsSources(): NewsSource[] {
   ensureDefaultNewsSources();
   const rows = getIdentityDb()
-    .prepare("SELECT * FROM news_sources ORDER BY category ASC, id ASC")
+    .prepare("SELECT * FROM news_sources ORDER BY is_builtin DESC, id ASC")
     .all() as Record<string, unknown>[];
   return rows.map(mapSource);
 }
@@ -174,17 +171,36 @@ export function recordSourceFetchResult(id: number, ok: boolean, errorMessage?: 
 export function upsertNewsItems(sourceId: number, category: NewsCategory, items: ParsedFeedItem[], fetchedAt = nowIso()): number {
   if (!items.length) return 0;
   const db = getIdentityDb();
-  const stmt = db.prepare(`
-    INSERT OR IGNORE INTO news_items (
-      source_id, category, external_id, title, title_zh, url, published_at, fetched_at, raw_excerpt, ai_status
-    ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, 'pending')
+  const insertStmt = db.prepare(`
+    INSERT INTO news_items (
+      source_id, category, external_id, title, title_zh, url, published_at, fetched_at, raw_excerpt, ai_status, content_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(external_id) DO UPDATE SET
+      title_zh = CASE WHEN news_items.title_zh = '' THEN excluded.title_zh ELSE news_items.title_zh END,
+      content_json = CASE WHEN news_items.content_json = '' AND excluded.content_json <> '' THEN excluded.content_json ELSE news_items.content_json END,
+      ai_status = CASE WHEN excluded.content_json <> '' AND news_items.ai_status = 'pending' THEN 'skipped' ELSE news_items.ai_status END
   `);
+  const existsStmt = db.prepare("SELECT 1 FROM news_items WHERE external_id = ?");
   let inserted = 0;
   db.exec("BEGIN IMMEDIATE");
   try {
     for (const item of items) {
-      const res = stmt.run(sourceId, category, item.externalId, item.title, item.url, item.publishedAt, fetchedAt, item.rawExcerpt);
-      if (res.changes) inserted += 1;
+      const existed = Boolean(existsStmt.get(item.externalId));
+      const hasDigest = Boolean(item.contentJson);
+      insertStmt.run(
+        sourceId,
+        category,
+        item.externalId,
+        item.title,
+        item.titleZh ?? "",
+        item.url,
+        item.publishedAt,
+        fetchedAt,
+        item.rawExcerpt,
+        hasDigest ? "skipped" : "pending",
+        item.contentJson,
+      );
+      if (!existed) inserted += 1;
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -207,9 +223,9 @@ export function listNewsItems(options: { category?: NewsCategory | "all"; query?
   }
   const q = options.query?.trim();
   if (q) {
-    where.push("(n.title LIKE ? OR n.title_zh LIKE ? OR n.ai_summary LIKE ? OR n.ai_tags LIKE ? OR n.raw_excerpt LIKE ? OR s.name LIKE ?)");
+    where.push("(n.title LIKE ? OR n.title_zh LIKE ? OR n.ai_summary LIKE ? OR n.ai_tags LIKE ? OR n.raw_excerpt LIKE ? OR n.content_json LIKE ? OR s.name LIKE ?)");
     const pattern = `%${q}%`;
-    params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
   }
 
   const sql = `
@@ -230,7 +246,7 @@ export function listPendingNewsItemsForAi(limit = 6): NewsItem[] {
       SELECT n.*, s.name AS source_name
       FROM news_items n
       JOIN news_sources s ON s.id = n.source_id
-      WHERE n.ai_status = 'pending'
+      WHERE n.ai_status = 'pending' AND n.content_json = ''
       ORDER BY n.published_at DESC, n.id DESC
       LIMIT ?
     `)

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeIdentity, setLogin } from "@/db/identity";
 import {
   createNewsSource,
+  JUYA_DAILY_FEED_URL,
   listNewsItems,
   listNewsSources,
   pruneNewsItems,
@@ -14,7 +15,7 @@ import {
 } from "@/db/news";
 import { saveSiteAiConfig } from "@/db/site-ai";
 import { syncNewsFeeds } from "@/lib/news-sync";
-import { assertSafeFeedUrl, parseFeedXml } from "@/lib/rss";
+import { assertSafeFeedUrl, parseFeedXml, parseJuyaDigestHtml } from "@/lib/rss";
 
 let tempDir = "";
 const prevEnv: Record<string, string | undefined> = {};
@@ -40,7 +41,7 @@ afterEach(() => {
   if (tempDir) rmSync(tempDir, { recursive: true, force: true });
 });
 
-describe("rss parser and SSRF safety", () => {
+describe("rss parser, Juya AI Daily digest parser, and SSRF safety", () => {
   it("parses RSS 2.0 items with CDATA, HTML stripping, and deduplication", () => {
     const rss = `<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel><title>AI News</title>
@@ -63,6 +64,39 @@ describe("rss parser and SSRF safety", () => {
     expect(parsed[0].title).toBe("OpenAI Launches GPT-5 & Codex");
     expect(parsed[0].rawExcerpt).toBe("Major coding upgrade with 50% lower latency.");
     expect(parsed[0].publishedAt).toBe("2026-12-01T08:00:00.000Z");
+    expect(parsed[0].contentJson).toBe("");
+  });
+
+  it("parses Juya AI Daily structured HTML cleanly and filters unsafe URL schemes", () => {
+    const encodedHtml = `&lt;h1&gt;AI 早报 2026-12-04&lt;/h1&gt;
+    &lt;p&gt;&lt;strong&gt;视频版&lt;/strong&gt;：&lt;a href=&quot;https://www.bilibili.com/video/BV1test&quot;&gt;哔哩哔哩&lt;/a&gt; ｜ &lt;a href=&quot;javascript:alert(1)&quot;&gt;恶意链接&lt;/a&gt;&lt;/p&gt;
+    &lt;h2&gt;概览&lt;/h2&gt;&lt;h3&gt;要闻&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;MiniMax 发布 M4&lt;/li&gt;&lt;/ul&gt;
+    &lt;hr&gt;
+    &lt;h2&gt;要闻&lt;/h2&gt;
+    &lt;h3&gt;&lt;a href=&quot;https://example.com/m4&quot;&gt;MiniMax 发布旗舰模型 M4&lt;/a&gt; &lt;code&gt;#1&lt;/code&gt;&lt;/h3&gt;
+    &lt;blockquote&gt;支持原生多模态与百万上下文，国内 API 输入 5 元。&lt;/blockquote&gt;
+    &lt;p&gt;详细解读第一段。&lt;/p&gt;
+    &lt;p&gt;相关链接：&lt;/p&gt;
+    &lt;ul&gt;&lt;li&gt;&lt;a href=&quot;https://github.com/MiniMax-AI/MiniMax-M4&quot;&gt;GitHub&lt;/a&gt;&lt;/li&gt;&lt;/ul&gt;
+    &lt;h2&gt;模型发布&lt;/h2&gt;
+    &lt;h3&gt;&lt;a href=&quot;https://example.com/minicpm&quot;&gt;OpenBMB 开源 MiniCPM5&lt;/a&gt; &lt;code&gt;#2&lt;/code&gt;&lt;/h3&gt;
+    &lt;blockquote&gt;端侧稀疏架构新模型开源。&lt;/blockquote&gt;`;
+
+    const digest = parseJuyaDigestHtml(encodedHtml, "https://daily.juya.uk/issues/2026-12-04/");
+    expect(digest).not.toBeNull();
+    expect(digest?.issueTitle).toBe("AI 早报 2026-12-04");
+    expect(digest?.videos).toEqual([{ label: "哔哩哔哩", url: "https://www.bilibili.com/video/BV1test" }]);
+    expect(digest?.sections).toEqual(["要闻", "模型发布"]);
+    expect(digest?.entries).toHaveLength(2);
+    expect(digest?.entries[0]).toMatchObject({
+      number: "#1",
+      section: "要闻",
+      title: "MiniMax 发布旗舰模型 M4",
+      url: "https://example.com/m4",
+      summary: "支持原生多模态与百万上下文，国内 API 输入 5 元。",
+      paragraphs: ["详细解读第一段。"],
+      links: ["https://github.com/MiniMax-AI/MiniMax-M4"],
+    });
   });
 
   it("parses Atom 1.0 entries including relative links", () => {
@@ -91,11 +125,11 @@ describe("rss parser and SSRF safety", () => {
   });
 });
 
-describe("news sync, AI batch summary, and retention pruning", () => {
-  it("syncs enabled sources, runs batch AI Chinese summary, and prunes old unpinned items", async () => {
-    // Seed default sources and keep only a single custom test source enabled for deterministic check.
+describe("news sync, Juya default source, AI summary, and retention pruning", () => {
+  it("seeds ONLY Juya AI Daily by default, skips AI translation for structured digests, and summarizes plain feeds", async () => {
     const existing = listNewsSources();
-    expect(existing.length).toBeGreaterThanOrEqual(5);
+    expect(existing).toHaveLength(1);
+    expect(existing[0].url).toBe(JUYA_DAILY_FEED_URL);
 
     const custom = createNewsSource({
       name: "Test Model Blog",
@@ -111,7 +145,18 @@ describe("news sync, AI batch summary, and retention pruning", () => {
       dailyUserLimit: 20,
     });
 
-    const rssBody = `<rss version="2.0"><channel>
+    const juyaRss = `<rss xmlns:content="http://purl.org/rss/1.0/modules/content/" version="2.0"><channel>
+      <item>
+        <title>2026-12-04</title>
+        <link>https://daily.juya.uk/issues/2026-12-04/</link>
+        <guid>https://daily.juya.uk/issues/2026-12-04/</guid>
+        <pubDate>Fri, 04 Dec 2026 01:46:13 GMT</pubDate>
+        <description>今日早报摘要</description>
+        <content:encoded>&lt;h1&gt;AI 早报 2026-12-04&lt;/h1&gt;&lt;h2&gt;概览&lt;/h2&gt;&lt;hr&gt;&lt;h2&gt;要闻&lt;/h2&gt;&lt;h3&gt;&lt;a href=&quot;https://example.com/a&quot;&gt;要闻一&lt;/a&gt; &lt;code&gt;#1&lt;/code&gt;&lt;/h3&gt;&lt;blockquote&gt;摘要一&lt;/blockquote&gt;&lt;h2&gt;模型发布&lt;/h2&gt;&lt;h3&gt;&lt;a href=&quot;https://example.com/b&quot;&gt;新模型二&lt;/a&gt; &lt;code&gt;#2&lt;/code&gt;&lt;/h3&gt;&lt;blockquote&gt;摘要二&lt;/blockquote&gt;</content:encoded>
+      </item>
+    </channel></rss>`;
+
+    const customRss = `<rss version="2.0"><channel>
       <item>
         <title>DeepSeek V4 Released</title>
         <link>https://models.example.com/deepseek-v4</link>
@@ -123,11 +168,8 @@ describe("news sync, AI batch summary, and retention pruning", () => {
 
     const summary = await syncNewsFeeds({
       force: true,
-      nowMs: Date.parse("2026-12-04T00:00:00Z"),
-      fetchXml: async (url) => {
-        if (url === custom.url) return rssBody;
-        return "<rss version=\"2.0\"><channel></channel></rss>";
-      },
+      nowMs: Date.parse("2026-12-04T02:00:00Z"),
+      fetchXml: async (url) => (url === JUYA_DAILY_FEED_URL ? juyaRss : customRss),
       fetchAi: async (_url, init) => {
         const body = JSON.parse(String(init.body)) as { messages: Array<{ content: string }> };
         const items = JSON.parse(body.messages[1].content) as Array<{ id: number }>;
@@ -140,8 +182,8 @@ describe("news sync, AI batch summary, and retention pruning", () => {
                   items: items.map((it) => ({
                     id: it.id,
                     titleZh: "DeepSeek V4 正式发布",
-                    summary: "开源权重编程模型发布，API 推理价格进一步下探，适合代码开发主力。",
-                    tags: ["大模型发布", "开源", "编程"],
+                    summary: "开源权重编程模型发布，API 推理价格进一步下探。",
+                    tags: ["大模型发布", "开源"],
                   })),
                 }),
               },
@@ -151,24 +193,30 @@ describe("news sync, AI batch summary, and retention pruning", () => {
       },
     });
 
-    expect(summary.insertedItems).toBe(1);
+    // Juya digest + custom item inserted; ONLY custom item should consume Site AI summarization!
+    expect(summary.insertedItems).toBe(2);
     expect(summary.summarizedItems).toBe(1);
 
-    const stored = listNewsItems({ category: "model_release" });
-    expect(stored).toHaveLength(1);
-    expect(stored[0].titleZh).toBe("DeepSeek V4 正式发布");
-    expect(stored[0].aiStatus).toBe("done");
-    expect(stored[0].aiTags).toContain("开源");
+    const juyaStored = listNewsItems({ category: "tech_news" });
+    expect(juyaStored).toHaveLength(1);
+    expect(juyaStored[0].aiStatus).toBe("skipped");
+    expect(juyaStored[0].titleZh).toBe("AI 早报 2026-12-04");
+    expect(juyaStored[0].digest?.entries).toHaveLength(2);
+
+    const customStored = listNewsItems({ category: "model_release" });
+    expect(customStored).toHaveLength(1);
+    expect(customStored[0].titleZh).toBe("DeepSeek V4 正式发布");
+    expect(customStored[0].aiStatus).toBe("done");
 
     // Verify 90-day pruning respects pinned items.
     upsertNewsItems(custom.id, "model_release", [
-      { externalId: "old-unpinned", title: "Old Unpinned", url: "https://models.example.com/old1", publishedAt: "2026-06-01T00:00:00.000Z", rawExcerpt: "" },
-      { externalId: "old-pinned", title: "Old Pinned", url: "https://models.example.com/old2", publishedAt: "2026-06-01T00:00:00.000Z", rawExcerpt: "" },
+      { externalId: "old-unpinned", title: "Old Unpinned", url: "https://models.example.com/old1", publishedAt: "2026-06-01T00:00:00.000Z", rawExcerpt: "", contentJson: "" },
+      { externalId: "old-pinned", title: "Old Pinned", url: "https://models.example.com/old2", publishedAt: "2026-06-01T00:00:00.000Z", rawExcerpt: "", contentJson: "" },
     ]);
     const oldPinned = listNewsItems({ category: "model_release" }).find((i) => i.externalId === "old-pinned")!;
     togglePinNewsItem(oldPinned.id, true);
 
-    const pruned = pruneNewsItems(Date.parse("2026-12-04T00:00:00Z"), 90);
+    const pruned = pruneNewsItems(Date.parse("2026-12-04T02:00:00Z"), 90);
     expect(pruned).toBe(1);
     const remainingIds = listNewsItems({ category: "model_release" }).map((i) => i.externalId);
     expect(remainingIds).toContain("old-pinned");

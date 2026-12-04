@@ -215,6 +215,60 @@ export function readUserDailyAiCalls(userId: number, date = todayInTimezone()): 
   return Number(row?.total ?? 0);
 }
 
+export interface SiteAiTodaySummary {
+  date: string;
+  totalCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  byFeature: Record<string, { calls: number; inputTokens: number; outputTokens: number }>;
+}
+
+export function readTodaySiteAiSummary(date = todayInTimezone()): SiteAiTodaySummary {
+  const rows = getIdentityDb()
+    .prepare(`
+      SELECT feature,
+             COALESCE(SUM(calls), 0) AS calls,
+             COALESCE(SUM(input_tokens), 0) AS input_tokens,
+             COALESCE(SUM(output_tokens), 0) AS output_tokens
+      FROM site_ai_usage
+      WHERE usage_date = ?
+      GROUP BY feature
+    `)
+    .all(date) as Array<{ feature: string; calls: number; input_tokens: number; output_tokens: number }>;
+
+  let totalCalls = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  const byFeature: SiteAiTodaySummary["byFeature"] = {};
+  for (const row of rows) {
+    const c = Number(row.calls ?? 0);
+    const inp = Number(row.input_tokens ?? 0);
+    const out = Number(row.output_tokens ?? 0);
+    totalCalls += c;
+    inputTokens += inp;
+    outputTokens += out;
+    byFeature[row.feature] = { calls: c, inputTokens: inp, outputTokens: out };
+  }
+  return { date, totalCalls, inputTokens, outputTokens, byFeature };
+}
+
+export function readAllUsersTodayAiCalls(date = todayInTimezone()): Record<number, number> {
+  const placeholders = USER_AI_FEATURES.map(() => "?").join(",");
+  const rows = getIdentityDb()
+    .prepare(`
+      SELECT user_id, COALESCE(SUM(calls), 0) AS total
+      FROM site_ai_usage
+      WHERE usage_date = ? AND user_id > 0 AND feature IN (${placeholders})
+      GROUP BY user_id
+    `)
+    .all(date, ...USER_AI_FEATURES) as Array<{ user_id: number; total: number }>;
+  const map: Record<number, number> = {};
+  for (const row of rows) {
+    map[Number(row.user_id)] = Number(row.total ?? 0);
+  }
+  return map;
+}
+
 export function consumeSiteAiQuota(
   userId: number,
   feature: SiteAiFeature,

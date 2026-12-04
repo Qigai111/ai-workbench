@@ -9,10 +9,13 @@ import {
   isSiteAdmin,
   maskApiKey,
   pruneSiteAiCache,
+  readAllUsersTodayAiCalls,
+  readTodaySiteAiSummary,
   readUserDailyAiCalls,
   resolveSiteAiConfig,
   saveSiteAiConfig,
 } from "@/db/site-ai";
+import { SITE_AI_PRESETS, suggestedImportTarget } from "@/lib/site-ai-presets";
 import {
   buildChatCompletionsUrl,
   callSiteAiJson,
@@ -80,6 +83,14 @@ describe("site-ai helpers", () => {
     expect(isSiteAdmin(2)).toBe(true);
     expect(maskApiKey("sk-1234567890abcd")).toBe("sk-1…abcd");
     expect(maskApiKey("short")).toBe("••••");
+    expect(SITE_AI_PRESETS.length).toBeGreaterThanOrEqual(5);
+    expect(suggestedImportTarget("glmcoding", null)).toMatchObject({
+      baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+      defaultModel: "glm-4-flash",
+    });
+    expect(suggestedImportTarget("sub2api", "https://relay.example.com")).toMatchObject({
+      baseUrl: "https://relay.example.com/v1",
+    });
   });
 });
 
@@ -181,6 +192,8 @@ describe("site-ai config, quota, and cache", () => {
       fetchImpl: mockFetch,
     });
     expect(readUserDailyAiCalls(2)).toBe(2);
+    expect(readAllUsersTodayAiCalls()[2]).toBe(2);
+    expect(readTodaySiteAiSummary().totalCalls).toBe(2);
 
     // Third uncached call hits quota limit.
     await expect(

@@ -4,14 +4,39 @@ import { isIP } from "node:net";
 import { Agent, ProxyAgent, fetch as dispatchFetch, type RequestInit as DispatchOptions } from "undici";
 import ipaddr from "ipaddr.js";
 
+export interface DigestVideoLink {
+  label: string;
+  url: string;
+}
+
+export interface DigestEntry {
+  number: string;
+  section: string;
+  title: string;
+  url: string;
+  summary: string;
+  paragraphs: string[];
+  links: string[];
+}
+
+export interface ParsedDailyDigest {
+  issueTitle: string;
+  videos: DigestVideoLink[];
+  sections: string[];
+  entries: DigestEntry[];
+}
+
 export interface ParsedFeedItem {
   externalId: string;
   title: string;
+  titleZh?: string;
   url: string;
   publishedAt: string;
   rawExcerpt: string;
+  contentJson: string;
 }
 
+const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const isPublicAddress = (value: string) => ipaddr.process(value).range() === "unicast";
 
 export async function assertSafeFeedUrl(urlValue: string) {
@@ -44,7 +69,7 @@ export async function fetchFeedXml(initialUrl: string, maxRedirects = 3): Promis
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const addresses = await assertSafeFeedUrl(currentUrl);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12_000);
+    const timer = setTimeout(() => controller.abort(), 15_000);
     let dispatcher: Agent | ProxyAgent | undefined;
 
     try {
@@ -70,7 +95,7 @@ export async function fetchFeedXml(initialUrl: string, maxRedirects = 3): Promis
         signal: controller.signal,
         headers: {
           Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.1",
-          "User-Agent": "ai-workbench-feed/0.1 (+https://github.com)",
+          "User-Agent": "ai-workbench-feed/0.2 (+https://github.com)",
         },
       };
 
@@ -102,7 +127,7 @@ export async function fetchFeedXml(initialUrl: string, maxRedirects = 3): Promis
           const { done, value } = await reader.read();
           if (done) break;
           size += value.byteLength;
-          if (size > 512 * 1024) {
+          if (size > MAX_FEED_BYTES) {
             await reader.cancel();
             break;
           }
@@ -193,9 +218,181 @@ function normalizePublishedAt(raw: string, nowMs: number): string {
   if (!clean) return new Date(nowMs).toISOString();
   const parsed = Date.parse(clean);
   if (!Number.isFinite(parsed)) return new Date(nowMs).toISOString();
-  // Cap minor clock skew in feeds to +1 day max.
   const clamped = Math.min(parsed, nowMs + 86_400_000);
   return new Date(clamped).toISOString();
+}
+
+function extractFirstHref(htmlFragment: string, fallbackBase?: string): string {
+  const m = htmlFragment.match(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+  if (!m) return "";
+  return safeItemUrl(m[1] ?? m[2] ?? "", fallbackBase) ?? "";
+}
+
+function extractAllAnchors(htmlFragment: string, fallbackBase?: string): { label: string; url: string }[] {
+  const out: { label: string; url: string }[] = [];
+  const seen = new Set<string>();
+  for (const match of htmlFragment.matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const url = safeItemUrl(match[1] ?? match[2] ?? "", fallbackBase);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ label: stripHtml(match[3] ?? "").slice(0, 80) || url, url });
+  }
+  return out;
+}
+
+/**
+ * Parses Juya AI Daily's structured HTML inside <content:encoded> into pure, XSS-safe JSON.
+ * Returns null if the HTML does not match a multi-section daily digest format.
+ */
+export function parseJuyaDigestHtml(rawEncoded: string, issueUrl?: string): ParsedDailyDigest | null {
+  if (!rawEncoded || rawEncoded.length < 120) return null;
+  const html = decodeXmlEntities(rawEncoded);
+  if (!/<h2\b/i.test(html) || !/<h3\b/i.test(html)) return null;
+
+  const h1Match = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+  const issueTitle = stripHtml(h1Match?.[1] ?? "").slice(0, 120);
+
+  // Extract optional video edition links (e.g. YouTube / Bilibili)
+  const videos: DigestVideoLink[] = [];
+  const videoParaMatch = html.match(/<p\b[^>]*>[\s\S]*?视频版[\s\S]*?<\/p>/i);
+  if (videoParaMatch) {
+    for (const a of extractAllAnchors(videoParaMatch[0], issueUrl)) {
+      if (a.label) videos.push(a);
+    }
+  }
+
+  const entries: DigestEntry[] = [];
+  const sectionsOrder: string[] = [];
+  const addSection = (name: string) => {
+    if (name && !sectionsOrder.includes(name)) sectionsOrder.push(name);
+  };
+
+  // Juya places an <hr> between the top overview list and the detailed section-by-section entries.
+  const firstHr = html.search(/<hr\b[^>]*\/?>/i);
+  const detailHtml = firstHr >= 0 ? html.slice(firstHr) : "";
+
+  if (detailHtml) {
+    const headingRegex = /<(h2|h3)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    const markers: { tag: "h2" | "h3"; inner: string; start: number; end: number }[] = [];
+    for (const m of detailHtml.matchAll(headingRegex)) {
+      markers.push({
+        tag: m[1].toLowerCase() as "h2" | "h3",
+        inner: m[2] ?? "",
+        start: m.index ?? 0,
+        end: (m.index ?? 0) + m[0].length,
+      });
+    }
+
+    let currentSection = "要闻";
+    for (let i = 0; i < markers.length; i += 1) {
+      const marker = markers[i];
+      if (marker.tag === "h2") {
+        const sec = stripHtml(marker.inner).slice(0, 40);
+        if (sec && sec !== "概览") {
+          currentSection = sec;
+          addSection(currentSection);
+        }
+        continue;
+      }
+
+      const nextStart = markers[i + 1]?.start ?? detailHtml.length;
+      const bodySlice = detailHtml.slice(marker.end, nextStart);
+      const codeMatch = marker.inner.match(/<code\b[^>]*>([\s\S]*?)<\/code>/i);
+      const num = stripHtml(codeMatch?.[1] ?? "").slice(0, 12);
+      const titleClean = stripHtml(marker.inner.replace(/<code\b[^>]*>[\s\S]*?<\/code>/gi, " "))
+        .replace(/↗/g, "")
+        .trim()
+        .slice(0, 200);
+      if (!titleClean) continue;
+
+      const primaryUrl = extractFirstHref(marker.inner, issueUrl);
+      const quoteMatch = bodySlice.match(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/i);
+      const summary = stripHtml(quoteMatch?.[1] ?? "").slice(0, 500);
+
+      const paragraphs: string[] = [];
+      for (const pMatch of bodySlice.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)) {
+        const pHtml = pMatch[1] ?? "";
+        if (/<img\b/i.test(pHtml) && !stripHtml(pHtml)) continue;
+        const text = stripHtml(pHtml);
+        if (!text || text === "相关链接：" || text === "相关链接:") continue;
+        paragraphs.push(text.slice(0, 900));
+        if (paragraphs.length >= 6) break;
+      }
+
+      const links: string[] = [];
+      const linkSeen = new Set<string>();
+      for (const ulMatch of bodySlice.matchAll(/<ul\b[^>]*>([\s\S]*?)<\/ul>/gi)) {
+        for (const a of extractAllAnchors(ulMatch[1] ?? "", issueUrl)) {
+          if (!linkSeen.has(a.url)) {
+            linkSeen.add(a.url);
+            links.push(a.url);
+          }
+        }
+      }
+
+      const finalUrl = primaryUrl || links[0] || issueUrl || "";
+      addSection(currentSection);
+      entries.push({
+        number: num || `#${entries.length + 1}`,
+        section: currentSection,
+        title: titleClean,
+        url: finalUrl,
+        summary: summary || paragraphs[0] || "",
+        paragraphs,
+        links: links.slice(0, 5),
+      });
+    }
+  }
+
+  // Fallback: if no detailed entries after <hr>, parse overview <h3>Section</h3><ul><li>...</li></ul>
+  if (entries.length === 0) {
+    const overviewBlock = firstHr >= 0 ? html.slice(0, firstHr) : html;
+    const secRegex = /<h3\b[^>]*>([\s\S]*?)<\/h3>\s*<ul\b[^>]*>([\s\S]*?)<\/ul>/gi;
+    for (const m of overviewBlock.matchAll(secRegex)) {
+      const sec = stripHtml(m[1] ?? "").slice(0, 40) || "要闻";
+      addSection(sec);
+      for (const li of (m[2] ?? "").matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+        const inner = li[1] ?? "";
+        const codeMatch = inner.match(/<code\b[^>]*>([\s\S]*?)<\/code>/i);
+        const num = stripHtml(codeMatch?.[1] ?? "").slice(0, 12);
+        const url = extractFirstHref(inner, issueUrl) || issueUrl || "";
+        const title = stripHtml(inner.replace(/<code\b[^>]*>[\s\S]*?<\/code>/gi, " ").replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, " "))
+          .replace(/↗/g, "")
+          .trim()
+          .slice(0, 200);
+        if (!title) continue;
+        entries.push({
+          number: num || `#${entries.length + 1}`,
+          section: sec,
+          title,
+          url,
+          summary: "",
+          paragraphs: [],
+          links: url ? [url] : [],
+        });
+      }
+    }
+  }
+
+  if (entries.length < 2) return null;
+
+  return {
+    issueTitle,
+    videos,
+    sections: sectionsOrder,
+    entries: entries.slice(0, 60),
+  };
+}
+
+export function parseDigestJson(raw: string): ParsedDailyDigest | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as ParsedDailyDigest;
+    if (!parsed || !Array.isArray(parsed.entries) || parsed.entries.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 export function parseFeedXml(xml: string, fallbackBaseUrl?: string, nowMs = Date.now()): ParsedFeedItem[] {
@@ -228,15 +425,21 @@ export function parseFeedXml(xml: string, fallbackBaseUrl?: string, nowMs = Date
     const rawDate = readTag(block.body, ["pubDate", "published", "updated", "dc:date"]);
     const publishedAt = normalizePublishedAt(rawDate, nowMs);
 
-    const rawDesc = readTag(block.body, ["description", "summary", "content:encoded", "content"]);
+    const rawEncoded = readTag(block.body, ["content:encoded", "content"]);
+    const digest = rawEncoded ? parseJuyaDigestHtml(rawEncoded, url) : null;
+    const contentJson = digest ? JSON.stringify(digest) : "";
+
+    const rawDesc = readTag(block.body, ["description", "summary"]) || rawEncoded;
     const rawExcerpt = stripHtml(rawDesc).slice(0, 700);
 
     results.push({
       externalId,
       title,
+      titleZh: digest?.issueTitle || undefined,
       url,
       publishedAt,
       rawExcerpt,
+      contentJson,
     });
   }
 

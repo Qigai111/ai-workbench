@@ -822,10 +822,170 @@
   border-top: 1px solid var(--line);
 }
 
+/* Top-3 Plan Switcher */
+.planTabsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.planTabBtn {
+  text-align: left;
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  color: var(--text);
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.planTabBtn:hover {
+  border-color: var(--line-strong);
+  background: var(--panel);
+}
+
+.planTabBtn[aria-pressed="true"] {
+  border-color: var(--cyan);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+
+.planTabTitle {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.planTabBtn[aria-pressed="true"] .planTabTitle {
+  color: var(--forest);
+}
+
+.planTabCost {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Juya AI Daily Digest Reader */
+.digestShell {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.issueStrip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.issueBtn {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  border-radius: var(--radius-md);
+  padding: 7px 13px;
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.issueBtn:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.issueBtn[aria-pressed="true"] {
+  border-color: var(--cyan);
+  background: var(--accent-soft);
+  color: var(--forest);
+  font-weight: 700;
+}
+
+.digestGroup {
+  display: grid;
+  gap: 10px;
+}
+
+.digestGroupTitle {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--forest);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 2px;
+}
+
+.digestEntry {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--card-shadow);
+  padding: 15px 18px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.digestEntryHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.digestDetails {
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  gap: 8px;
+}
+
+.digestDetails p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.digestLinkList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 13px;
+}
+
+.adminHintBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  font-size: 14px;
+  color: var(--forest);
+}
+
 @media (max-width: 1024px) {
   .advisorGrid,
   .reportTwoCol,
-  .buyingGrid {
+  .buyingGrid,
+  .planTabsGrid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

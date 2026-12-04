@@ -17,7 +17,7 @@ import type { UsageOverview as UsageSummary } from "@/lib/usage-overview";
 import type { Account, Subscription } from "@/lib/types";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
-interface HomeNewsItem { id: number; sourceName: string; category: string; title: string; titleZh: string; url: string; publishedAt: string; summary: string; }
+interface HomeNewsItem { id: string; sourceName: string; section: string; title: string; titleZh: string; url: string; publishedAt: string; summary: string; }
 interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; bill: MonthBill | null; usage: UsageSummary | null; personalCodex: { report: QuotaReport | null } | null; sharedQuotas?: HomeSharedQuotaSummary[]; latestNews?: HomeNewsItem[]; }
 
 function daysUntil(date: string | null, today: string): number | null {
@@ -61,7 +61,7 @@ export default function HomePage() {
         </div>
         <div className={discoverStyles.actionRow}>
           <Link className="button small primary" href="/discover?wizard=1">开始 AI 选型</Link>
-          <Link className="button small" href="/discover/news">资讯与渠道</Link>
+          <Link className="button small" href="/discover/news">AI 早报与渠道</Link>
           <Link className="button small" href="/discover/skills">Skill 仓库</Link>
         </div>
       </div>
@@ -69,7 +69,7 @@ export default function HomePage() {
         <div className={discoverStyles.homeNewsGrid}>
           {data.latestNews!.map((item) => (
             <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer" className={discoverStyles.homeNewsCard}>
-              <span className="secondary-text">{item.sourceName} · {item.category === "model_release" ? "模型发布" : "科技资讯"}</span>
+              <span className="secondary-text">{item.sourceName} · {item.section}</span>
               <strong>{item.titleZh || item.title}</strong>
               {item.summary && <p>{item.summary}</p>}
             </a>

@@ -41,6 +41,17 @@ export function getDb(): DatabaseSync {
   return db;
 }
 
+export function closeWorkspaceDb(id: number): void {
+  if (id <= 1) return;
+  const root = process.env.AIW_DATA_DIR || join(process.cwd(), "data");
+  const path = join(root, "workspaces", String(id), "workbench.db");
+  const existing = databases.get(path);
+  if (existing) {
+    existing.close();
+    databases.delete(path);
+  }
+}
+
 export function closeDb(): void {
   for (const db of databases.values()) db.close();
   databases.clear();

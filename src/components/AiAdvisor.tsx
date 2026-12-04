@@ -4,12 +4,15 @@ import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowUpRight, CheckCircle2, Compass, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
+import { useIsAdmin } from "@/components/AdminContext";
 import { AiAdvisorModal } from "@/components/AiAdvisorModal";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import {
   ADVISOR_BUDGETS,
   ADVISOR_ENVIRONMENTS,
+  ADVISOR_PLAYBOOK_COUNT,
+  PRESET_CATEGORIES,
   PRESET_PERSONAS,
   labelOfGoal,
   labelOfSub,
@@ -17,6 +20,7 @@ import {
   type AiEnhancedPlan,
   type DeterministicRecommendation,
   type PresetPersona,
+  type RankedPlan,
 } from "@/lib/ai-advisor";
 import styles from "@/app/(workbench)/discover/discover.module.css";
 
@@ -34,7 +38,7 @@ interface SavedReport {
   presetId?: string;
 }
 
-const STORAGE_KEY = "aiw_advisor_report_v3";
+const STORAGE_KEY = "aiw_advisor_report_v4";
 const reportListeners = new Set<() => void>();
 let cachedReportRaw: string | null = null;
 let cachedReportParsed: SavedReport | null = null;
@@ -56,6 +60,7 @@ function getSavedReportSnapshot(): SavedReport | null {
     const parsed = JSON.parse(raw) as SavedReport;
     cachedReportParsed =
       parsed?.baseline?.primary?.id &&
+      Array.isArray(parsed?.baseline?.alternatives) &&
       Array.isArray(parsed?.baseline?.buyingMatrix) &&
       Array.isArray(parsed?.input?.goals)
         ? parsed
@@ -87,6 +92,7 @@ function summarizeSelection(input: AdvisorInput): string[] {
 }
 
 export function AiAdvisor() {
+  const isAdmin = useIsAdmin();
   const params = useSearchParams();
   const autoOpen = params.get("wizard") === "1";
 
@@ -99,6 +105,8 @@ export function AiAdvisor() {
   const report = useSyncExternalStore(subscribeSavedReport, getSavedReportSnapshot, () => null);
   const [modalOpen, setModalOpen] = useState(autoOpen);
   const [modalInitial, setModalInitial] = useState<Partial<AdvisorInput> | null>(null);
+  const [activePlanId, setActivePlanId] = useState<string | null>(null);
+  const [presetFilter, setPresetFilter] = useState<string>("all");
   const [submitting, setSubmitting] = useState(false);
   const [enhancingAi, setEnhancingAi] = useState(false);
   const [modalError, setModalError] = useState("");
@@ -120,6 +128,7 @@ export function AiAdvisor() {
         sourceLabel,
         presetId,
       });
+      setActivePlanId(data.baseline.alternatives[0]?.id ?? data.baseline.primary.id);
       setModalOpen(false);
       await aiConfig.refresh();
     } catch (cause) {
@@ -163,6 +172,18 @@ export function AiAdvisor() {
     );
   }
 
+  const alternatives: RankedPlan[] = report
+    ? report.baseline.alternatives.length > 0
+      ? report.baseline.alternatives
+      : [{ ...report.baseline.primary, roleLabel: "首选推荐", routeTag: report.baseline.primary.buyingWay }]
+    : [];
+  const selectedPlan: RankedPlan | null =
+    alternatives.find((alt) => alt.id === activePlanId) ?? alternatives[0] ?? null;
+
+  const filteredPresets = presetFilter === "all"
+    ? PRESET_PERSONAS
+    : PRESET_PERSONAS.filter((p) => p.category === presetFilter);
+
   return (
     <div className={styles.pageStack}>
       <WorkspaceHeader area="discover">
@@ -178,16 +199,30 @@ export function AiAdvisor() {
         </Link>
       </WorkspaceHeader>
 
+      {isAdmin && !aiConfig.loading && !aiConfig.data.enabled && (
+        <div className={styles.adminHintBar}>
+          <span>
+            <strong>站长提示：</strong>站点 AI 引擎尚未启用，目前选型运行在本地 20 套规则方案库；在管理后台 30 秒填入智谱免费层或复用已有账户 Key，即可开启个性化 AI 深度点评与账单体检。
+          </span>
+          <Link className="button small primary" href="/settings/admin">
+            <Sparkles size={13} aria-hidden="true" />
+            去管理后台接入站点 AI
+          </Link>
+        </div>
+      )}
+
       {pageError && <p className="notice" role="alert">{pageError}</p>}
 
-      {!report ? (
+      {!report || !selectedPlan ? (
         <section className={styles.advisorHero} aria-label="AI 选型引导">
           <div className={styles.advisorHeroCopy}>
-            <span className="tag cyan" style={{ justifySelf: "start" }}>5 步决策树 · 30 秒出方案</span>
+            <span className="tag cyan" style={{ justifySelf: "start" }}>
+              5 步多选决策树 · {ADVISOR_PLAYBOOK_COUNT} 套落地路线库 · Top 3 方案对比
+            </span>
             <h2>你到底适合哪一种 AI、哪种用法、怎么买最省钱？</h2>
             <p>
-              不用自己挨个踩坑对比 ChatGPT、Claude、Gemini、DeepSeek、中转站和国产包月。
-              点开选型向导回答 5 个大白话问题，立刻给你一份带「三路买法横评」与站内渠道/Skill 联动的落地方案。
+              不用自己挨个踩坑对比 ChatGPT、Claude、Gemini、DeepSeek、TRAE、GLM、中转站和合租路线。
+              点开选型向导回答 5 个大白话问题，立刻横向对比最匹配你的 3 套差异化组合与三路买法。
             </p>
           </div>
           <div className={styles.advisorHeroActions}>
@@ -220,7 +255,7 @@ export function AiAdvisor() {
                 className="button small primary"
                 disabled={enhancingAi || !aiConfig.data.enabled}
                 onClick={() => void requestAiReviewOnCurrentReport()}
-                title={aiConfig.data.enabled ? `今日剩余 ${aiConfig.data.remainingToday} 次` : "站长启用站点 AI 后可用"}
+                title={aiConfig.data.enabled ? `今日剩余 ${aiConfig.data.remainingToday} 次` : "站长在管理后台启用站点 AI 后可用"}
               >
                 <Sparkles size={14} aria-hidden="true" />
                 {enhancingAi ? "AI 点评生成中…" : report.aiPlan ? "刷新 AI 深度点评" : "让站点 AI 深度点评"}
@@ -252,30 +287,62 @@ export function AiAdvisor() {
             </div>
           )}
 
-          {/* Core Verdict Card */}
+          {/* Core Verdict Card with Top-3 Switcher */}
           <article className={styles.card}>
+            {alternatives.length > 1 && (
+              <div style={{ display: "grid", gap: 8 }}>
+                <div className="section-heading" style={{ marginBottom: 0 }}>
+                  <h3>为你筛出 {alternatives.length} 套差异化路线（点击切换对比）</h3>
+                  <span className="secondary-text">从 {ADVISOR_PLAYBOOK_COUNT} 套落地组合中按预算、网络与用途排序</span>
+                </div>
+                <div className={styles.planTabsGrid} role="group" aria-label="推荐方案切换">
+                  {alternatives.map((plan) => {
+                    const isActive = plan.id === selectedPlan.id;
+                    return (
+                      <button
+                        key={plan.id}
+                        type="button"
+                        className={styles.planTabBtn}
+                        aria-pressed={isActive}
+                        onClick={() => setActivePlanId(plan.id)}
+                      >
+                        <div className={styles.metaRow}>
+                          <span className={`tag ${isActive ? "cyan" : ""}`}>{plan.roleLabel}</span>
+                          <span className="tag">{plan.routeTag}</span>
+                        </div>
+                        <span className={styles.planTabTitle}>{plan.title}</span>
+                        <span className={styles.planTabCost}>{plan.estimatedCost}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className={styles.resultHero}>
               <div className={styles.cardHead}>
                 <div>
                   <div className={styles.metaRow} style={{ marginBottom: 8 }}>
-                    <span className="tag cyan">首选组合</span>
-                    <span className="tag">{report.baseline.primary.buyingWay}</span>
+                    <span className="tag cyan">{selectedPlan.roleLabel}</span>
+                    <span className="tag">{selectedPlan.buyingWay}</span>
                   </div>
-                  <h2 className={styles.resultTitle}>{report.baseline.primary.title}</h2>
+                  <h2 className={styles.resultTitle}>{selectedPlan.title}</h2>
                 </div>
-                <span className="tag" style={{ fontSize: 14.5, fontWeight: 600 }}>{report.baseline.primary.estimatedCost}</span>
+                <span className="tag" style={{ fontSize: 14.5, fontWeight: 600 }}>{selectedPlan.estimatedCost}</span>
               </div>
-              <p className={styles.itemSummary}><strong>最适合的使用方式：</strong>{report.baseline.primary.usageMode}</p>
+              <p className={styles.itemSummary}><strong>最适合的使用方式：</strong>{selectedPlan.usageMode}</p>
               <div className={styles.resultMeta}>
-                {report.baseline.primary.models.map((m) => <span className="tag" key={m}>{m}</span>)}
+                {selectedPlan.models.map((m) => <span className="tag" key={m}>{m}</span>)}
               </div>
-              <p className={styles.itemSummary}>{report.baseline.primary.summary}</p>
-              <div>
-                <p className={styles.itemMuted} style={{ marginBottom: 6 }}><strong>为什么这套最适合你</strong></p>
-                <ul className={styles.fitList}>
-                  {report.baseline.fitReasons.map((reason, idx) => <li key={idx}>{reason}</li>)}
-                </ul>
-              </div>
+              <p className={styles.itemSummary}>{selectedPlan.summary}</p>
+              {selectedPlan.id === report.baseline.primary.id && (
+                <div>
+                  <p className={styles.itemMuted} style={{ marginBottom: 6 }}><strong>为什么这套最适合你</strong></p>
+                  <ul className={styles.fitList}>
+                    {report.baseline.fitReasons.map((reason, idx) => <li key={idx}>{reason}</li>)}
+                  </ul>
+                </div>
+              )}
             </div>
 
             {/* Three-way Buying Comparison Matrix */}
@@ -310,19 +377,28 @@ export function AiAdvisor() {
               </div>
             </div>
 
-            {/* Steps + Pitfalls & Backup */}
+            {/* Steps + Pitfalls & Matched Library */}
             <div className={styles.reportTwoCol}>
               <div className={styles.card} style={{ boxShadow: "none", background: "var(--panel-soft)" }}>
-                <h3>今天就能照抄的 3 步</h3>
+                <h3>今天就能照抄的 3 步（{selectedPlan.roleLabel}）</h3>
                 <ol className={styles.stepList}>
-                  {report.baseline.primary.steps.map((step, i) => <li key={i}>{step}</li>)}
+                  {selectedPlan.steps.map((step, i) => <li key={i}>{step}</li>)}
                 </ol>
-                <div className={styles.matchItem} style={{ background: "var(--panel)" }}>
-                  <div className={styles.matchInfo}>
-                    <strong>{report.baseline.backupLabel}：{report.baseline.backup.title}</strong>
-                    <span>{report.baseline.backup.buyingWay} · {report.baseline.backup.estimatedCost}</span>
+                {selectedPlan.id === report.baseline.primary.id && report.baseline.backup.id !== selectedPlan.id && (
+                  <div className={styles.matchItem} style={{ background: "var(--panel)" }}>
+                    <div className={styles.matchInfo}>
+                      <strong>{report.baseline.backupLabel}：{report.baseline.backup.title}</strong>
+                      <span>{report.baseline.backup.buyingWay} · {report.baseline.backup.estimatedCost}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="button small"
+                      onClick={() => setActivePlanId(report.baseline.backup.id)}
+                    >
+                      切过去看
+                    </button>
                   </div>
-                </div>
+                )}
               </div>
 
               <div className={styles.card} style={{ boxShadow: "none", background: "var(--panel-soft)" }}>
@@ -379,16 +455,29 @@ export function AiAdvisor() {
         </section>
       )}
 
-      {/* Always-available Quick-Copy Presets */}
+      {/* Always-available Quick-Copy Presets with Category Filter */}
       <section className={styles.pageStack} style={{ gap: 12 }} aria-label="常见典型人群抄作业方案">
         <div className="section-heading" style={{ marginBottom: 0 }}>
           <div>
-            <h2>懒得答题？直接抄常见人群的成熟方案</h2>
-            <p className="secondary-text" style={{ marginTop: 3 }}>点任意一张卡立刻看完整配置与三路买法横评，也可以带着预设进向导微调。</p>
+            <h2>懒得答题？直接抄常见人群的成熟方案（{PRESET_PERSONAS.length} 套）</h2>
+            <p className="secondary-text" style={{ marginTop: 3 }}>按场景筛选，点任意一张卡立刻看 Top 3 方案对比与三路买法横评，也可带着预设进向导微调。</p>
           </div>
         </div>
+        <div className={styles.chipRow} role="group" aria-label="按场景筛选典型方案">
+          {PRESET_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              className={styles.chipBtn}
+              aria-pressed={presetFilter === cat.id}
+              onClick={() => setPresetFilter(cat.id)}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
         <div className={styles.presetGrid}>
-          {PRESET_PERSONAS.map((preset) => {
+          {filteredPresets.map((preset) => {
             const active = report?.presetId === preset.id;
             return (
               <article key={preset.id} className={`${styles.presetCard} ${active ? styles.presetCardActive : ""}`}>

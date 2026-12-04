@@ -28,11 +28,33 @@ export const GET = withWorkspace(() => {
     firstDate,
     days: readAnalyticsDays(id, start, analyticsToday),
   })));
+  const newsItems = listNewsItems({ limit: 4 });
+  const topDigest = newsItems.find((item) => item.digest && item.digest.entries.length > 0);
+  const latestNews = topDigest?.digest
+    ? topDigest.digest.entries.slice(0, 3).map((entry, idx) => ({
+        id: `${topDigest.id}-${idx}`,
+        sourceName: topDigest.digest?.issueTitle || topDigest.titleZh || topDigest.title,
+        section: entry.section,
+        title: entry.title,
+        titleZh: entry.title,
+        url: entry.url || topDigest.url,
+        publishedAt: topDigest.publishedAt,
+        summary: entry.summary.slice(0, 110),
+      }))
+    : newsItems.slice(0, 3).map(({ id, sourceName, category, title, titleZh, url, publishedAt, aiSummary, rawExcerpt }) => ({
+        id: String(id),
+        sourceName,
+        section: category === "model_release" ? "模型发布" : "AI 资讯",
+        title,
+        titleZh,
+        url,
+        publishedAt,
+        summary: aiSummary || rawExcerpt.slice(0, 110),
+      }));
+
   return NextResponse.json({ today, timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", accounts, subscriptions: listSubscriptions(),
     personalCodex: codexConnectorEnabled() ? { report: readCodexConnectors(workspaceId()).find(({ mode }) => mode === "local")?.report ?? null } : null,
     sharedQuotas: readHomeSharedQuotas(workspaceId()),
-    latestNews: listNewsItems({ limit: 3 }).map(({ id, sourceName, category, title, titleZh, url, publishedAt, aiSummary, rawExcerpt }) => ({
-      id, sourceName, category, title, titleZh, url, publishedAt, summary: aiSummary || rawExcerpt.slice(0, 110),
-    })),
+    latestNews,
     usage, bill: readMonthBill(analyticsToday.slice(0, 7), analyticsToday) });
 });

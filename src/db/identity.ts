@@ -57,6 +57,15 @@ function identity() {
       throw error;
     }
   }
+  const ensureColumn = (table: string, column: string, definition: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  };
+  ensureColumn("users", "disabled_at", "TEXT");
+  ensureColumn("users", "created_at", "TEXT");
+  ensureColumn("news_items", "content_json", "TEXT NOT NULL DEFAULT ''");
   identityDb = db;
   return db;
 }
@@ -154,7 +163,7 @@ export async function setLogin(username: string, password: string, reset = false
       db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(`user:${username}`);
     } else {
       if (db.prepare("SELECT 1 FROM users WHERE username = ?").get(username)) throw new Error("用户名已存在");
-      db.prepare("INSERT INTO users(username, salt, password_hash) VALUES (?, ?, ?)").run(username, salt.toString("hex"), hash.toString("hex"));
+      db.prepare("INSERT INTO users(username, salt, password_hash, created_at) VALUES (?, ?, ?, ?)").run(username, salt.toString("hex"), hash.toString("hex"), new Date().toISOString());
     }
     const id = Number(db.prepare("SELECT id FROM users WHERE username = ?").get(username)?.id);
     db.exec("COMMIT");
@@ -236,7 +245,7 @@ const validToken = (token: string | undefined): token is string => typeof token 
 export function sessionUser(token: string | undefined) {
   if (!validToken(token)) return null;
   const row = identity().prepare(`SELECT u.id, u.username, u.team_alias FROM sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.expires_at > ?`).get(hashToken(token), Date.now());
+    WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL`).get(hashToken(token), Date.now());
   return row ? { id: Number(row.id), username: String(row.username), teamAlias: String(row.team_alias) } : null;
 }
 
@@ -313,7 +322,7 @@ export async function login(username: string, password: string) {
   if (!usernamePattern.test(username) || !password.length || password.length > MAX_PASSWORD_LENGTH) return { status: "invalid" } as const;
   const db = identity();
   const now = Date.now();
-  const user = db.prepare("SELECT id, salt, password_hash FROM users WHERE username = ?").get(username);
+  const user = db.prepare("SELECT id, salt, password_hash, disabled_at FROM users WHERE username = ?").get(username);
   // Always key by normalized username so existing and non-existing accounts share identical limit behavior.
   const bucket = `user:${username}`;
   if (!takeAuthAttempt(db, bucket)) return { status: "limited" } as const;
@@ -321,13 +330,320 @@ export async function login(username: string, password: string) {
   const salt = user ? Buffer.from(String(user.salt), "hex") : dummySalt;
   const expected = user ? Buffer.from(String(user.password_hash), "hex") : dummyHash;
   const actual = await passwordDigest(password, salt);
-  if (!timingSafeEqual(actual, expected) || !user) return { status: "invalid" } as const;
+  if (!timingSafeEqual(actual, expected) || !user || user.disabled_at != null) return { status: "invalid" } as const;
   const token = randomBytes(32).toString("base64url");
   // Insert only if the password hasn't changed while the hash was checked.
   const created = db.prepare(`INSERT INTO sessions(token_hash, user_id, expires_at)
-    SELECT ?, id, ? FROM users WHERE id = ? AND password_hash = ?`).run(hashToken(token), now + sessionSeconds * 1000, user.id, user.password_hash);
+    SELECT ?, id, ? FROM users WHERE id = ? AND password_hash = ? AND disabled_at IS NULL`).run(hashToken(token), now + sessionSeconds * 1000, user.id, user.password_hash);
   if (!created.changes) return { status: "invalid" } as const;
   db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now);
   db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(bucket);
   return { status: "ok", token } as const;
+}
+
+export interface AdminUserRecord {
+  id: number;
+  username: string;
+  teamAlias: string;
+  disabledAt: string | null;
+  createdAt: string | null;
+  activeSessions: number;
+}
+
+export interface InviteRecord {
+  id: number;
+  note: string;
+  maxUses: number;
+  usedCount: number;
+  expiresAt: string;
+  revokedAt: string | null;
+  createdBy: number;
+  createdByName: string;
+  createdAt: string;
+  status: "active" | "expired" | "exhausted" | "revoked";
+}
+
+export function generateReadablePassword(length = 12): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = randomBytes(length * 2);
+  let out = "";
+  for (let i = 0; i < bytes.length && out.length < length; i += 1) {
+    const value = bytes[i];
+    if (value < 220) out += alphabet[value % alphabet.length];
+  }
+  while (out.length < length) {
+    out += alphabet[randomBytes(1)[0] % alphabet.length];
+  }
+  return out;
+}
+
+export function listAdminUsers(nowMs = Date.now()): AdminUserRecord[] {
+  const rows = identity().prepare(`
+    SELECT u.id, u.username, u.team_alias, u.disabled_at, u.created_at,
+           (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS active_sessions
+    FROM users u
+    ORDER BY u.id ASC
+  `).all(nowMs) as Record<string, unknown>[];
+  return rows.map((row) => ({
+    id: Number(row.id),
+    username: String(row.username),
+    teamAlias: String(row.team_alias ?? ""),
+    disabledAt: row.disabled_at == null ? null : String(row.disabled_at),
+    createdAt: row.created_at == null ? null : String(row.created_at),
+    activeSessions: Number(row.active_sessions ?? 0),
+  }));
+}
+
+export async function createUserByAdmin(input: { username: string; password: string; teamAlias?: string }): Promise<{ id: number; username: string }> {
+  const username = normalizeUsername(input.username);
+  const alias = (input.teamAlias ?? "").trim();
+  if (alias) {
+    if (alias.length > 32 || /[\p{Cc}\p{Bidi_Control}]/u.test(alias)) {
+      throw new Error("团队代号不能超过 32 个字符，也不能包含控制字符");
+    }
+    if (/^成员\s*\d+$/u.test(alias.normalize("NFKC"))) {
+      throw new Error("这个格式保留给匿名成员，请换一个代号");
+    }
+  }
+  const id = await setLogin(username, input.password, false);
+  if (alias) {
+    try {
+      updateTeamAlias(id, alias);
+    } catch (error) {
+      identity().prepare("DELETE FROM users WHERE id = ?").run(id);
+      throw error;
+    }
+  }
+  return { id, username };
+}
+
+export function setUserDisabled(userId: number, disabled: boolean): void {
+  if (userId === 1 && disabled) throw new Error("不能停用默认站长账号");
+  const db = identity();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = db.prepare("SELECT id FROM users WHERE id = ?").get(userId);
+    if (!existing) throw new Error("找不到该用户");
+    if (disabled) {
+      const now = new Date().toISOString();
+      db.prepare("UPDATE users SET disabled_at = ? WHERE id = ?").run(now, userId);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+      db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
+      db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = ?").run(userId);
+    } else {
+      db.prepare("UPDATE users SET disabled_at = NULL WHERE id = ?").run(userId);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function revokeUserSessions(userId: number): number {
+  const res = identity().prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+  return Number(res.changes ?? 0);
+}
+
+export function deleteUserByAdmin(userId: number, expectedUsername: string): void {
+  if (userId === 1) throw new Error("不能删除默认站长账号");
+  const normalized = normalizeUsername(expectedUsername);
+  const db = identity();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db.prepare("SELECT id, username FROM users WHERE id = ?").get(userId) as { id: number; username: string } | undefined;
+    if (!row) throw new Error("找不到该用户");
+    if (row.username !== normalized) throw new Error("确认用户名与目标账号不一致");
+    db.prepare("DELETE FROM published_shares WHERE user_id = ?").run(userId);
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+    db.prepare("DELETE FROM site_ai_usage WHERE user_id = ?").run(userId);
+    db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function mapInviteRow(row: Record<string, unknown>, nowMs: number): InviteRecord {
+  const expiresMs = Number(row.expires_at);
+  const maxUses = Number(row.max_uses);
+  const usedCount = Number(row.used_count);
+  const revokedAt = row.revoked_at == null ? null : String(row.revoked_at);
+  let status: InviteRecord["status"] = "active";
+  if (revokedAt) status = "revoked";
+  else if (expiresMs <= nowMs) status = "expired";
+  else if (usedCount >= maxUses) status = "exhausted";
+  return {
+    id: Number(row.id),
+    note: String(row.note ?? ""),
+    maxUses,
+    usedCount,
+    expiresAt: new Date(expiresMs).toISOString(),
+    revokedAt,
+    createdBy: Number(row.created_by),
+    createdByName: String(row.created_by_name ?? ""),
+    createdAt: String(row.created_at),
+    status,
+  };
+}
+
+export function createInviteToken(
+  createdBy: number,
+  input: { note?: string; maxUses?: number; ttlHours?: number },
+  nowMs = Date.now(),
+): { token: string; invite: InviteRecord } {
+  const note = (input.note ?? "").trim().slice(0, 80);
+  const maxUses = Math.max(1, Math.min(50, Math.round(input.maxUses ?? 1)));
+  const ttlHours = Math.max(1, Math.min(24 * 30, Math.round(input.ttlHours ?? 24)));
+  const token = randomBytes(24).toString("base64url");
+  const expiresAt = nowMs + ttlHours * 3_600_000;
+  const createdAt = new Date(nowMs).toISOString();
+
+  const db = identity();
+  const info = db.prepare(`
+    INSERT INTO user_invites(token_hash, note, max_uses, used_count, expires_at, created_by, created_at)
+    VALUES (?, ?, ?, 0, ?, ?, ?)
+  `).run(hashToken(token), note, maxUses, expiresAt, createdBy, createdAt);
+
+  const row = db.prepare(`
+    SELECT i.*, u.username AS created_by_name
+    FROM user_invites i
+    JOIN users u ON u.id = i.created_by
+    WHERE i.id = ?
+  `).get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+
+  return { token, invite: mapInviteRow(row, nowMs) };
+}
+
+export function listInviteTokens(nowMs = Date.now()): InviteRecord[] {
+  const rows = identity().prepare(`
+    SELECT i.*, u.username AS created_by_name
+    FROM user_invites i
+    JOIN users u ON u.id = i.created_by
+    ORDER BY i.id DESC
+    LIMIT 40
+  `).all() as Record<string, unknown>[];
+  return rows.map((row) => mapInviteRow(row, nowMs));
+}
+
+export function revokeInviteToken(id: number): boolean {
+  const res = identity()
+    .prepare("UPDATE user_invites SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?")
+    .run(new Date().toISOString(), id);
+  return Boolean(res.changes);
+}
+
+const validInviteToken = (token: string | undefined): token is string =>
+  typeof token === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(token);
+
+export function inspectInviteToken(
+  token: string,
+  nowMs = Date.now(),
+): { valid: boolean; status: InviteRecord["status"] | "not_found"; note?: string; remainingUses?: number; expiresAt?: string } {
+  if (!validInviteToken(token)) return { valid: false, status: "not_found" };
+  const row = identity().prepare(`
+    SELECT i.*, u.username AS created_by_name
+    FROM user_invites i
+    JOIN users u ON u.id = i.created_by
+    WHERE i.token_hash = ?
+  `).get(hashToken(token)) as Record<string, unknown> | undefined;
+  if (!row) return { valid: false, status: "not_found" };
+  const invite = mapInviteRow(row, nowMs);
+  return {
+    valid: invite.status === "active",
+    status: invite.status,
+    note: invite.note,
+    remainingUses: Math.max(0, invite.maxUses - invite.usedCount),
+    expiresAt: invite.expiresAt,
+  };
+}
+
+export async function redeemInviteToken(
+  token: string,
+  input: { username: string; password: string; teamAlias?: string },
+  nowMs = Date.now(),
+): Promise<
+  | { status: "ok"; userId: number; username: string; sessionToken: string }
+  | { status: "limited" | "invalid_invite" | "username" | "password" | "duplicate" | "alias_error"; message: string }
+> {
+  const db = identity();
+  if (!takeAuthAttempt(db, "invite-redeem")) {
+    return { status: "limited", message: "尝试次数过多，请稍后再试" };
+  }
+  if (!validInviteToken(token)) {
+    return { status: "invalid_invite", message: "邀请链接无效或已过期" };
+  }
+  const username = normalizeUsername(input.username);
+  if (!usernamePattern.test(username)) {
+    return { status: "username", message: "用户名须为 3–40 位字母、数字、点、短横线或下划线，并以字母或数字开头" };
+  }
+  if (!isNewPasswordLengthValid(input.password)) {
+    return { status: "password", message: `密码须为 ${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} 个字符` };
+  }
+  const alias = (input.teamAlias ?? "").trim();
+  if (alias) {
+    if (alias.length > 32 || /[\p{Cc}\p{Bidi_Control}]/u.test(alias)) {
+      return { status: "alias_error", message: "团队代号不能超过 32 个字符，也不能包含控制字符" };
+    }
+    if (/^成员\s*\d+$/u.test(alias.normalize("NFKC"))) {
+      return { status: "alias_error", message: "这个格式保留给匿名成员，请换一个代号" };
+    }
+  }
+
+  const salt = randomBytes(16);
+  const hash = await passwordDigest(input.password, salt);
+  const tokenHash = hashToken(token);
+  const sessionToken = randomBytes(32).toString("base64url");
+  const createdAt = new Date(nowMs).toISOString();
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const invite = db.prepare(`
+      SELECT id, max_uses, used_count, expires_at, revoked_at
+      FROM user_invites
+      WHERE token_hash = ?
+    `).get(tokenHash) as { id: number; max_uses: number; used_count: number; expires_at: number; revoked_at: string | null } | undefined;
+
+    if (!invite || invite.revoked_at || invite.expires_at <= nowMs || invite.used_count >= invite.max_uses) {
+      db.exec("ROLLBACK");
+      return { status: "invalid_invite", message: "邀请链接无效、已过期或名额已用完" };
+    }
+    if (db.prepare("SELECT 1 FROM users WHERE username = ?").get(username)) {
+      db.exec("ROLLBACK");
+      return { status: "duplicate", message: "这个登录名已被使用，请换一个" };
+    }
+    if (alias && db.prepare("SELECT 1 FROM users WHERE team_alias = ?").get(alias)) {
+      db.exec("ROLLBACK");
+      return { status: "alias_error", message: "这个团队代号已被使用，请换一个" };
+    }
+
+    const updatedInvite = db.prepare(`
+      UPDATE user_invites
+      SET used_count = used_count + 1
+      WHERE id = ? AND revoked_at IS NULL AND expires_at > ? AND used_count < max_uses
+    `).run(invite.id, nowMs);
+    if (!updatedInvite.changes) {
+      db.exec("ROLLBACK");
+      return { status: "invalid_invite", message: "邀请名额已用完" };
+    }
+
+    const userRes = db.prepare(`
+      INSERT INTO users(username, salt, password_hash, team_alias, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(username, salt.toString("hex"), hash.toString("hex"), alias, createdAt);
+    const userId = Number(userRes.lastInsertRowid);
+
+    db.prepare("INSERT INTO sessions(token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(
+      hashToken(sessionToken),
+      userId,
+      nowMs + sessionSeconds * 1000,
+    );
+    db.prepare("DELETE FROM login_limits WHERE bucket = 'invite-redeem'").run();
+    db.exec("COMMIT");
+    return { status: "ok", userId, username, sessionToken };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }

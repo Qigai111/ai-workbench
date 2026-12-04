@@ -455,6 +455,8 @@ select.analytics-input { max-width: min(100%, 280px); }
   .shell-identity small { max-width: 100%; font-size: 12.5px; }
   .shell-switch { width: 42px; height: 42px; min-height: 42px; padding: 0; }
   .shell-switch span { display: none; }
+  .shell-admin-btn { width: 40px; height: 40px; min-height: 40px; padding: 0; }
+  .shell-admin-btn span { display: none; }
   .nav { grid-template-columns: minmax(0, 0.7fr) repeat(2, minmax(0, 1.22fr)) minmax(0, 0.96fr) minmax(0, 1fr); }
   .nav-link { min-height: 41px; padding-inline: 3px; gap: 3px; font-size: 13px; }
   .nav-link svg { flex-shrink: 0; }

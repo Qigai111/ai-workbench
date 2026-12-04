@@ -37,7 +37,7 @@ export const POST = withWorkspace(async (request) => {
 
     const { systemPrompt, userPrompt } = buildAdvisorAiPrompts(input, baseline, teamEntries);
     const cacheKey = input.customNote
-      ? hashAiCacheKey({ userId, ...input, goals: [...input.goals].sort(), subScenarios: [...input.subScenarios].sort(), concerns: [...input.concerns].sort(), v: 3 })
+      ? hashAiCacheKey({ userId, ...input, goals: [...input.goals].sort(), subScenarios: [...input.subScenarios].sort(), concerns: [...input.concerns].sort(), v: 4 })
       : hashAiCacheKey({
           goals: [...input.goals].sort(),
           subScenarios: [...input.subScenarios].sort(),
@@ -46,7 +46,7 @@ export const POST = withWorkspace(async (request) => {
           concerns: [...input.concerns].sort(),
           channels: baseline.matchedChannels.map((c) => c.id),
           skills: baseline.matchedSkills.map((s) => s.id),
-          v: 3,
+          v: 4,
         });
 
     const aiResult = await callSiteAiJson({

@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { LibraryEntry } from "@/lib/library";
-import { advisorInputSchema, evaluateAiRecommendation, PRESET_PERSONAS } from "@/lib/ai-advisor";
+import {
+  ADVISOR_PLAYBOOK_COUNT,
+  advisorInputSchema,
+  evaluateAiRecommendation,
+  PRESET_PERSONAS,
+} from "@/lib/ai-advisor";
 
 const mockEntries: LibraryEntry[] = [
   {
@@ -50,7 +55,7 @@ const mockEntries: LibraryEntry[] = [
   },
 ];
 
-describe("ai-advisor v3 multi-select decision tree & complementary pairing", () => {
+describe("ai-advisor v4 20-playbook decision tree & Top-3 alternatives", () => {
   it("rejects subScenarios that do not belong to any selected goal", () => {
     expect(() =>
       advisorInputSchema.parse({
@@ -62,7 +67,7 @@ describe("ai-advisor v3 multi-select decision tree & complementary pairing", () 
     ).toThrow();
   });
 
-  it("supports multi-goal + multi-subScenario selection and pairs complementary backup", () => {
+  it("supports multi-goal selection, pairs complementary backup, and returns 3 distinct alternatives", () => {
     const input = advisorInputSchema.parse({
       goals: ["coding", "creative"],
       subScenarios: ["code_ide", "creative_image"],
@@ -74,10 +79,12 @@ describe("ai-advisor v3 multi-select decision tree & complementary pairing", () 
     expect(rec.primary.id).toBe("cn-coding-plan");
     expect(rec.backup.id).toBe("creative-cn-studio");
     expect(rec.backupLabel).toContain("互补搭配");
+    expect(rec.alternatives).toHaveLength(3);
+    expect(new Set(rec.alternatives.map((a) => a.id)).size).toBe(3);
     expect(rec.pitfalls.some((p) => p.includes("多场景"))).toBe(true);
   });
 
-  it("enforces strict_local offline recommendation and marks cloud paths as avoid", () => {
+  it("enforces strict_local offline recommendation and returns local-only alternatives", () => {
     const input = advisorInputSchema.parse({
       goals: ["coding", "research"],
       subScenarios: ["code_ide", "res_papers"],
@@ -87,27 +94,30 @@ describe("ai-advisor v3 multi-select decision tree & complementary pairing", () 
     });
     const rec = evaluateAiRecommendation(input, mockEntries);
     expect(rec.primary.id).toBe("local-ollama");
+    expect(rec.alternatives.every((a) => a.id === "local-ollama" || a.id === "creative-local-comfyui")).toBe(true);
     expect(rec.buyingMatrix.find((b) => b.id === "cn_or_free")?.verdict).toBe("recommended");
     expect(rec.buyingMatrix.find((b) => b.id === "official")?.verdict).toBe("avoid");
   });
 
-  it("differentiates coding IDE vs terminal agent and keeps all 6 presets valid", () => {
+  it("exposes 20 playbooks, differentiates coding modes, and keeps all 12 presets valid", () => {
+    expect(ADVISOR_PLAYBOOK_COUNT).toBe(20);
     const agentInput = advisorInputSchema.parse({
       goals: ["coding"],
       subScenarios: ["code_agent", "code_ide"],
       budget: "medium",
       environment: "proxy_cn_pay",
-      concerns: ["shared_cost"],
+      concerns: ["best_model"],
     });
     const agentRec = evaluateAiRecommendation(agentInput, mockEntries);
     expect(agentRec.primary.id).toBe("coding-cli-agent");
     expect(agentRec.matchedSkills[0]?.title).toBe("PR Security Reviewer");
 
-    expect(PRESET_PERSONAS.length).toBe(6);
+    expect(PRESET_PERSONAS.length).toBe(12);
     for (const preset of PRESET_PERSONAS) {
       const parsed = advisorInputSchema.parse(preset.input);
       const rec = evaluateAiRecommendation(parsed, mockEntries);
       expect(rec.primary.title).toBeTruthy();
+      expect(rec.alternatives.length).toBeGreaterThanOrEqual(2);
       expect(rec.buyingMatrix).toHaveLength(3);
     }
   });
