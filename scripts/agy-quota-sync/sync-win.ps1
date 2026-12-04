@@ -11,14 +11,15 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+$SelfScript = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $ScriptDir 'sync-win.ps1' }
 $SyncScript = Join-Path $ScriptDir 'sync.mjs'
 $TaskName = 'AIWorkbenchAgyQuotaSync'
-if ($PSCommandPath) { Unblock-File -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue }
+Unblock-File -LiteralPath $SelfScript -ErrorAction SilentlyContinue
 
 function Find-CompatibleNode {
   $candidates = New-Object System.Collections.Generic.List[string]
-  $cmd = Get-Command node -ErrorAction SilentlyContinue
+  $cmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
   if ($cmd -and $cmd.Source) { $candidates.Add($cmd.Source) }
   foreach ($p in @(
     (Join-Path $env:ProgramFiles 'nodejs\node.exe'),
@@ -36,8 +37,7 @@ function Find-CompatibleNode {
 function Register-SyncTask([string]$NodeExe, [int]$Minutes) {
   $clamped = [Math]::Max(2, [Math]::Min(120, $Minutes))
   $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $selfPath = $MyInvocation.MyCommand.Path
-  if (-not $selfPath) { $selfPath = Join-Path $ScriptDir 'sync-win.ps1' }
+  $selfPath = $SelfScript
   Unblock-File -LiteralPath $selfPath -ErrorAction SilentlyContinue
   $argStr = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$selfPath`" -Action sync -Quiet"
   $taskAction = New-ScheduledTaskAction -Execute $psExe -Argument $argStr -WorkingDirectory $ScriptDir
