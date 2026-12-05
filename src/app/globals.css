@@ -591,3 +591,286 @@ select.analytics-input { max-width: min(100%, 280px); }
   .shell-github-btn { display: none; }
   .shell-identity { display: none; }
 }
+
+/* Toast 通知系统 */
+.toast-container {
+  position: fixed;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  pointer-events: none;
+  max-width: min(420px, calc(100vw - 32px));
+}
+.toast-container.toast-top-right { top: 20px; right: 20px; }
+.toast-container.toast-top-center { top: 20px; left: 50%; transform: translateX(-50%); }
+.toast-container.toast-bottom-right { bottom: 20px; right: 20px; }
+.toast-container.toast-bottom-center { bottom: 20px; left: 50%; transform: translateX(-50%); }
+
+.toast-item {
+  pointer-events: auto;
+  background: var(--panel);
+  border-radius: var(--radius-md);
+  box-shadow: 0 4px 12px rgb(18 46 39 / 12%), 0 2px 4px rgb(18 46 39 / 8%);
+  overflow: hidden;
+  animation: toastSlideIn 0.3s ease-out;
+  min-width: 320px;
+}
+.toast-item.toast-exit { animation: toastSlideOut 0.2s ease-in forwards; }
+
+@keyframes toastSlideIn {
+  from { transform: translateX(calc(100% + 20px)); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes toastSlideOut {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(calc(100% + 20px)); opacity: 0; }
+}
+
+.toast-content {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.toast-icon {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.toast-success .toast-icon { color: var(--green); }
+.toast-error .toast-icon { color: var(--red); }
+.toast-warning .toast-icon { color: var(--amber); }
+.toast-info .toast-icon { color: var(--cyan); }
+
+.toast-message {
+  flex: 1;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.toast-action {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cyan);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+.toast-action:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.toast-close {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  transition: all 0.15s ease;
+}
+.toast-close:hover {
+  background: var(--panel-strong);
+  color: var(--text);
+}
+
+.toast-progress {
+  height: 3px;
+  background: var(--line);
+}
+.toast-progress-bar {
+  height: 100%;
+  transition: width 0.05s linear;
+}
+.toast-success .toast-progress-bar { background: var(--green); }
+.toast-error .toast-progress-bar { background: var(--red); }
+.toast-warning .toast-progress-bar { background: var(--amber); }
+.toast-info .toast-progress-bar { background: var(--cyan); }
+
+@media (max-width: 640px) {
+  .toast-container { max-width: calc(100vw - 24px); }
+  .toast-container.toast-top-right,
+  .toast-container.toast-bottom-right { right: 12px; }
+  .toast-container.toast-top-center,
+  .toast-container.toast-bottom-center { left: 12px; right: 12px; transform: none; }
+  .toast-item { min-width: 0; }
+  .toast-content { padding: 12px 14px; gap: 10px; }
+  .toast-action { padding: 5px 10px; font-size: 13px; }
+}
+
+/* 骨架屏 */
+.skeleton {
+  display: inline-block;
+  background: linear-gradient(90deg, var(--panel-strong) 25%, var(--panel-soft) 50%, var(--panel-strong) 75%);
+  background-size: 200% 100%;
+  border-radius: 4px;
+}
+.skeleton-text {
+  border-radius: 4px;
+  transform: scale(1, 0.8);
+  transform-origin: 0 50%;
+}
+.skeleton-circular {
+  border-radius: 50%;
+}
+.skeleton-rectangular {
+  border-radius: var(--radius-sm);
+}
+.skeleton-pulse {
+  animation: skeletonPulse 1.5s ease-in-out infinite;
+}
+.skeleton-wave {
+  animation: skeletonWave 1.5s linear infinite;
+}
+
+@keyframes skeletonPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+@keyframes skeletonWave {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* 确认对话框 */
+.confirm-warning {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--red-soft);
+  border: 1px solid var(--red-line);
+  border-radius: var(--radius-sm);
+  color: var(--red);
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 16px;
+}
+.confirm-message {
+  margin: 0 0 16px;
+  line-height: 1.6;
+  color: var(--text);
+}
+.button.danger {
+  background: var(--red);
+  border-color: var(--red);
+  color: white;
+}
+.button.danger:hover:not(:disabled) {
+  background: #8a2729;
+  border-color: #8a2729;
+}
+.button.danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 密码强度指示器 */
+.password-strength {
+  margin-top: 8px;
+}
+.password-strength-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  height: 4px;
+  margin-bottom: 6px;
+}
+.password-strength-segment {
+  background: var(--line);
+  border-radius: 2px;
+  transition: background-color 0.3s ease;
+}
+.password-strength-segment.active {
+  background: currentColor;
+}
+.password-strength-label {
+  margin-bottom: 4px;
+}
+.password-strength-badge {
+  font-size: 13px;
+  font-weight: 600;
+}
+.password-strength-feedback {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.password-strength-feedback li {
+  margin-top: 2px;
+}
+
+/* 动画和微交互 */
+.button:not(:disabled):active {
+  transform: scale(0.98);
+  transition: transform 0.1s ease;
+}
+
+.sync-spinner {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* 列表项淡入动画 */
+@keyframes fadeInSlide {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.list-item-enter {
+  animation: fadeInSlide 0.3s ease-out;
+}
+
+/* 展开/折叠动画 */
+details > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+details[open] > summary ~ * {
+  animation: fadeInSlide 0.2s ease-out;
+}
+
+/* 悬停效果增强 */
+.resource-card {
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.resource-card:hover {
+  box-shadow: var(--card-shadow-hover);
+  transform: translateY(-1px);
+}
+
+/* 输入框焦点增强 */
+input:focus,
+textarea:focus,
+select:focus {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+  transition: outline 0.15s ease;
+}

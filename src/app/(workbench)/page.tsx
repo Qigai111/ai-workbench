@@ -7,6 +7,7 @@ import { ClientPage, useApi } from "@/components/ClientPage";
 import { ResourceCard } from "@/components/ResourceCard";
 import { SharedQuotaCard } from "@/components/SharedQuotaCard";
 import { CodexQuota } from "@/components/CodexQuota";
+import { PageSkeleton } from "@/components/Skeleton";
 import type { QuotaReport } from "@/lib/codex-connector";
 import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import { FinanceSummary } from "@/components/FinanceSummary";
@@ -61,7 +62,7 @@ export default function HomePage() {
   return <ClientPage>
     <div className="topbar"><div><h1>AI 工作台</h1><p className="topbar-copy">{dateText}</p></div><Link className="text-link" href="/ai/usage">查看用量明细 <ArrowUpRight size={14} /></Link></div>
     {error && <div className="notice page-error" role="alert">{error}</div>}
-    {data.usage ? <UsageOverview usage={data.usage} billing={billing} resources={resources} /> : !error && <div className="empty" role="status">正在读取总览…</div>}
+    {data.usage ? <UsageOverview usage={data.usage} billing={billing} resources={resources} /> : !error && <PageSkeleton />}
     <section className={discoverStyles.homeDiscoverBar} aria-label="AI 发现速览">
       <div className={discoverStyles.cardHead}>
         <div>

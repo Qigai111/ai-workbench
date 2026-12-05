@@ -3,10 +3,13 @@
 import { useState, type FormEvent } from "react";
 import { apiRequest } from "@/components/ClientPage";
 import { PasswordField } from "@/components/PasswordField";
+import { useToast } from "@/components/ToastProvider";
+import { parseError } from "@/lib/error-handler";
 
 export function LoginForm({ destination }: { destination: string }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const toast = useToast();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -16,9 +19,11 @@ export function LoginForm({ destination }: { destination: string }) {
     setPending(true);
     try {
       await apiRequest("/api/auth/login", { method: "POST", body: JSON.stringify({ username: form.get("username"), password: form.get("password") }) });
+      toast.success("登录成功");
       window.location.replace(destination);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "登录失败，请重试");
+      const errorInfo = parseError(cause);
+      setError(errorInfo.message);
       setPending(false);
     }
   }
