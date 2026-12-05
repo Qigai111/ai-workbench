@@ -9,12 +9,16 @@ import { Modal } from "@/components/Modal";
 import { CURRENCY_OPTIONS, SUBSCRIPTION_PRESETS, type SubscriptionPreset } from "@/lib/connect-guides";
 import {
   DEFAULT_USD_TO_CNY,
+  cashKinds,
   estimateMonthlySubscriptionsCny,
   formatMoneyDisplay,
   minorToCost,
   parseMinor,
   subscriptionHasEnded,
   toCnyRate,
+  type CashEntry,
+  type CostRow,
+  type MonthBill,
   type SubscriptionCatalog,
 } from "@/lib/finance";
 import { shiftUsageDate } from "@/lib/usage-analytics";
@@ -29,18 +33,40 @@ function approxCnyText(priceMinor: number, currency: string): string | null {
   return `≈ ¥${((priceMinor / 100) * rate).toFixed(0)}`;
 }
 
-export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecordPayment, canRecord }: {
-  catalog?: SubscriptionCatalog; today?: string; loading: boolean;
+function PaymentRows({ entries, onEdit, onDelete, disabled }: {
+  entries: CashEntry[]; onEdit: (entry: CashEntry) => void; onDelete: (entry: CashEntry) => void; disabled: boolean;
+}) {
+  return <ul className="payment-rows">{entries.map((entry) => <li className="subscription-line" key={entry.id}>
+    <div><time dateTime={entry.paidOn}>{entry.paidOn}</time> · {cashKinds[entry.kind]} · {entry.title}</div>
+    <div className="sub-card-actions">
+      <strong>{formatMoneyDisplay(minorToCost(entry.amountMinor) * (entry.kind === "refund" ? -1 : 1), entry.currency)}</strong>
+      <button className="button small" type="button" disabled={disabled} onClick={() => onEdit(entry)}>编辑付款</button>
+      <button className="button small danger" type="button" disabled={disabled} onClick={() => onDelete(entry)}>删除付款</button>
+    </div>
+  </li>)}</ul>;
+}
+
+function CostRows({ rows }: { rows: CostRow[] }) {
+  return <ul className="payment-rows">{rows.map((row) => <li key={row.key}>
+    <div className="subscription-line"><span>{row.kind === "api" ? `中转实扣 · ${row.title}` : `订阅分摊 · ${row.title}`}</span><strong>{formatMoneyDisplay(row.amount, row.currency ?? "")}</strong></div>
+    {row.gap && <details className="cost-gaps"><summary>{row.gap} · {row.dates.length} 天</summary><div className="finance-dates">{row.dates.join("、")}</div></details>}
+  </li>)}</ul>;
+}
+
+export function SubscriptionsPanel({ catalog, today, month, bill, loading, onChange, onRecordPayment, onEditPayment, onDeletePayment, paymentPending }: {
+  catalog?: SubscriptionCatalog; today?: string; month: string; bill: MonthBill | null; loading: boolean;
   onChange: () => Promise<void>;
-  onRecordPayment: (subscription: Subscription) => void;
-  canRecord: boolean;
+  onRecordPayment: (subscription?: Subscription) => void;
+  onEditPayment: (entry: CashEntry) => void;
+  onDeletePayment: (entry: CashEntry) => void;
+  paymentPending: boolean;
 }) {
   const [editor, setEditor] = useState<Subscription | "new" | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideToast, setGuideToast] = useState("");
   const [presetDraft, setPresetDraft] = useState<SubscriptionPreset | null>(null);
   const [presetFormKey, setPresetFormKey] = useState(0);
-  const [scope, setScope] = useState("active");
+  const [scope, setScope] = useState("all");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const editing = editor === "new" ? null : editor;
@@ -53,8 +79,12 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
   const dueBefore = today && shiftUsageDate(today, 14);
   const isDue = (item: Subscription) => Boolean(today && dueBefore && !item.archivedAt && item.renewDate && item.renewDate >= today && item.renewDate <= dueBefore);
   const dueList = unarchived.filter(isDue);
-  const list = scope === "archived" ? archived : scope === "due" ? dueList : unarchived;
+  const list = scope === "archived" ? archived : scope === "due" ? dueList : [...unarchived, ...archived];
   const monthlyEstimate = today ? estimateMonthlySubscriptionsCny(unarchived, today) : null;
+  const subscriptionIds = new Set(subscriptions.map((item) => item.id));
+  const otherPayments = bill?.cash.filter((entry) => entry.subscriptionId == null || !subscriptionIds.has(entry.subscriptionId)) ?? [];
+  const otherCosts = bill?.rows.filter((row) => row.subscriptionId === undefined || !subscriptionIds.has(row.subscriptionId)) ?? [];
+  const paymentActions = { onEdit: onEditPayment, onDelete: onDeletePayment, disabled: paymentPending };
 
   async function write(method: string, id?: number, body?: object, suffix = "") {
     setSaving(true);
@@ -65,7 +95,7 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
         body: body ? JSON.stringify(body) : undefined,
       });
       setEditor(null);
-      if (method === "POST") setScope("active");
+      if (method === "POST") setScope("all");
       await onChange();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "保存失败"); }
     finally { setSaving(false); }
@@ -109,14 +139,15 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
     editing && (editing.accountId || editing.includedAccountId || editing.manualUsed.trim() || editing.notes.trim()),
   );
 
-  return <section id="subscriptions" className="panel ledger-panel" aria-labelledby="subscriptions-heading">
-    <div className="panel-header">
-      <div><h2 id="subscriptions-heading">订阅管理</h2>{today && <p>截至 {today}</p>}</div>
+  return <section id="subscriptions" className="panel ledger-panel subscription-ledger" aria-labelledby="subscriptions-heading">
+    <div className="panel-header" id="bill-details">
+      <div><h2 id="subscriptions-heading">订阅与月度明细</h2>{month && <p>{month} 账期</p>}</div>
       <div className="finance-toolbar">
         <button type="button" className="button small primary" disabled={!catalog || saving} onClick={() => open("new")}>
           <Plus size={14} aria-hidden="true" />
           添加订阅
         </button>
+        <button type="button" className="button small" disabled={!bill || paymentPending} onClick={() => onRecordPayment()}>记一笔付款</button>
         <button type="button" className="button small" disabled={!catalog || saving} onClick={() => setGuideOpen(true)}>
           <Compass size={14} aria-hidden="true" />
           接入指引
@@ -143,7 +174,7 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
     {!editor && error && <p className="notice page-error" role="alert">{error}</p>}
     <div className="ledger-controls" role="group" aria-label="订阅范围">
       {[
-        ["active", `未归档 (${unarchived.length})`],
+        ["all", `全部订阅 (${subscriptions.length})`],
         ["due", `14 天内到期 (${dueList.length})`],
         ["archived", `已归档 (${archived.length})`],
       ].map(([key, label]) => (
@@ -155,6 +186,18 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
       const account = accounts.find((entry) => entry.id === item.accountId);
       const approx = item.priceMinor !== null && item.currency ? approxCnyText(item.priceMinor, item.currency) : null;
       const cycleText = item.billingCycle === "monthly" ? "月" : item.billingCycle === "yearly" ? "年" : "次";
+      const payments = bill?.cash.filter((entry) => entry.subscriptionId === item.id) ?? [];
+      const costs = bill?.rows.filter((row) => row.subscriptionId === item.id) ?? [];
+      const paidByCurrency = new Map<string, number>();
+      for (const entry of payments) {
+        const paid = entry.kind === "refund" ? -entry.amountMinor : entry.amountMinor;
+        paidByCurrency.set(entry.currency, (paidByCurrency.get(entry.currency) ?? 0) + paid);
+      }
+      const detailSummary = <>
+        {costs.length ? `当月分摊 ${costs.map((row) => `${formatMoneyDisplay(row.amount, row.currency ?? "")}${row.amount !== null && row.gap ? "（部分）" : ""}`).join(" · ")}` : "当月无分摊"}
+        {" · "}
+        {payments.length ? `已登记实付 ${[...paidByCurrency].map(([currency, amount]) => formatMoneyDisplay(minorToCost(amount), currency)).join(" · ")}` : "未登记付款"}
+      </>;
       return <article className="subscription-row" key={item.id} aria-label={item.name}>
         <div className="subscription-line">
           <h3>{item.name}</h3>
@@ -167,15 +210,16 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
         </div>
         <div className="subscription-line">
           <div className="finance-toolbar">
+            {item.archivedAt && <span className="tag">已归档</span>}
             <span className={isDue(item) ? "renewal-soon" : "secondary-text"}>
               {item.autoRenew ? "自动续费" : hasEnded(item) ? "已到期" : "到期停止"} · {item.renewDate || "续费日未填"}
             </span>
             {account && <Link className="text-link" style={{ fontSize: 13.5 }} href={`/ai#account-${account.id}`}>查看 {account.name} 额度</Link>}
           </div>
           <div className="sub-card-actions">
+            <button type="button" className="button small" disabled={!bill || saving || paymentPending} onClick={() => onRecordPayment(item)}>记付款</button>
             {!item.archivedAt ? (
               <>
-                <button type="button" className="button small" disabled={!canRecord || saving} onClick={() => onRecordPayment(item)}>记付款</button>
                 <button type="button" className="button small" disabled={saving} onClick={() => open(item)}>编辑</button>
                 <button
                   type="button"
@@ -216,6 +260,11 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
             {item.notes}
           </p>
         )}
+        {bill && (costs.length > 0 || payments.length > 0 ? <details className="subscription-details">
+          <summary>{detailSummary}</summary>
+          {costs.length > 0 && <CostRows rows={costs} />}
+          {payments.length > 0 && <PaymentRows entries={payments} {...paymentActions} />}
+        </details> : <p className="secondary-text subscription-month-empty">{detailSummary}</p>)}
       </article>;
     })}
 
@@ -230,6 +279,12 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
               : "还没有登记订阅，点右上角「添加订阅」3 秒填入常用 AI 套餐。"}
       </p>
     )}
+
+    {bill && (otherPayments.length > 0 || otherCosts.length > 0) && <details className="ledger-other subscription-details">
+      <summary>其他账单明细{otherPayments.length > 0 && ` · ${otherPayments.length} 笔付款`}</summary>
+      {otherCosts.length > 0 && <CostRows rows={otherCosts} />}
+      {otherPayments.length > 0 && <PaymentRows entries={otherPayments} {...paymentActions} />}
+    </details>}
 
     {editor && <Modal title={editing ? `编辑订阅 · ${editing.name}` : "添加订阅（默认人民币）"} onClose={() => { if (!saving) setEditor(null); }}>
       {!editing && (

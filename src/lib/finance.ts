@@ -95,10 +95,10 @@ export function parseMinor(value: string): number {
   return amount;
 }
 
-export interface CashEntry { id: number; paidOn: string; title: string; kind: CashKind; currency: string; amountMinor: number; }
+export interface CashEntry { id: number; paidOn: string; title: string; kind: CashKind; currency: string; amountMinor: number; subscriptionId?: number | null; }
 export interface Budget { currency: string; limitMinor: number; }
 export interface InheritedBudget extends Budget { fromMonth: string; }
-export interface CostRow { key: string; title: string; kind: "api" | "subscription"; currency: string | null; amount: number | null; gap: string; dates: string[]; untracked?: boolean; }
+export interface CostRow { key: string; title: string; kind: "api" | "subscription"; currency: string | null; amount: number | null; gap: string; dates: string[]; subscriptionId?: number; untracked?: boolean; }
 export interface BillCurrency {
   currency: string; api: number | null; subscriptions: number | null; cost: number | null; cash: number | null;
   budgetMinor: number | null; remaining: number | null; state: "unset" | "unknown" | "ok" | "near" | "limit" | "over";

@@ -35,7 +35,7 @@ export function readSubscriptionCosts(start: string, end: string) {
     const recordedAtCreation = initial?.effective_on === createdOn ? initial : undefined;
     const activeSince = recordedAtCreation ? subscriptionCycleStart(createdOn, recordedAtCreation.billing_cycle,
       Boolean(recordedAtCreation.auto_renew), recordedAtCreation.renew_date) : createdOn;
-    const source = { key: String(sub.id), title: String(sub.name), kind: "subscription" as const };
+    const source = { key: String(sub.id), title: String(sub.name), kind: "subscription" as const, subscriptionId: Number(sub.id) };
     for (const day of dates) {
       if (day < activeSince || (sub.archived_on && day >= String(sub.archived_on))) continue;
       const term = day < createdOn ? recordedAtCreation : terms.find((entry) => entry.effective_on <= day);
@@ -108,7 +108,7 @@ function readCosts(start: string, end: string): CostRow[] {
 export function readMonthBill(month: string, today: string): MonthBill {
   const { start, end } = usageRange("month", `${month}-01`, today);
   const db = getDb();
-  const cash = db.prepare(`SELECT id, paid_on AS paidOn, title, kind, currency, amount_minor AS amountMinor FROM cash_entries
+  const cash = db.prepare(`SELECT id, paid_on AS paidOn, title, kind, currency, amount_minor AS amountMinor, subscription_id AS subscriptionId FROM cash_entries
     WHERE paid_on BETWEEN ? AND ? ORDER BY paid_on DESC, id DESC`).all(start, end) as unknown as CashEntry[];
   const budgets = db.prepare("SELECT currency, limit_minor AS limitMinor FROM monthly_budgets WHERE month = ?").all(month)
     .map(({ currency, limitMinor }) => ({ currency: String(currency), limitMinor: Number(limitMinor) }));
@@ -150,9 +150,21 @@ export function setMonthlyBudget(month: string, currency: string, limit: number 
 }
 
 export function saveCashEntry(entry: Omit<CashEntry, "id">, id?: number): boolean {
+  const db = getDb();
+  const canLink = entry.kind === "subscription" || entry.kind === "refund";
+  if (entry.subscriptionId != null && !canLink) throw new Error("仅订阅扣款或退款可关联订阅");
   const values = [entry.paidOn, entry.kind, entry.title, entry.currency, entry.amountMinor] as const;
-  if (id === undefined) return Boolean(getDb().prepare("INSERT INTO cash_entries(paid_on, kind, title, currency, amount_minor) VALUES (?, ?, ?, ?, ?)").run(...values).changes);
-  return Boolean(getDb().prepare("UPDATE cash_entries SET paid_on = ?, kind = ?, title = ?, currency = ?, amount_minor = ? WHERE id = ?").run(...values, id).changes);
+  const linked = entry.subscriptionId ?? null;
+  try {
+    if (id === undefined) return Boolean(db.prepare(`INSERT INTO cash_entries(paid_on, kind, title, currency, amount_minor, subscription_id)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(...values, linked).changes);
+    return Boolean(db.prepare(`UPDATE cash_entries SET paid_on = ?, kind = ?, title = ?, currency = ?, amount_minor = ?,
+      subscription_id = CASE WHEN ? THEN subscription_id ELSE ? END WHERE id = ?`)
+      .run(...values, Number(canLink && entry.subscriptionId === undefined), linked, id).changes);
+  } catch (error) {
+    if (error instanceof Error && error.message === "FOREIGN KEY constraint failed") throw new Error("关联的订阅不存在");
+    throw error;
+  }
 }
 
 export function removeCashEntry(id: number): boolean {

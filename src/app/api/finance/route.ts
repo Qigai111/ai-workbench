@@ -16,7 +16,8 @@ const command = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("budget"), month: monthSchema, currency: code, limitMinor: amount.nullable(), clearInherited: z.boolean().optional() }),
   z.strictObject({ action: z.literal("removeCash"), id }),
   z.strictObject({ action: z.literal("cash"), id: id.optional(), paidOn: z.string().refine(isCalendarDate),
-    title: z.string().trim().min(1).max(100), kind: z.enum(["subscription", "topup", "refund", "other"]), currency: code, amountMinor: amount }),
+    title: z.string().trim().min(1).max(100), kind: z.enum(["subscription", "topup", "refund", "other"]), currency: code, amountMinor: amount,
+    subscriptionId: id.nullable().optional() }),
 ]);
 const today = () => todayInTimezone(ANALYTICS_TIMEZONE);
 
@@ -40,7 +41,14 @@ export const POST = withWorkspace(async (request) => {
     setMonthlyBudget(data.month, data.currency, data.limitMinor, Boolean(data.clearInherited));
   } else if (data.action === "cash") {
     if (data.paidOn < "1000-01-01" || data.paidOn > today()) return Response.json({ error: "请填写实际付款日期" }, { status: 400 });
-    if (!saveCashEntry(data, data.id)) return Response.json({ error: "付款记录不存在" }, { status: 404 });
+    try {
+      if (!saveCashEntry(data, data.id)) return Response.json({ error: "付款记录不存在" }, { status: 404 });
+    } catch (error) {
+      if (error instanceof Error && (error.message === "关联的订阅不存在" || error.message === "仅订阅扣款或退款可关联订阅")) {
+        return Response.json({ error: error.message }, { status: 400 });
+      }
+      throw error;
+    }
   } else if (!removeCashEntry(data.id)) return Response.json({ error: "付款记录不存在" }, { status: 404 });
   return Response.json({ ok: true });
 });

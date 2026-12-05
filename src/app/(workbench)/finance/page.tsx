@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { ChevronLeft, ChevronRight, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw, Sparkles } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { FinanceSummary } from "@/components/FinanceSummary";
 import { Modal } from "@/components/Modal";
@@ -9,7 +9,7 @@ import { SubscriptionsPanel } from "@/components/SubscriptionsPanel";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { CURRENCY_OPTIONS } from "@/lib/connect-guides";
 import type { Subscription } from "@/lib/types";
-import { cashKinds, formatMoneyDisplay, minorToCost, parseMinor, type CashEntry, type MonthBill, type SubscriptionCatalog } from "@/lib/finance";
+import { cashKinds, parseMinor, type CashEntry, type CashKind, type MonthBill, type SubscriptionCatalog } from "@/lib/finance";
 import { stepUsagePeriod } from "@/lib/usage-analytics";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
@@ -128,12 +128,14 @@ export default function FinancePage() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [budgetCurrency, setBudgetCurrency] = useState("CNY");
   const [budgetAmount, setBudgetAmount] = useState("");
-  const [detail, setDetail] = useState<"cash" | "cost">("cash");
+  const [paymentKind, setPaymentKind] = useState<CashKind>("subscription");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const selected = month || query.data?.month || "";
   const latest = query.lastData?.today.slice(0, 7);
+  const paymentCurrency = editor?.type === "cash" ? editor.entry?.currency || editor.subscription?.currency || "CNY" : "CNY";
+  const canLinkPayment = paymentKind === "subscription" || paymentKind === "refund";
 
   const openEditor = (next: Editor) => {
     setError("");
@@ -142,6 +144,8 @@ export default function FinancePage() {
       const code = next.currency || "CNY";
       setBudgetCurrency(code);
       setBudgetAmount(next.limit !== null ? String(next.limit / 100) : "");
+    } else {
+      setPaymentKind(next.entry?.kind ?? "subscription");
     }
     setEditor(next);
   };
@@ -152,7 +156,6 @@ export default function FinancePage() {
     try {
       await apiRequest("/api/finance", { method: "POST", body: JSON.stringify(body) });
       setEditor(null);
-      if (options?.newMonth) setDetail("cash");
       if (options?.successMsg) setMessage(options.successMsg);
       if (options?.newMonth && options.newMonth !== selected) setMonth(options.newMonth);
       else await query.refresh();
@@ -177,8 +180,9 @@ export default function FinancePage() {
         const amount = value("amount");
         const currency = value("currency").toUpperCase();
         const paidOn = value("date");
+        const subscriptionId = Number(value("subscription")) || null;
         void write(
-          { action: "cash", id: editor.entry?.id, paidOn, title: value("title"), kind: value("kind"), currency, amountMinor: parseMinor(amount) },
+          { action: "cash", id: editor.entry?.id, paidOn, title: value("title"), kind: paymentKind, currency, amountMinor: parseMinor(amount), subscriptionId },
           { newMonth: paidOn.slice(0, 7), successMsg: "付款记录已保存" },
         );
       }
@@ -194,7 +198,6 @@ export default function FinancePage() {
     {(query.error || (!editor && error)) && <p className="notice page-error" role="alert">{query.error || error}{query.error && <> <button className="button small" onClick={() => void query.refresh()}>重新读取</button></>}</p>}
     {message && <p className="library-feedback secondary" role="status">{message}</p>}
     {!bill && !query.error && <p className="empty" role="status">正在读取账单…</p>}
-    <nav className="ledger-jump" aria-label="本页位置"><a className="text-link" href="#bill-details">月度明细 ↓</a><a className="text-link" href="#subscriptions">订阅管理 ↓</a></nav>
     {bill && (
       <FinanceSummary
         bill={bill}
@@ -202,19 +205,13 @@ export default function FinancePage() {
         onBudget={(currency, limit, inheritedFrom) => openEditor({ type: "budget", currency, limit, inheritedFrom })}
       />
     )}
-    <div className="ledger-layout">
-      <section className="panel ledger-panel" id="bill-details" aria-labelledby="bill-detail-heading">
-        <div className="panel-header"><div><h2 id="bill-detail-heading">月度明细</h2>{selected && <p>{selected}</p>}</div><button className="button small primary" disabled={!bill} onClick={() => openEditor({ type: "cash" })}><Plus size={15} aria-hidden="true" />记一笔付款</button></div>
-        <div className="ledger-controls" role="group" aria-label="账单明细类型"><button type="button" aria-pressed={detail === "cash"} onClick={() => setDetail("cash")}>付款记录</button><button type="button" aria-pressed={detail === "cost"} onClick={() => setDetail("cost")}>使用成本明细</button></div>
-        {detail === "cost" && bill && (bill.rows.length ? <div className="table-wrap"><table><thead><tr><th>服务</th><th>类型</th><th>已记录金额</th><th>数据缺口</th></tr></thead><tbody>
-          {bill.rows.map((row) => <tr key={row.key}><td>{row.title}</td><td>{row.kind === "api" ? "API 实扣" : "套餐分摊"}</td><td>{formatMoneyDisplay(row.amount, row.currency ?? "")}</td><td>{row.gap ? <details><summary>{row.gap} · {row.dates.length} 天</summary><div className="finance-dates">{row.dates.join("、")}</div></details> : "—"}</td></tr>)}
-        </tbody></table></div> : <p className="empty">这个月没有使用成本记录。</p>)}
-        {detail === "cash" && bill && (bill.cash.length ? <div className="table-wrap"><table><thead><tr><th>日期</th><th>项目</th><th>类型</th><th>金额</th><th>操作</th></tr></thead><tbody>
-          {bill.cash.map((entry) => <tr key={entry.id}><td>{entry.paidOn}</td><td>{entry.title}</td><td>{cashKinds[entry.kind]}</td><td>{formatMoneyDisplay(minorToCost(entry.amountMinor) * (entry.kind === "refund" ? -1 : 1), entry.currency)}</td><td><div className="finance-toolbar"><button className="button small" onClick={() => openEditor({ type: "cash", entry })}>编辑</button><button className="button small danger" disabled={saving} onClick={() => { if (window.confirm(`删除“${entry.title}”的付款记录？`)) void write({ action: "removeCash", id: entry.id }, { successMsg: "付款记录已删除" }); }}>删除</button></div></td></tr>)}
-        </tbody></table></div> : <p className="empty">这个月尚未登记付款。</p>)}
-      </section>
-      <SubscriptionsPanel catalog={query.lastData?.catalog} today={query.lastData?.today} loading={query.loading} onChange={query.refresh} canRecord={Boolean(bill)} onRecordPayment={(subscription) => openEditor({ type: "cash", subscription })} />
-    </div>
+    <SubscriptionsPanel catalog={query.lastData?.catalog} today={query.lastData?.today} month={selected} bill={bill} loading={query.loading}
+      onChange={query.refresh} paymentPending={saving}
+      onRecordPayment={(subscription) => openEditor({ type: "cash", subscription })}
+      onEditPayment={(entry) => openEditor({ type: "cash", entry })}
+      onDeletePayment={(entry) => {
+        if (window.confirm(`删除“${entry.title}”的付款记录？`)) void write({ action: "removeCash", id: entry.id }, { successMsg: "付款记录已删除" });
+      }} />
     <SpendReviewSection />
     {editor && bill && <Modal title={editor.type === "budget" ? `设置 ${bill.month} 月预算` : editor.entry ? "编辑付款" : editor.subscription ? `登记付款 · ${editor.subscription.name}` : "记一笔付款"} onClose={() => { if (!saving) setEditor(null); }}>
       <form className="form" onSubmit={submit}>
@@ -297,16 +294,24 @@ export default function FinancePage() {
               </label>
               <div className="field">
                 <label htmlFor="payment-kind">付款类型</label>
-                <select id="payment-kind" name="kind" defaultValue={editor.entry?.kind ?? (editor.subscription ? "subscription" : "subscription")}>
+                <select id="payment-kind" value={paymentKind} onChange={(event) => setPaymentKind(event.target.value as CashKind)}>
                   {Object.entries(cashKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select>
               </div>
             </div>
+            {canLinkPayment && <label className="field">
+              关联订阅
+              <select name="subscription" defaultValue={editor.entry?.subscriptionId ?? editor.subscription?.id ?? ""}>
+                <option value="">未关联</option>
+                {bill.catalog.subscriptions.map((item) => <option key={item.id} value={item.id}>{item.name}{item.archivedAt ? "（已归档）" : ""}</option>)}
+              </select>
+            </label>}
             <div className="form-row">
               <div className="field">
                 <label htmlFor="payment-currency">支付币种</label>
-                <select id="payment-currency" name="currency" defaultValue={editor.entry?.currency || editor.subscription?.currency || "CNY"}>
+                <select id="payment-currency" name="currency" defaultValue={paymentCurrency}>
                   {CURRENCY_OPTIONS.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+                  {!CURRENCY_OPTIONS.some((c) => c.code === paymentCurrency) && <option value={paymentCurrency}>{paymentCurrency}</option>}
                 </select>
               </div>
               <label className="field">

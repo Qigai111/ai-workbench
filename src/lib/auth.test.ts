@@ -198,12 +198,24 @@ it("keeps payments and budgets private and only shares deliberately published en
   expect((await finance(request("/api/finance?month=2026-13", { cookie: guest }))).status).toBe(400);
 
   const account = createAccount({ name: "Owner API", kind: "relay", adapter: "sub2api" });
-  createSubscription({ name: "Personal plan", priceMinor: null, currency: "", billingCycle: "custom", autoRenew: true,
+  const plan = createSubscription({ name: "Personal plan", priceMinor: null, currency: "", billingCycle: "custom", autoRenew: true,
     renewDate: null, accountId: account.id, manualUsed: "", notes: "Private note" });
+  const charge = { ...cash, title: "Subscription charge", kind: "subscription", subscriptionId: plan.id };
+  expect((await write(editFinance, "/api/finance", guest, charge)).status).toBe(400);
+  expect((await write(editFinance, "/api/finance", owner, { ...charge, kind: "topup" })).status).toBe(400);
+  expect((await write(editFinance, "/api/finance", owner, charge)).status).toBe(200);
+  updateSubscription(plan.id, { name: "Renamed plan" });
+  const { subscriptionId: expectedLink, ...legacyEdit } = charge;
+  const beforeEdit = await (await finance(request("/api/finance", { cookie: owner }))).json();
+  const savedCharge = beforeEdit.cash.find((entry: { title: string }) => entry.title === charge.title);
+  expect(savedCharge.subscriptionId).toBe(expectedLink);
+  expect((await write(editFinance, "/api/finance", owner, { ...legacyEdit, id: savedCharge.id, amountMinor: 1650 })).status).toBe(200);
+  const afterEdit = await (await finance(request("/api/finance", { cookie: owner }))).json();
+  expect(afterEdit.cash).toContainEqual(expect.objectContaining({ id: savedCharge.id, subscriptionId: expectedLink, amountMinor: 1650 }));
   const ledger = "/api/finance?month=2026-10&include=subscriptions";
   expect((await finance(request(ledger))).status).toBe(401);
   expect(await (await finance(request(ledger, { cookie: owner }))).json()).toMatchObject({ month: "2026-10", cash: [], currencies: [], catalog: {
-    accounts: [{ id: account.id, name: "Owner API", adapter: "sub2api" }], subscriptions: [{ name: "Personal plan", priceMinor: null }],
+    accounts: [{ id: account.id, name: "Owner API", adapter: "sub2api" }], subscriptions: [{ name: "Renamed plan", priceMinor: null }],
   } });
   expect(await (await finance(request(ledger, { cookie: guest }))).json()).toMatchObject({ catalog: { accounts: [], subscriptions: [] } });
 
