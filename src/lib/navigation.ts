@@ -4,6 +4,11 @@ export interface WorkspaceView {
   adminOnly?: boolean;
 }
 
+export const PROJECT_GITHUB_REPO = "glong888/ai-workbench";
+export const PROJECT_GITHUB_URL = `https://github.com/${PROJECT_GITHUB_REPO}`;
+export const PROJECT_GITHUB_ISSUES_URL = `${PROJECT_GITHUB_URL}/issues`;
+export const PROJECT_GITHUB_PULLS_URL = `${PROJECT_GITHUB_URL}/pulls`;
+
 export const workspaces = {
   home: { label: "总览", href: "/", views: [] as readonly WorkspaceView[] },
   ai: {

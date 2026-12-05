@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { CheckCircle2, MessageSquarePlus, Send } from "lucide-react";
+import { CheckCircle2, ExternalLink, GitPullRequest, MessageSquarePlus, Send } from "lucide-react";
 import { apiRequest } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
+import { PROJECT_GITHUB_REPO, PROJECT_GITHUB_URL } from "@/lib/navigation";
 import {
   describeFeedbackPage,
   FEEDBACK_CATEGORIES,
@@ -90,11 +91,23 @@ export function FeedbackModal({ pathname, onClose }: { pathname: string; onClose
   return (
     <Modal title="意见反馈与体验建议" onClose={() => { if (!submitting) onClose(); }}>
       <div className="form" style={{ gap: 16 }}>
-        <div className={styles.metaRow}>
+        <div className={styles.metaRow} style={{ justifyContent: "space-between", alignItems: "center" }}>
           <span className="tag cyan">
             <MessageSquarePlus size={13} aria-hidden="true" />
             当前页面：{pageLabel ? `${pageLabel} (${pathname})` : pathname || "/"}
           </span>
+          <a
+            href={PROJECT_GITHUB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shell-footer-repo"
+            style={{ fontSize: 12.5, padding: "4px 10px" }}
+            title="前往 GitHub 仓库直接参与源码维护、提 Issue 或 PR"
+          >
+            <GitPullRequest size={13} aria-hidden="true" />
+            <span>直接改代码 / 提 PR · {PROJECT_GITHUB_REPO}</span>
+            <ExternalLink size={12} aria-hidden="true" />
+          </a>
         </div>
 
         <form onSubmit={handleSubmit} style={{ display: "grid", gap: 14 }}>

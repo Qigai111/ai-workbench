@@ -860,15 +860,26 @@ function SharedQuotaPageInner() {
             </div>
             {createMode === "shared" && (
               <div className="field">
-                <label>选择共同使用的工作台成员（创建后仍可随时增删）</label>
+                <div className={styles.memberPickerHead}>
+                  <span className={styles.memberPickerLabel} id="pool-members-label">
+                    选择共同使用的工作台成员（创建后仍可随时增删）
+                  </span>
+                  {newPoolMembers.length > 0 && (
+                    <span className={styles.memberPickerCount}>已选 {newPoolMembers.length} 人</span>
+                  )}
+                </div>
                 {otherWorkspaceUsers.length === 0 ? (
                   <p className="secondary-text">当前工作台只有你一位用户。后续站长在「管理后台」开通成员账号后，点「管理成员」加入即可。</p>
                 ) : (
-                  <div className={styles.memberPicker}>
+                  <div className={styles.memberPicker} role="group" aria-labelledby="pool-members-label">
                     {otherWorkspaceUsers.map((user) => {
                       const checked = newPoolMembers.includes(user.id);
                       return (
-                        <label className="check-label" key={user.id}>
+                        <label
+                          className={`${styles.memberOption} ${checked ? styles.memberOptionChecked : ""}`}
+                          key={user.id}
+                          title={user.label}
+                        >
                           <input
                             type="checkbox"
                             checked={checked}
@@ -878,7 +889,7 @@ function SharedQuotaPageInner() {
                               );
                             }}
                           />
-                          {user.label}
+                          <span className={styles.memberOptionName}>{user.label}</span>
                         </label>
                       );
                     })}
