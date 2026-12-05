@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Download, Plus, RefreshCw, SlidersHorizontal, User, Users } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { formatQuotaTime } from "@/components/CodexQuota";
+import { formatResetCountdown } from "@/lib/time";
 import { Modal } from "@/components/Modal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import {
@@ -59,19 +60,6 @@ function fmtCny(usd: number, rate: number) {
   return cny >= 100 ? `¥${cny.toFixed(0)}` : `¥${cny.toFixed(1)}`;
 }
 
-function fmtCountdown(resetAt: string | null, nowMs: number) {
-  if (!resetAt) return "重置时间未知";
-  const diffSec = Math.round((Date.parse(resetAt) - nowMs) / 1000);
-  if (!Number.isFinite(diffSec)) return "重置时间未知";
-  if (diffSec <= 0) return "已到重置时间";
-  const days = Math.floor(diffSec / 86400);
-  const hours = Math.floor((diffSec % 86400) / 3600);
-  const mins = Math.floor((diffSec % 3600) / 60);
-  if (days > 0) return `${days} 天 ${hours} 小时后重置`;
-  if (hours > 0) return `${hours} 小时 ${mins} 分钟后重置`;
-  return `${Math.max(1, mins)} 分钟后重置`;
-}
-
 function fmtRelativeSync(iso: string | null, nowMs: number) {
   if (!iso) return "尚未上报";
   const diffSec = Math.max(0, Math.round((nowMs - Date.parse(iso)) / 1000));
@@ -118,7 +106,7 @@ function CycleCard({
               ? isSolo
                 ? "按最近滚动窗口统计 · 尚未收到本轮剩余百分比"
                 : "按最近滚动窗口统计 · 尚未收到本轮总池剩余额度"
-              : `${fmtCountdown(cycle.resetAt, nowMs)}（${cycle.resetAt ? formatQuotaTime(cycle.resetAt) : "未知"}）`}
+              : `${formatResetCountdown(cycle.resetAt, nowMs)}（${cycle.resetAt ? formatQuotaTime(cycle.resetAt) : "未知"}）`}
           </p>
         </div>
         <div className={styles.pillRow}>

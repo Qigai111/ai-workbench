@@ -644,6 +644,7 @@ export function readHomeSharedQuotas(userId: number, nowMs = Date.now()): HomeSh
         remainingPercent: cycle.remainingPercent,
         usedPercent: cycle.usedPercent,
         resetAt: cycle.resetAt,
+        sampledAt: cycle.sampledAt,
         mySharePercent: mine?.sharePercent ?? null,
         myAttributedQuotaPercent: mine?.attributedQuotaPercent ?? null,
         myCostUsd: mine?.costUsd ?? 0,

@@ -29,6 +29,7 @@ export default function HomePage() {
   const { data, error, refresh } = useApi<Overview>("/api/overview", { today: "", timezone: "Asia/Shanghai", accounts: [], subscriptions: [], bill: null, usage: null, personalCodex: null, sharedQuotas: [] });
   const [message, setMessage] = useState("");
   const { refreshAccount, refreshing } = useAccountRefresh(refresh, setMessage);
+  const now = new Date().getTime();
   const dueSoon = data.subscriptions.filter((item) => { const days = daysUntil(item.renewDate, data.bill?.today ?? data.today); return days !== null && days <= 14 && days >= 0; });
   const dateText = useMemo(() => data.today ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "full", timeZone: data.timezone }).format(new Date(`${data.today}T12:00:00Z`)) : "正在读取日期", [data.today, data.timezone]);
   const billing = data.bill && <FinanceSummary bill={data.bill} subscriptions={data.subscriptions} home>
@@ -42,10 +43,10 @@ export default function HomePage() {
     <div className="resource-grid">
       {data.personalCodex && <article className="resource-card" aria-label="个人 Codex 额度">
         <div className="section-heading"><h3>个人 Codex 额度</h3><Link className="text-link" href="/ai/codex-connector">{data.personalCodex.report ? "同步设置" : "配置 Windows 同步"} <ArrowUpRight size={14} /></Link></div>
-        {data.personalCodex.report ? <CodexQuota report={data.personalCodex.report} now={new Date().getTime()} /> : <p className="resource-sub">等待电脑首次上传额度</p>}
+        {data.personalCodex.report ? <CodexQuota report={data.personalCodex.report} now={now} showWeeklyReset /> : <p className="resource-sub">等待电脑首次上传额度</p>}
       </article>}
-      {(data.sharedQuotas ?? []).map((pool) => <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} />)}
-      {data.accounts.map((account) => <ResourceCard key={account.id} account={account} balanceOnly onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} />)}
+      {(data.sharedQuotas ?? []).map((pool) => <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} weeklyResetNow={now} />)}
+      {data.accounts.map((account) => <ResourceCard key={account.id} account={account} balanceOnly onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} weeklyResetNow={now} />)}
       {!data.personalCodex && !(data.sharedQuotas?.length) && !data.accounts.length && (
         <div className={discoverStyles.leadBar} style={{ gridColumn: "1 / -1" }}>
           <div className={discoverStyles.leadCopy}>

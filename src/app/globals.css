@@ -282,6 +282,7 @@ h3 { font-size: 16.5px; line-height: 1.4; font-weight: 600; }
 .plan-bar-fill.warning { background: var(--amber); }
 .plan-bar-fill.critical { background: var(--red); }
 .plan-row-foot { font-size: 13.5px; color: var(--muted); }
+.weekly-quota-reset { display: grid; justify-items: start; gap: 4px; color: var(--muted); font-size: 13.5px; font-weight: 400; }
 .trend-wrap { margin-bottom: 12px; }
 .trend-heading { color: var(--muted); font-size: 14px; margin-bottom: 8px; }
 .usage-trend { height: 104px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: end; gap: 8px; }

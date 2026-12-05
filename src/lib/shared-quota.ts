@@ -289,6 +289,7 @@ export interface HomeSharedQuotaSummary {
     remainingPercent: number;
     usedPercent: number;
     resetAt: string;
+    sampledAt: string | null;
     mySharePercent: number | null;
     myAttributedQuotaPercent: number | null;
     myCostUsd: number;
@@ -298,6 +299,7 @@ export interface HomeSharedQuotaSummary {
     remainingPercent: number;
     usedPercent: number;
     resetAt: string;
+    sampledAt: string | null;
     mySharePercent: number | null;
     myAttributedQuotaPercent: number | null;
     myCostUsd: number;

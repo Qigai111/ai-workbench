@@ -37,3 +37,16 @@ export function localDayStartUnix(date: string, timezone = process.env.AIW_TIMEZ
 export function formatDate(date: string, options: Intl.DateTimeFormatOptions = {}): string {
   return new Intl.DateTimeFormat("zh-CN", { ...options, timeZone: process.env.AIW_TIMEZONE || "Asia/Shanghai" }).format(new Date(`${date}T12:00:00Z`));
 }
+
+export function formatResetCountdown(resetAt: string | null, now: number): string {
+  const remainingMs = resetAt ? Date.parse(resetAt) - now : NaN;
+  if (!Number.isFinite(remainingMs)) return "重置时间未知";
+  if (remainingMs <= 0) return "已到重置时间";
+  const minutes = Math.floor(remainingMs / 60_000);
+  if (minutes === 0) return "不到 1 分钟后重置";
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  if (days > 0) return `${days} 天 ${hours} 小时后重置`;
+  if (hours > 0) return `${hours} 小时 ${minutes % 60} 分钟后重置`;
+  return `${minutes} 分钟后重置`;
+}

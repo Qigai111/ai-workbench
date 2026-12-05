@@ -2,6 +2,7 @@ import { ChevronDown, LoaderCircle, RefreshCw } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Account, AdapterName, CodexSnapshot, GlmCodingSnapshot } from "@/lib/types";
 import { Sub2ApiUsage } from "@/components/Sub2ApiUsage";
+import { WeeklyQuotaReset } from "@/components/WeeklyQuotaReset";
 
 const adapterLabels: Record<AdapterName, string> = { sub2api: "Sub2API", glmcoding: "GLM Coding Plan", opencodego: "OpenCode Go", newapi: "New API", oneapi: "One API", manual: "手动", codex: "ChatGPT · Codex" };
 
@@ -21,7 +22,11 @@ function formatReset(iso: string | null): string {
     : `重置 ${date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" })}`;
 }
 
-function PlanBar({ label, remaining, resetAt, valueLabel, detailedReset = false }: { label: string; remaining: number | null; resetAt: string | null; valueLabel?: string; detailedReset?: boolean }) {
+type WeeklyReset = { now: number; sampledAt: string | null };
+
+function PlanBar({ label, remaining, resetAt, valueLabel, detailedReset = false, weeklyReset }: {
+  label: string; remaining: number | null; resetAt: string | null; valueLabel?: string; detailedReset?: boolean; weeklyReset?: WeeklyReset;
+}) {
   const tone = remaining == null ? "" : remaining <= 10 ? " critical" : remaining <= 30 ? " warning" : "";
   const resetLabel = resetAt && detailedReset
     ? `重置 ${new Date(resetAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
@@ -29,7 +34,8 @@ function PlanBar({ label, remaining, resetAt, valueLabel, detailedReset = false 
   return <div className="plan-row">
     <div className="plan-row-head"><span className="plan-label">{label}</span><strong className={`plan-percent${tone}`}>{valueLabel ?? (remaining == null ? "未知" : `剩 ${remaining.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}%`)}</strong></div>
     {remaining !== null && <div className="plan-bar" aria-hidden="true"><div className={`plan-bar-fill${tone}`} style={{ width: `${Math.min(100, remaining)}%` }} /></div>}
-    {resetAt && <time className="plan-row-foot" dateTime={resetAt}>{resetLabel}</time>}
+    {weeklyReset ? <WeeklyQuotaReset resetAt={resetAt} remaining={remaining} {...weeklyReset} />
+      : resetAt && <time className="plan-row-foot" dateTime={resetAt}>{resetLabel}</time>}
   </div>;
 }
 
@@ -37,13 +43,13 @@ function remainingPercent(used: number | null | undefined) {
   return used == null ? null : Math.max(0, 100 - used);
 }
 
-function GlmWindows({ snapshot }: { snapshot: GlmCodingSnapshot | null | undefined }) {
+function GlmWindows({ snapshot, weeklyReset }: { snapshot: GlmCodingSnapshot | null | undefined; weeklyReset?: WeeklyReset }) {
   const { fiveHour, weekly, mcp } = snapshot ?? {};
   const remaining = mcp?.remaining != null && mcp.total != null && mcp.total > 0 ? mcp.remaining / mcp.total * 100 : remainingPercent(mcp?.usedPercent);
   const mcpLabel = mcp?.remaining == null ? undefined : `剩 ${mcp.remaining.toLocaleString("zh-CN")}${mcp.total == null ? "" : ` / ${mcp.total.toLocaleString("zh-CN")}`} 次`;
   return <div className="resource-windows">
     <PlanBar detailedReset label="5 小时额度" remaining={remainingPercent(fiveHour?.usedPercent)} resetAt={fiveHour?.resetAt ?? null} valueLabel={snapshot && !fiveHour ? "未返回" : undefined} />
-    <PlanBar detailedReset label="周额度" remaining={remainingPercent(weekly?.usedPercent)} resetAt={weekly?.resetAt ?? null} valueLabel={snapshot && !weekly ? "未返回" : undefined} />
+    <PlanBar detailedReset label="周额度" remaining={remainingPercent(weekly?.usedPercent)} resetAt={weekly?.resetAt ?? null} valueLabel={snapshot && !weekly ? "未返回" : undefined} weeklyReset={weeklyReset} />
     <PlanBar detailedReset label="MCP 额度" remaining={remaining} resetAt={mcp?.resetAt ?? null} valueLabel={mcpLabel ?? (snapshot && !mcp ? "未返回" : undefined)} />
   </div>;
 }
@@ -56,22 +62,26 @@ function codexWindowLabel(minutes: number | null, fallback: string) {
   return `${minutes} 分钟额度`;
 }
 
-function CodexWindows({ snapshot }: { snapshot: CodexSnapshot | null | undefined }) {
+function CodexWindows({ snapshot, weeklyReset }: { snapshot: CodexSnapshot | null | undefined; weeklyReset?: WeeklyReset }) {
   const credits = snapshot?.credits;
   const balance = credits?.unlimited ? "不限额" : credits?.balance != null ? `${credits.balance} 积分` : "未知";
   return <>
     {(snapshot?.limits ?? []).map(({ id, name, primary, secondary }) => <div key={id} className="codex-quota-group">
       {id !== "codex" && <div className="resource-sub">{name ?? id}</div>}
       <div className="resource-windows">
-        {primary && <PlanBar detailedReset label={codexWindowLabel(primary.durationMinutes, "主要额度窗口")} remaining={remainingPercent(primary.usedPercent)} resetAt={primary.resetAt} />}
-        {secondary && <PlanBar detailedReset label={codexWindowLabel(secondary.durationMinutes, "次要额度窗口")} remaining={remainingPercent(secondary.usedPercent)} resetAt={secondary.resetAt} />}
+        {[primary, secondary].map((window, index) => window && <PlanBar key={index} detailedReset
+          label={codexWindowLabel(window.durationMinutes, index === 0 ? "主要额度窗口" : "次要额度窗口")}
+          remaining={remainingPercent(window.usedPercent)} resetAt={window.resetAt}
+          weeklyReset={window.durationMinutes === 10_080 ? weeklyReset : undefined} />)}
       </div>
     </div>)}
     <dl className="resource-metrics"><div><dt>ChatGPT 用量积分余额</dt><dd>{balance}</dd></div></dl>
   </>;
 }
 
-export function ResourceCard({ account, onRefresh, refreshing = false, balanceOnly = false, children }: { account: Account; onRefresh: (account: Account) => void; refreshing?: boolean; balanceOnly?: boolean; children?: ReactNode }) {
+export function ResourceCard({ account, onRefresh, refreshing = false, balanceOnly = false, weeklyResetNow, children }: {
+  account: Account; onRefresh: (account: Account) => void; refreshing?: boolean; balanceOnly?: boolean; weeklyResetNow?: number; children?: ReactNode;
+}) {
   const [detailsLoaded, setDetailsLoaded] = useState(false);
   const usage = account.usage;
   const isSub2Api = account.adapter === "sub2api";
@@ -87,16 +97,17 @@ export function ResourceCard({ account, onRefresh, refreshing = false, balanceOn
   const status = syncStatus === "error" ? "error" : syncStatus === "stale" || syncStatus === "partial" ? "stale" : "";
   const statusLabel = status === "error" ? "同步失败" : status === "stale" ? "数据不完整" : usage?.source === "manual" ? "手动录入" : usage?.source === "estimate" ? "估算" : syncStatus ? "更新于" : "等待同步";
   const sampledAt = hasSnapshot ? snapshotUsage?.sampledAt : usage?.updatedAt;
+  const weeklyReset = weeklyResetNow === undefined ? undefined : { now: weeklyResetNow, sampledAt: status === "error" || syncStatus === "stale" ? null : sampledAt ?? null };
   const tier = isCodex ? codex?.snapshot?.tier : isGlm ? glm?.snapshot?.tier : usage?.planTier;
   return <article id={`account-${account.id}`} className={`resource-card${balanceOnly && isSub2Api ? " resource-wallet-compact" : ""}`} aria-label={account.name}>
     <div className="resource-top">
       <div><h3 className="resource-name">{account.name}</h3><div className="resource-sub">{adapterLabels[account.adapter]}{tier ? ` · ${tier}` : ""}</div></div>
       {account.adapter !== "manual" && <button type="button" className="icon-button" onClick={() => onRefresh(account)} title={refreshing ? "正在刷新" : "刷新用量"} aria-label={`刷新 ${account.name} 用量`} disabled={refreshing} aria-busy={refreshing}>{refreshing ? <LoaderCircle size={15} className="sync-spinner" /> : <RefreshCw size={15} />}</button>}
     </div>
-    {isSub2Api ? <Sub2ApiUsage usage={sub2apiUsage} balanceOnly={balanceOnly} /> : isGlm ? <GlmWindows snapshot={glm?.snapshot} /> : isCodex ? <CodexWindows snapshot={codex?.snapshot} /> : isPlanWindow ? (
+    {isSub2Api ? <Sub2ApiUsage usage={sub2apiUsage} balanceOnly={balanceOnly} /> : isGlm ? <GlmWindows snapshot={glm?.snapshot} weeklyReset={weeklyReset} /> : isCodex ? <CodexWindows snapshot={codex?.snapshot} weeklyReset={weeklyReset} /> : isPlanWindow ? (
       <div className="resource-windows">
         <PlanBar label="5 小时窗口" remaining={remainingPercent(usage?.rollingPercent)} resetAt={usage?.rollingResetAt ?? null} />
-        <PlanBar label="本周额度" remaining={remainingPercent(usage?.weeklyPercent)} resetAt={usage?.weeklyResetAt ?? null} />
+        <PlanBar label="本周额度" remaining={remainingPercent(usage?.weeklyPercent)} resetAt={usage?.weeklyResetAt ?? null} weeklyReset={weeklyReset} />
         <PlanBar label="本月额度" remaining={usage?.planRemainingQuota ?? null} resetAt={usage?.planResetAt ?? null} />
       </div>
     ) : (

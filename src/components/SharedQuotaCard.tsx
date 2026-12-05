@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { formatQuotaTime } from "@/components/CodexQuota";
+import { WeeklyQuotaReset } from "@/components/WeeklyQuotaReset";
 import { modelPoolLabels, type HomeSharedQuotaSummary } from "@/lib/shared-quota";
 
 function fmtUsd(value: number) {
@@ -24,11 +25,13 @@ function QuotaWindowBar({
   window,
   cnyRate,
   isSolo,
+  weeklyResetNow,
 }: {
   label: string;
   window: NonNullable<HomeSharedQuotaSummary["active5h"]>;
   cnyRate: number;
   isSolo: boolean;
+  weeklyResetNow?: number;
 }) {
   const tone = window.remainingPercent <= 15 ? " critical" : window.remainingPercent <= 35 ? " warning" : "";
   const costPair = `${fmtUsd(window.myCostUsd)} (${fmtCny(window.myCostUsd, cnyRate)})`;
@@ -47,12 +50,13 @@ function QuotaWindowBar({
         <div className={`plan-bar-fill${tone}`} style={{ width: `${Math.min(100, Math.max(0, window.remainingPercent))}%` }} />
       </div>
       <div className="plan-row-foot">{footText}</div>
-      <time className="plan-row-foot" dateTime={window.resetAt}>{formatResetShort(window.resetAt)}</time>
+      {weeklyResetNow === undefined ? <time className="plan-row-foot" dateTime={window.resetAt}>{formatResetShort(window.resetAt)}</time>
+        : <WeeklyQuotaReset resetAt={window.resetAt} remaining={window.remainingPercent} sampledAt={window.sampledAt ?? null} now={weeklyResetNow} />}
     </div>
   );
 }
 
-export function SharedQuotaCard({ pool }: { pool: HomeSharedQuotaSummary }) {
+export function SharedQuotaCard({ pool, weeklyResetNow }: { pool: HomeSharedQuotaSummary; weeklyResetNow?: number }) {
   const isSolo = pool.memberCount <= 1;
   const incomplete = !isSolo && Boolean((pool.active5h && !pool.active5h.isComplete) || (pool.activeWeekly && !pool.activeWeekly.isComplete));
   return (
@@ -69,7 +73,7 @@ export function SharedQuotaCard({ pool }: { pool: HomeSharedQuotaSummary }) {
       {pool.active5h || pool.activeWeekly ? (
         <div className="resource-windows">
           {pool.active5h && <QuotaWindowBar label="5 小时额度" window={pool.active5h} cnyRate={pool.cnyRate} isSolo={isSolo} />}
-          {pool.activeWeekly && <QuotaWindowBar label="周额度" window={pool.activeWeekly} cnyRate={pool.cnyRate} isSolo={isSolo} />}
+          {pool.activeWeekly && <QuotaWindowBar label="周额度" window={pool.activeWeekly} cnyRate={pool.cnyRate} isSolo={isSolo} weeklyResetNow={weeklyResetNow} />}
         </div>
       ) : (
         <p className="resource-sub">
