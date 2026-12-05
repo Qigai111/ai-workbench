@@ -10,7 +10,7 @@ export const releaseNotes: readonly ReleaseNote[] = [
   {
     id: 6,
     version: "0.1.5",
-    publishedAt: "2026-12-05T20:40:00+08:00",
+    publishedAt: "2026-12-05T20:36:48+08:00",
     title: "头像上传上限提高到 10 MB",
     changes: [
       { title: "支持上传更大的头像", description: "个人设置可上传最大 10 MB 的 PNG、JPEG、GIF 或 WebP 图片。较大的图片会自动缩小后保存。" },
@@ -19,7 +19,7 @@ export const releaseNotes: readonly ReleaseNote[] = [
   {
     id: 5,
     version: "0.1.4",
-    publishedAt: "2026-12-05T20:27:00+08:00",
+    publishedAt: "2026-12-05T20:25:13+08:00",
     title: "团队领奖台深色模式可读性修复",
     changes: [
       { title: "前三名姓名和用量更清楚", description: "领奖台的底色与文字随系统配色切换，长代号会换行显示。" },
@@ -28,7 +28,7 @@ export const releaseNotes: readonly ReleaseNote[] = [
   {
     id: 4,
     version: "0.1.3",
-    publishedAt: "2026-12-05T20:03:00+08:00",
+    publishedAt: "2026-12-05T20:02:50+08:00",
     title: "冠军通知支持 QQ 邮箱发信",
     changes: [
       { title: "冠军邮件支持 QQ 发件", description: "站点启用 QQ 邮箱发信后，冠军通知会发送到成员在个人设置里填写的收件邮箱。" },
@@ -37,7 +37,7 @@ export const releaseNotes: readonly ReleaseNote[] = [
   {
     id: 3,
     version: "0.1.2",
-    publishedAt: "2026-12-05T19:52:00+08:00",
+    publishedAt: "2026-12-05T19:50:24+08:00",
     title: "个人头像与收件邮箱",
     changes: [
       { title: "自定义团队头像", description: "在「个人设置 → 团队资料」上传或恢复默认头像，团队排行会显示你的头像。" },
@@ -47,7 +47,7 @@ export const releaseNotes: readonly ReleaseNote[] = [
   {
     id: 2,
     version: "0.1.1",
-    publishedAt: "2026-12-05T19:40:00+08:00",
+    publishedAt: "2026-12-05T19:39:48+08:00",
     title: "账单操作反馈与工作台界面更新",
     changes: [
       { title: "付款和预算操作有即时反馈", description: "登记或删除付款、保存或清除预算后，账单页会显示操作结果。" },
