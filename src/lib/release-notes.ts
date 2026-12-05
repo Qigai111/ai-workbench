@@ -10,7 +10,7 @@ export const releaseNotes: readonly ReleaseNote[] = [
   {
     id: 2,
     version: "0.1.1",
-    publishedAt: "2026-12-05T19:45:00+08:00",
+    publishedAt: "2026-12-05T19:40:00+08:00",
     title: "账单操作反馈与工作台界面更新",
     changes: [
       { title: "付款和预算操作有即时反馈", description: "登记或删除付款、保存或清除预算后，账单页会显示操作结果。" },
