@@ -12,7 +12,7 @@ import { PasswordStrengthIndicator } from "@/components/PasswordStrengthIndicato
 import { useToast } from "@/components/ToastProvider";
 import { parseError } from "@/lib/error-handler";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
-import { AVATAR_MAX_BYTES } from "@/lib/avatar";
+import { AVATAR_MAX_BYTES, AVATAR_MAX_MB } from "@/lib/avatar";
 
 interface Profile {
   userId: number;
@@ -60,7 +60,7 @@ function ProfileAvatar({ profile, refresh }: { profile: Profile; refresh: () => 
           if (!file) return;
           setPreview(undefined);
           if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type) || file.size > AVATAR_MAX_BYTES) {
-            setError("请选择 200 KB 以内的 PNG、JPEG、GIF 或 WebP 图片");
+            setError(`请选择 ${AVATAR_MAX_MB} MB 以内的 PNG、JPEG、GIF 或 WebP 图片`);
             return;
           }
           setError("");
@@ -71,7 +71,7 @@ function ProfileAvatar({ profile, refresh }: { profile: Profile; refresh: () => 
           reader.onloadend = () => setSaving(false);
           reader.readAsDataURL(file);
         }} />
-        <span className="profile-hint" id="profile-avatar-hint">团队成员可以看到。支持 PNG、JPEG、GIF、WebP，最大 200 KB。</span>
+        <span className="profile-hint" id="profile-avatar-hint">团队成员可以看到。支持 PNG、JPEG、GIF、WebP，最大 {AVATAR_MAX_MB} MB。</span>
       </div>
     </div>
     {error && <div className="notice" role="alert">{error}</div>}

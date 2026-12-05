@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import sharp from "sharp";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST as signIn } from "@/app/api/auth/login/route";
 import { POST as signOut } from "@/app/api/auth/logout/route";
@@ -33,6 +34,7 @@ import { GET as getReleases, POST as readRelease } from "@/app/api/releases/rout
 import { freshnessMs, quotaIsStale, reportPath, type QuotaReport } from "@/lib/codex-connector";
 import { latestReleaseId, releaseNotes } from "@/lib/release-notes";
 import { acknowledgeRelease } from "@/db/release-reads";
+import { AVATAR_MAX_BYTES } from "@/lib/avatar";
 
 const origin = "http://127.0.0.1:3100";
 const password = "fixture-only-password";
@@ -446,6 +448,37 @@ it("lets members manage their own avatar and notification email without exposing
   expect((await patch(owner, { notificationEmail: " " })).status).toBe(200);
   expect(getNotificationEmail(1)).toBeNull();
   expect(await (await profile(request("/api/profile", { cookie: owner }))).json()).toMatchObject({ profile: { username: "owner", teamAlias: "星河", avatarData: null, notificationEmail: "" } });
+}, 15_000);
+
+it("accepts a 10 MB avatar, stores a thumbnail, and rejects an oversized replacement", async () => {
+  await setLogin("owner", password);
+  const cookie = await cookieFor("owner");
+  const jpeg = await sharp({ create: { width: 640, height: 512, channels: 3, background: "#387389" } }).jpeg().toBuffer();
+  // JPEG application segments let the fixture reach the exact byte limit without a large pixel buffer.
+  const segments: Buffer[] = [];
+  for (let remaining = AVATAR_MAX_BYTES - jpeg.length; remaining > 0;) {
+    const length = Math.min(remaining, 65_500);
+    const segment = Buffer.alloc(length);
+    segment.writeUInt16BE(0xffef, 0);
+    segment.writeUInt16BE(length - 2, 2);
+    segments.push(segment);
+    remaining -= length;
+  }
+  const image = Buffer.concat([jpeg.subarray(0, 2), ...segments, jpeg.subarray(2)]);
+  const upload = (bytes: Buffer) => editAvatar(request("/api/me/avatar", { method: "POST", cookie,
+    body: { avatarData: `data:image/jpeg;base64,${bytes.toString("base64")}` } }));
+  const getAvatar = async () => (await (await profile(request("/api/profile", { cookie }))).json()).profile.avatarData as string;
+
+  expect(image.length).toBe(AVATAR_MAX_BYTES);
+  expect((await upload(image)).status).toBe(200);
+  const thumbnail = await getAvatar();
+  expect(thumbnail).toMatch(/^data:image\/webp;base64,/);
+  expect(await sharp(Buffer.from(thumbnail.split(",")[1], "base64")).metadata()).toMatchObject({ width: 256, height: 205 });
+
+  const oversized = await upload(Buffer.concat([image, Buffer.alloc(1)]));
+  expect(oversized.status).toBe(413);
+  expect(await oversized.json()).toEqual({ error: "头像大小不能超过 10 MB" });
+  expect(await getAvatar()).toBe(thumbnail);
 }, 15_000);
 
 it("limits repeated login failures before performing another password check", async () => {
