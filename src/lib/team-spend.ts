@@ -25,6 +25,13 @@ interface TeamSpend {
   isPartial: boolean;
 }
 
+export interface TeamGeminiSummary {
+  requests: number;
+  tokens: number;
+  costUsd: number;
+  activeDays: number;
+}
+
 export interface TeamUsageSummary {
   partialRequests: boolean;
   partialTokens: boolean;
@@ -34,6 +41,9 @@ export interface TeamUsageSummary {
   requestDays: number;
   tokens: number | null;
   tokenDays: number;
+  apiRequests?: number | null;
+  apiTokens?: number | null;
+  gemini?: TeamGeminiSummary | null;
   costs: TeamSpend[];
 }
 

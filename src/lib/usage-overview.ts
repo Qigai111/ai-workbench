@@ -27,34 +27,55 @@ function rankCosts(rows: { key: string; name: string; currency: string | null; a
   }));
 }
 
-export function summarizeUsage(today: string, accounts: OverviewAccount[]) {
+export type OverviewGeminiDay = AnalyticsDay & { equivalentCostUsd?: number };
+
+export function summarizeUsage(today: string, accounts: OverviewAccount[], geminiDays: OverviewGeminiDay[] = []) {
   const byDate = new Map<string, AnalyticsDay[]>();
   for (const account of accounts) for (const day of account.days) {
     const rows = byDate.get(day.date) ?? [];
     rows.push(day);
     byDate.set(day.date, rows);
   }
+  const geminiByDate = new Map<string, OverviewGeminiDay>();
+  for (const day of geminiDays) geminiByDate.set(day.date, day);
+
   const periods = (Object.keys(usagePeriods) as UsagePeriod[]).map((period) => {
     const { start, end } = usageRange(period, today, today);
     const dates = usageDates(start, end);
     const days = dates.flatMap((date) => byDate.get(date) ?? []);
+    const gemDays = dates.map((date) => geminiByDate.get(date)).filter((d): d is OverviewGeminiDay => Boolean(d));
+    const gemRequests = gemDays.reduce((sum, d) => sum + (d.requests ?? 0), 0);
+    const gemTokens = gemDays.reduce((sum, d) => sum + (d.tokens ?? 0), 0);
+    const gemCostUsd = Math.round(gemDays.reduce((sum, d) => sum + (d.equivalentCostUsd ?? 0), 0) * 10000) / 10000;
+    const gemini = gemDays.length > 0 && (gemRequests > 0 || gemTokens > 0)
+      ? { requests: gemRequests, tokens: gemTokens, costUsd: gemCostUsd }
+      : null;
+
     const accountCosts = accounts.flatMap(({ id, name, days: history }) => history
       .filter((day) => day.date >= start && day.date <= end)
       .map(({ currency, actualCost }) => ({ key: String(id), name, currency, actualCost })));
     const checkedDays = days.filter((day) => day.modelsCurrent);
-    const modelRows = checkedDays.flatMap((day) => day.models);
+    const modelRows = [...checkedDays.flatMap((day) => day.models), ...gemDays.flatMap((day) => day.models)];
     const modelCosts = checkedDays.flatMap((day) => day.models.filter(({ currency }) => currency === day.currency)
       .map(({ model, currency, actualCost }) => ({ key: model, name: model, currency, actualCost })));
     const chartDates = period === "day" ? usageDates(shiftUsageDate(today, -6), today) : dates;
     const trend = chartDates.map((date) => ({ date, costs: groupCosts(byDate.get(date) ?? []) }));
     const coverage = summarizeCoverage(accounts, start, end);
-    return { period, start, end, costs: groupCosts(days), requests: sumReported(days.map((day) => day.requests)).value,
-      tokens: sumReported(days.map((day) => day.tokens)).value, trend, accounts: rankCosts(accountCosts), models: rankCosts(modelCosts),
+    const apiRequests = sumReported(days.map((day) => day.requests)).value;
+    const apiTokens = sumReported(days.map((day) => day.tokens)).value;
+    const requests = apiRequests === null && !gemini ? null : (apiRequests ?? 0) + (gemini?.requests ?? 0);
+    const tokens = apiTokens === null && !gemini ? null : (apiTokens ?? 0) + (gemini?.tokens ?? 0);
+    return {
+      period, start, end, costs: groupCosts(days), requests, tokens, gemini,
+      trend, accounts: rankCosts(accountCosts), models: rankCosts(modelCosts),
       modelUsage: { requests: rankModelUsage(modelRows, "requests"), tokens: rankModelUsage(modelRows, "tokens") }, coverage,
     };
   });
   const previousMonth = previousCalendarMonth(today);
-  return { accountCount: accounts.length, periods,
+  return {
+    accountCount: accounts.length,
+    hasGemini: geminiDays.length > 0,
+    periods,
     previousMonth: { ...previousMonth, coverage: summarizeCoverage(accounts, previousMonth.start, previousMonth.end) },
   };
 }

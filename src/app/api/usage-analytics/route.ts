@@ -1,8 +1,10 @@
+import { readUserGeminiAnalyticsDays, readUserGeminiAnalyticsMeta } from "@/db/shared-quota";
 import { listAnalyticsAccounts, readAnalyticsDays } from "@/db/usage-analytics";
 import { withWorkspace } from "@/lib/auth";
 import { todayInTimezone } from "@/lib/time";
-import { ANALYTICS_TIMEZONE, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
+import { ANALYTICS_TIMEZONE, GEMINI_ANALYTICS_ACCOUNT_ID, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
 import { isCalendarDate } from "@/lib/validation";
+import { workspaceId } from "@/lib/workspace";
 
 export const GET = withWorkspace((request) => {
   const params = new URL(request.url).searchParams;
@@ -10,14 +12,34 @@ export const GET = withWorkspace((request) => {
   const date = params.get("date") ?? today;
   const period = params.get("period") ?? "month";
   const account = params.get("account");
-  if (!isCalendarDate(date) || date < "2000-01-01" || date > today || !Object.hasOwn(usagePeriods, period)
-    || (account !== null && (!/^\d+$/.test(account) || !Number.isSafeInteger(Number(account))))) {
+  const validAccountParam = account === null
+    || account === String(GEMINI_ANALYTICS_ACCOUNT_ID)
+    || (/^\d+$/.test(account) && Number.isSafeInteger(Number(account)));
+  if (!isCalendarDate(date) || date < "2000-01-01" || date > today || !Object.hasOwn(usagePeriods, period) || !validAccountParam) {
     return Response.json({ error: "账户或日期范围无效" }, { status: 400 });
   }
-  const accounts = listAnalyticsAccounts();
+  const userId = workspaceId();
+  const sub2apiAccounts = listAnalyticsAccounts();
+  const geminiMeta = readUserGeminiAnalyticsMeta(userId);
+  const accounts = geminiMeta.hasData
+    ? [
+        ...sub2apiAccounts,
+        {
+          id: GEMINI_ANALYTICS_ACCOUNT_ID,
+          name: "Gemini（Antigravity 同步）",
+          archived: false,
+          canRefresh: false,
+          firstDate: geminiMeta.firstDate,
+        },
+      ]
+    : sub2apiAccounts;
   const accountId = account === null ? accounts[0]?.id ?? null : Number(account);
   if (accountId !== null && !accounts.some(({ id }) => id === accountId)) return Response.json({ error: "找不到用量账户" }, { status: 404 });
   const { start, end } = usageRange(period as UsagePeriod, date, today);
-  const days = accountId === null ? [] : readAnalyticsDays(accountId, start, end);
+  const days = accountId === null
+    ? []
+    : accountId === GEMINI_ANALYTICS_ACCOUNT_ID
+      ? readUserGeminiAnalyticsDays(userId, start, end, { includeEquivalentUsd: true })
+      : readAnalyticsDays(accountId, start, end);
   return Response.json({ accounts, accountId, today, start, end, days }, { headers: { "Cache-Control": "no-store" } });
 });

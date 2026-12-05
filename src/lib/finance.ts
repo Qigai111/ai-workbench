@@ -4,17 +4,76 @@ import type { Account, Subscription } from "@/lib/types";
 export const cashKinds = { subscription: "订阅扣款", topup: "钱包充值", refund: "退款", other: "其他付款" } as const;
 export type CashKind = keyof typeof cashKinds;
 export const MAX_MINOR = 100_000_000;
+export const DEFAULT_USD_TO_CNY = 7.2;
 export const minorToCost = (amount: number) => amount * (SUB2API_MONEY_SCALE / 100);
 export function currencyCode(value: string | null | undefined) {
   const code = value?.trim().toUpperCase();
   return code && /^[A-Z]{3}$/.test(code) ? code : null;
 }
 
+export function toCnyRate(currency: string, usdToCny = DEFAULT_USD_TO_CNY): number | null {
+  switch (currency.trim().toUpperCase()) {
+    case "CNY": return 1;
+    case "USD": return usdToCny;
+    case "HKD": return Math.round((usdToCny / 7.8) * 1000) / 1000;
+    case "EUR": return Math.round((usdToCny * 1.08) * 1000) / 1000;
+    case "JPY": return Math.round((usdToCny / 150) * 10000) / 10000;
+    default: return null;
+  }
+}
+
 const money = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export function currencySymbol(currency: string): string {
+  switch (currency.trim().toUpperCase()) {
+    case "CNY": return "¥";
+    case "USD": return "$";
+    case "HKD": return "HK$";
+    case "EUR": return "€";
+    case "JPY": return "JP¥";
+    default: return currency ? `${currency} ` : "";
+  }
+}
+
+export function formatMoneyDisplay(amount: number | null, currency: string): string {
+  if (amount === null) return "未知";
+  const value = amount / SUB2API_MONEY_SCALE;
+  const sym = currencySymbol(currency);
+  if (value > 0 && value < 0.01) return `${sym}< 0.01`;
+  if (value < 0 && value > -0.01) return `${sym}> -0.01`;
+  return value < 0 ? `-${sym}${money.format(Math.abs(value))}` : `${sym}${money.format(value)}`;
+}
+
 export function billingMoney(amount: number | null, currency: string): string {
   if (amount === null) return "未知";
   const value = amount / SUB2API_MONEY_SCALE;
   return `${currency} ${value > 0 && value < 0.01 ? "< 0.01" : value < 0 && value > -0.01 ? "> -0.01" : money.format(value)}`;
+}
+
+export function estimateMonthlySubscriptionsCny(
+  subscriptions: Subscription[],
+  usdToCny = DEFAULT_USD_TO_CNY,
+): { totalCnyMinor: number; counted: number; hasForeign: boolean; unpriced: number } {
+  let totalCnyMinor = 0;
+  let counted = 0;
+  let hasForeign = false;
+  let unpriced = 0;
+  for (const sub of subscriptions) {
+    if (sub.archivedAt) continue;
+    if (sub.priceMinor === null || !sub.currency) {
+      unpriced++;
+      continue;
+    }
+    const rate = toCnyRate(sub.currency, usdToCny);
+    if (rate === null || (sub.billingCycle !== "monthly" && sub.billingCycle !== "yearly")) {
+      unpriced++;
+      continue;
+    }
+    if (sub.currency.toUpperCase() !== "CNY") hasForeign = true;
+    const monthlyMinor = sub.billingCycle === "yearly" ? sub.priceMinor / 12 : sub.priceMinor;
+    totalCnyMinor += Math.round(monthlyMinor * rate);
+    counted++;
+  }
+  return { totalCnyMinor, counted, hasForeign, unpriced };
 }
 
 export function parseMinor(value: string): number {
@@ -27,6 +86,7 @@ export function parseMinor(value: string): number {
 
 export interface CashEntry { id: number; paidOn: string; title: string; kind: CashKind; currency: string; amountMinor: number; }
 export interface Budget { currency: string; limitMinor: number; }
+export interface InheritedBudget extends Budget { fromMonth: string; }
 export interface CostRow { key: string; title: string; kind: "api" | "subscription"; currency: string | null; amount: number | null; gap: string; dates: string[]; untracked?: boolean; }
 export interface BillCurrency {
   currency: string; api: number | null; subscriptions: number | null; cost: number | null; cash: number | null;
@@ -35,6 +95,7 @@ export interface BillCurrency {
 }
 export interface MonthBill {
   month: string; today: string; start: string; end: string; rows: CostRow[]; currencies: BillCurrency[]; cash: CashEntry[];
+  inheritedBudgets?: InheritedBudget[];
 }
 
 export interface SubscriptionCatalog {

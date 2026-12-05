@@ -7,7 +7,7 @@ import { ClientPage, useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { ModelEfficiency } from "@/components/ModelEfficiency";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
-import { groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
+import { GEMINI_ANALYTICS_ACCOUNT_ID, groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
 import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
 
 interface UsageResponse {
@@ -81,20 +81,24 @@ export default function UsageAnalyticsPage() {
   const previous = data && stepUsagePeriod(period, data.start, -1);
   const next = data && stepUsagePeriod(period, data.start, 1);
   const navigate = (target: string) => { setDate(target === today ? "" : target); setSelection(null); };
+  const isGeminiSource = account?.id === GEMINI_ANALYTICS_ACCOUNT_ID;
+  const metricLabels = isGeminiSource ? { tokens: "Tokens", requests: "请求数", actualCost: "等效官方价" } : metrics;
   const syncing = account && refreshing.has(account.id);
 
   return <ClientPage>
     <WorkspaceHeader area="ai">
-      <button className="button" disabled={!account?.canRefresh || syncing} onClick={() => account && void refreshAccount(account)}>
-        <RefreshCw size={15} aria-hidden="true" className={syncing ? "sync-spinner" : undefined} />{syncing ? "同步中" : "刷新用量"}
-      </button>
+      {!isGeminiSource && (
+        <button className="button" disabled={!account?.canRefresh || syncing} onClick={() => account && void refreshAccount(account)}>
+          <RefreshCw size={15} aria-hidden="true" className={syncing ? "sync-spinner" : undefined} />{syncing ? "同步中" : "刷新用量"}
+        </button>
+      )}
     </WorkspaceHeader>
     <div className="analytics-controls">
       <div className="analytics-control-group">
         <select className="analytics-input" aria-label="用量账户" value={account?.id ?? ""} disabled={!meta?.accounts.length} onChange={(event) => {
           window.history.pushState(null, "", `/ai/usage?account=${encodeURIComponent(event.target.value)}`); setSelection(null);
         }}>
-          {!meta?.accounts.length && <option value="">{meta ? "暂无 Sub2API 账户" : "读取账户…"}</option>}
+          {!meta?.accounts.length && <option value="">{meta ? "暂无 Sub2API 或 Gemini 同步数据" : "读取账户…"}</option>}
           {meta?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}{item.archived ? "（已归档）" : ""}</option>)}
         </select>
         <div className="filters" role="group" aria-label="统计周期">{entries(usagePeriods).map(([key, label]) => <button key={key} type="button" className={`filter${period === key ? " active" : ""}`} aria-pressed={period === key}
@@ -110,9 +114,12 @@ export default function UsageAnalyticsPage() {
     </div>
     {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button>{accountId && <button className="button small" onClick={() => { window.history.pushState(null, "", "/ai/usage"); setSelection(null); }}>返回默认账户</button>}</div>}
     {!data ? !error && <div className="empty" role="status">正在读取用量…</div> : <>
-      <div className="analytics-context"><span>{data.start}{data.end !== data.start && ` 至 ${data.end}`} · 北京时间</span><span>有记录：{data.days.length} / {dates.length} 天</span></div>
+      <div className="analytics-context">
+        <span>{data.start}{data.end !== data.start && ` 至 ${data.end}`} · 北京时间{isGeminiSource ? " · 来自你的 Gemini 共享/独享同步（等效官方价仅供参考，不计入 API 实扣）" : ""}</span>
+        <span>有记录：{data.days.length} / {dates.length} 天</span>
+      </div>
       <dl className="analytics-summary">
-        {entries(metrics).map(([key, label]) => {
+        {entries(metricLabels).map(([key, label]) => {
           const total = sumReported(data.days.map((day) => day[key]));
           return <div key={key}><dt>{label}</dt><dd>{key === "actualCost" ? (costs.length ? costs.map(([unit, value]) => <span className="analytics-cost" key={unit}>{costLabel(value, unit)}</span>) : "无数据") : countLabel(total.value)}</dd>
             <small>已报告 {total.reported} / {dates.length} 天</small></div>;
@@ -121,7 +128,7 @@ export default function UsageAnalyticsPage() {
       <div className="analytics-content">
         <section className="analytics-section" aria-labelledby="trend-heading">
           <div className="analytics-heading"><h2 id="trend-heading">每日趋势</h2><div className="analytics-control-group">
-            <div className="filters" role="group" aria-label="趋势指标">{entries(metrics).map(([key, label]) => <button key={key} className={`filter${metric === key ? " active" : ""}`} aria-pressed={metric === key} onClick={() => setMetric(key)}>{label}</button>)}</div>
+            <div className="filters" role="group" aria-label="趋势指标">{entries(metricLabels).map(([key, label]) => <button key={key} className={`filter${metric === key ? " active" : ""}`} aria-pressed={metric === key} onClick={() => setMetric(key)}>{label}</button>)}</div>
             {metric === "actualCost" && (costs.length > 1 ? <select className="analytics-input" aria-label="实扣币种" value={currency} onChange={(event) => setCurrencyChoice(event.target.value)}>{costs.map(([unit]) => <option key={unit}>{unit}</option>)}</select> : currency && <span className="secondary-text">{currency}</span>)}
           </div></div>
           <UsageTrend dates={dates} days={data.days} metric={metric} currency={currency} selected={selected} onSelect={(day) => setSelection(selected === day ? null : day)} />

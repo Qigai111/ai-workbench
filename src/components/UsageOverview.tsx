@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowUpRight, ChartColumnIncreasing, Layers3, WalletCards } from "lucide-react";
+import { DEFAULT_CNY_RATE } from "@/lib/shared-quota";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { usagePeriods, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
 import { coverageIssues, type UsageCoverage } from "@/lib/usage-coverage";
@@ -97,29 +98,45 @@ function CoverageDetails({ coverage }: { coverage: UsageCoverage }) {
   </details>;
 }
 
-function ModelRanking({ report }: { report: PeriodOverview }) {
-  const [metric, setMetric] = useState<UsageMetric>("actualCost");
+function formatGeminiCny(usd: number) {
+  const cny = usd * DEFAULT_CNY_RATE;
+  return cny >= 100 ? `¥${cny.toFixed(0)}` : `¥${cny.toFixed(1)}`;
+}
+
+function ModelRanking({ report, hasSub2Api }: { report: PeriodOverview; hasSub2Api: boolean }) {
+  const [metric, setMetric] = useState<UsageMetric>(hasSub2Api ? "actualCost" : "tokens");
   const [currencyChoice, setCurrencyChoice] = useState("");
-  const { coverage, models, modelUsage } = report;
+  const { coverage, models, modelUsage, gemini } = report;
+  const activeMetric = !hasSub2Api && metric === "actualCost" ? "tokens" : metric;
+  const availableKeys = hasSub2Api ? modelMetricKeys : (["tokens", "requests"] as UsageMetric[]);
   const currencies = models.map(({ currency }) => currency);
   const currency = currencies.includes(currencyChoice) ? currencyChoice : currencies[0];
-  const rows = (metric === "actualCost" ? models.find((group) => group.currency === currency)?.rows : modelUsage[metric]) ?? [];
+  const rows = (activeMetric === "actualCost" ? models.find((group) => group.currency === currency)?.rows : modelUsage[activeMetric]) ?? [];
   const title = `${usagePeriods[report.period]}模型排行`;
-  const reconciled = coverage.reconciled[metric];
+  const reconciled = coverage.reconciled[activeMetric];
   return <section className={styles.rankPanel} aria-label={title}>
     <div className={styles.sectionHead}><h2><Layers3 size={17} aria-hidden="true" />{title}</h2><span>前 3 名</span></div>
     <div className={styles.rankControls}>
-      <div className="filters" role="group" aria-label="模型排行指标">{modelMetricKeys.map((key) =>
-        <button key={key} type="button" className={`filter${metric === key ? " active" : ""}`} aria-pressed={metric === key} onClick={() => setMetric(key)}>{modelMetrics[key]}</button>)}</div>
-      {metric === "actualCost" && currencies.length > 1 && <select className="analytics-input" aria-label="模型实扣币种" value={currency} onChange={(event) => setCurrencyChoice(event.target.value)}>
+      <div className="filters" role="group" aria-label="模型排行指标">{availableKeys.map((key) =>
+        <button key={key} type="button" className={`filter${activeMetric === key ? " active" : ""}`} aria-pressed={activeMetric === key} onClick={() => setMetric(key)}>{modelMetrics[key]}</button>)}</div>
+      {activeMetric === "actualCost" && currencies.length > 1 && <select className="analytics-input" aria-label="模型实扣币种" value={currency} onChange={(event) => setCurrencyChoice(event.target.value)}>
         {currencies.map((unit) => <option key={unit}>{unit}</option>)}
       </select>}
     </div>
-    {rows.length ? <RankList rows={rows} label={`${title} · ${modelMetrics[metric]}`} currency={metric === "actualCost" ? currency : undefined} />
-      : <p className="empty">暂无已核对的模型{modelMetrics[metric]}</p>}
-    <p className={styles.caption}>日记录 {coverage.reported}/{coverage.tracked} · 模型明细已核对 {coverage.verified}/{coverage.reported} · {modelMetrics[metric]}与日汇总一致 {reconciled}/{coverage.tracked} 个账户日</p>
-    {reconciled < coverage.tracked && <p className={styles.caption}>排行仅汇总已核对明细中的已报告值，可能只覆盖部分用量或费用。</p>}
-    <CoverageDetails coverage={coverage} />
+    {rows.length ? <RankList rows={rows} label={`${title} · ${modelMetrics[activeMetric]}`} currency={activeMetric === "actualCost" ? currency : undefined} />
+      : <p className="empty">暂无已核对的模型{modelMetrics[activeMetric]}</p>}
+    {hasSub2Api ? (
+      <>
+        <p className={styles.caption}>
+          Sub2API 日记录 {coverage.reported}/{coverage.tracked} · 模型明细已核对 {coverage.verified}/{coverage.reported}
+          {gemini && activeMetric !== "actualCost" ? " · 已合并 Gemini 同步模型" : ""}
+        </p>
+        {reconciled < coverage.tracked && <p className={styles.caption}>排行仅汇总已核对明细中的已报告值，可能只覆盖部分用量或费用。</p>}
+        <CoverageDetails coverage={coverage} />
+      </>
+    ) : (
+      <p className={styles.caption}>数据来自你的 Antigravity / Gemini 本机同步记录（含共享与独享池，多设备自动累加）。</p>
+    )}
   </section>;
 }
 
@@ -150,30 +167,52 @@ function SpendLeaders({ report }: { report: PeriodOverview }) {
 export function UsageOverview({ usage, billing, resources }: { usage: UsageSummary; billing: ReactNode; resources: ReactNode }) {
   const [period, setPeriod] = useState<UsagePeriod>("month");
   const report = usage.periods.find((item) => item.period === period)!;
+  const hasSub2Api = usage.accountCount > 0;
+  const hasAnyUsage = hasSub2Api || usage.hasGemini;
+  const geminiCaption = report.gemini
+    ? `含 Gemini 同步 ${formatUsageCount(report.gemini.tokens)} Tokens（等效 ${formatGeminiCny(report.gemini.costUsd)}，套餐内不重复计实扣）`
+    : null;
   return <div className={styles.dashboard}>
     <div className={styles.primary}>
-      {usage.accountCount ? <div className={styles.activity}>
+      {hasAnyUsage ? <div className={styles.activity}>
       <section className={styles.hero} aria-label="用量与实扣">
-        <div className={styles.sectionHead}><h2>{usagePeriods[period]}实扣</h2>
+        <div className={styles.sectionHead}>
+          <h2>{hasSub2Api ? `${usagePeriods[period]}实扣与用量` : `${usagePeriods[period]}个人用量（Gemini）`}</h2>
           <div className={styles.periods} role="group" aria-label="总览周期">{usage.periods.map((item) =>
             <button type="button" key={item.period} aria-pressed={period === item.period} onClick={() => setPeriod(item.period)}>{usagePeriods[item.period]}</button>)}
           </div>
         </div>
-        <div className={styles.amounts}>{report.costs.length ? report.costs.map(([unit, amount]) => <strong key={unit}><small>{unit}</small> {formatUsageCost(amount)}</strong>) : <strong>无数据</strong>}</div>
-        <dl className={styles.metrics}><div><dt>请求数</dt><dd title={report.requests?.toLocaleString("zh-CN")}>{report.requests === null ? "无数据" : formatUsageCount(report.requests)}</dd></div>
-          <div><dt>Tokens</dt><dd title={report.tokens?.toLocaleString("zh-CN")}>{report.tokens === null ? "无数据" : formatUsageCount(report.tokens)}</dd></div></dl>
-        <SpendLeaders report={report} />
-        <p className={styles.caption}>{shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间 · {usage.accountCount} 个 Sub2API 账户{report.coverage.priced < report.coverage.tracked && " · 仅计已报告实扣"}</p>
+        {hasSub2Api ? (
+          <div className={styles.amounts}>{report.costs.length ? report.costs.map(([unit, amount]) => <strong key={unit}><small>{unit}</small> {formatUsageCost(amount)}</strong>) : <strong>无数据</strong>}</div>
+        ) : (
+          <div className={styles.amounts}>
+            <strong>
+              {report.tokens === null ? "无数据" : formatUsageCount(report.tokens)}
+              {report.tokens !== null && <small> Tokens</small>}
+            </strong>
+          </div>
+        )}
+        <dl className={styles.metrics}>
+          <div><dt>请求数</dt><dd title={report.requests?.toLocaleString("zh-CN")}>{report.requests === null ? "无数据" : formatUsageCount(report.requests)}</dd></div>
+          <div><dt>Tokens</dt><dd title={report.tokens?.toLocaleString("zh-CN")}>{report.tokens === null ? "无数据" : formatUsageCount(report.tokens)}</dd></div>
+        </dl>
+        {hasSub2Api && <SpendLeaders report={report} />}
+        <p className={styles.caption}>
+          {shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间
+          {hasSub2Api ? ` · ${usage.accountCount} 个 Sub2API 账户` : ""}
+          {geminiCaption ? ` · ${geminiCaption}` : ""}
+          {hasSub2Api && report.coverage.priced < report.coverage.tracked && " · 仅计已报告实扣"}
+        </p>
       </section>
-      <Trend key={period} report={report} /></div> : <section className={styles.panel}><h2>按量计费账户</h2><p className={styles.caption}>接入 Sub2API 账户后可查看实扣、Tokens 和模型用量。</p>
-        <Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></section>}
+      {hasSub2Api && <Trend key={period} report={report} />}</div> : <section className={styles.panel}><h2>个人用量与实扣</h2><p className={styles.caption}>接入 Sub2API 账户或同步 Gemini 额度后，可在此查看个人 Tokens、请求数与模型排行。</p>
+        <Link className="text-link" href="/ai">管理账户与额度 <ArrowUpRight size={14} /></Link></section>}
       {billing}
     </div>
     <aside className={styles.resources}>{resources}</aside>
-    {usage.accountCount > 0 && <div className={styles.rankings}>
-      <CostRanking title={`${usagePeriods[period]}账户排行`} groups={report.accounts} />
-      <ModelRanking report={report} />
-      <PreviousMonthCoverage month={usage.previousMonth} />
+    {hasAnyUsage && <div className={styles.rankings}>
+      {hasSub2Api && <CostRanking title={`${usagePeriods[period]}账户排行`} groups={report.accounts} />}
+      <ModelRanking report={report} hasSub2Api={hasSub2Api} />
+      {hasSub2Api && <PreviousMonthCoverage month={usage.previousMonth} />}
     </div>}
   </div>;
 }

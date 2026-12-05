@@ -10,7 +10,7 @@ import { CodexQuota } from "@/components/CodexQuota";
 import type { QuotaReport } from "@/lib/codex-connector";
 import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import { FinanceSummary } from "@/components/FinanceSummary";
-import { billingMoney, minorToCost, type MonthBill } from "@/lib/finance";
+import { formatMoneyDisplay, minorToCost, type MonthBill } from "@/lib/finance";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { UsageOverview } from "@/components/UsageOverview";
 import type { UsageOverview as UsageSummary } from "@/lib/usage-overview";
@@ -31,10 +31,10 @@ export default function HomePage() {
   const { refreshAccount, refreshing } = useAccountRefresh(refresh, setMessage);
   const dueSoon = data.subscriptions.filter((item) => { const days = daysUntil(item.renewDate, data.bill?.today ?? data.today); return days !== null && days <= 14 && days >= 0; });
   const dateText = useMemo(() => data.today ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "full", timeZone: data.timezone }).format(new Date(`${data.today}T12:00:00Z`)) : "正在读取日期", [data.today, data.timezone]);
-  const billing = data.bill && <FinanceSummary bill={data.bill} home>
+  const billing = data.bill && <FinanceSummary bill={data.bill} subscriptions={data.subscriptions} home>
     {dueSoon.length > 0 && <div className="upcoming-renewals">
       <div className="section-heading"><h3>14 天内续费或到期</h3><Link className="text-link" href="/finance#subscriptions">管理订阅 <ArrowUpRight size={14} /></Link></div>
-      {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.priceMinor === null || !item.currency ? "价格未知" : billingMoney(minorToCost(item.priceMinor), item.currency)}</span></div>)}
+      {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.priceMinor === null || !item.currency ? "价格未知" : formatMoneyDisplay(minorToCost(item.priceMinor), item.currency)}</span></div>)}
     </div>}
   </FinanceSummary>;
   const resources = <section aria-label="当前余额与额度">

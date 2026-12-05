@@ -531,6 +531,17 @@ export function archiveSubscription(id: number): void {
   db().prepare("UPDATE subscriptions SET archived_at = ? WHERE id = ? AND archived_at IS NULL").run(nowIso(), id);
 }
 
+export function restoreSubscription(id: number): Subscription | null {
+  const result = db().prepare("UPDATE subscriptions SET archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL").run(id);
+  if (!result.changes) return null;
+  const row = db().prepare("SELECT * FROM subscriptions WHERE id = ?").get(id) as Row | undefined;
+  return row ? mapSubscription(row) : null;
+}
+
+export function deleteSubscriptionPermanently(id: number): boolean {
+  return Boolean(db().prepare("DELETE FROM subscriptions WHERE id = ? AND archived_at IS NOT NULL").run(id).changes);
+}
+
 export function saveManualAccountUsage(accountId: number, input: { consumedQuota: number | null; balanceQuota: number | null; remainingQuota: number | null }): void {
   const account = db().prepare("SELECT adapter FROM accounts WHERE id = ? AND archived_at IS NULL").get(accountId);
   if (!account) throw new Error("账户不存在");

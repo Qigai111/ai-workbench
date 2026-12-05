@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { getIdentityDb } from "@/db/identity";
+import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
+import type { AnalyticsDay } from "@/lib/usage-analytics";
 import {
   activeSharedModelPools,
   BUCKET_MS,
@@ -665,4 +667,175 @@ export function readHomeSharedQuotas(userId: number, nowMs = Date.now()): HomeSh
       sampledAt,
     };
   });
+}
+
+export interface TeamGeminiUsage {
+  requests: number;
+  tokens: number;
+  costUsd: number;
+  activeDays: number;
+}
+
+export function readTeamGeminiUsageByUser(start: string, end: string): Map<number, TeamGeminiUsage> {
+  const startMs = Date.parse(`${start}T00:00:00+08:00`);
+  const endMs = Date.parse(`${end}T00:00:00+08:00`) + 86_400_000;
+  const result = new Map<number, TeamGeminiUsage>();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return result;
+  const db = getIdentityDb();
+  const rows = db.prepare(`
+    SELECT
+      user_id,
+      SUM(requests) AS requests,
+      SUM(total_tokens) AS tokens,
+      SUM(cost_usd) AS cost_usd,
+      COUNT(DISTINCT day_str) AS active_days
+    FROM (
+      SELECT
+        b.user_id,
+        b.device_id,
+        b.bucket_start_ms,
+        b.model_pool,
+        b.model,
+        date(b.bucket_start_ms / 1000, 'unixepoch', '+8 hours') AS day_str,
+        MAX(b.requests) AS requests,
+        MAX(b.input_tokens + b.cache_read_tokens + b.output_tokens) AS total_tokens,
+        MAX(b.cost_usd) AS cost_usd
+      FROM shared_quota_buckets b
+      JOIN shared_quota_pools p ON p.id = b.pool_id
+      WHERE p.archived_at IS NULL
+        AND b.model_pool = 'gemini'
+        AND b.bucket_start_ms >= ?
+        AND b.bucket_start_ms < ?
+      GROUP BY b.user_id, b.device_id, b.bucket_start_ms, b.model_pool, b.model
+    )
+    GROUP BY user_id
+    HAVING SUM(requests) > 0 OR SUM(total_tokens) > 0 OR SUM(cost_usd) > 0
+  `).all(startMs, endMs);
+
+  for (const row of rows) {
+    result.set(Number(row.user_id), {
+      requests: Number(row.requests ?? 0),
+      tokens: Number(row.tokens ?? 0),
+      costUsd: roundUsd(Number(row.cost_usd ?? 0)),
+      activeDays: Number(row.active_days ?? 0),
+    });
+  }
+  return result;
+}
+
+export function readUserGeminiAnalyticsMeta(userId: number): { firstDate: string | null; hasData: boolean } {
+  const db = getIdentityDb();
+  const row = db.prepare(`
+    SELECT MIN(date(b.bucket_start_ms / 1000, 'unixepoch', '+8 hours')) AS first_date
+    FROM shared_quota_buckets b
+    JOIN shared_quota_pools p ON p.id = b.pool_id
+    WHERE b.user_id = ?
+      AND p.archived_at IS NULL
+      AND b.model_pool = 'gemini'
+      AND (b.requests > 0 OR b.input_tokens > 0 OR b.cache_read_tokens > 0 OR b.output_tokens > 0)
+  `).get(userId);
+  const firstDate = row?.first_date == null ? null : String(row.first_date);
+  return { firstDate, hasData: firstDate !== null };
+}
+
+export type GeminiAnalyticsDay = AnalyticsDay & { equivalentCostUsd: number };
+
+export function readUserGeminiAnalyticsDays(
+  userId: number,
+  start: string,
+  end: string,
+  options?: { includeEquivalentUsd?: boolean },
+): GeminiAnalyticsDay[] {
+  const startMs = Date.parse(`${start}T00:00:00+08:00`);
+  const endMs = Date.parse(`${end}T00:00:00+08:00`) + 86_400_000;
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return [];
+
+  const includeCost = Boolean(options?.includeEquivalentUsd);
+  const db = getIdentityDb();
+  const rows = db.prepare(`
+    SELECT
+      day_str,
+      model,
+      SUM(requests) AS requests,
+      SUM(input_tokens) AS input_tokens,
+      SUM(cache_read_tokens) AS cache_read_tokens,
+      SUM(output_tokens) AS output_tokens,
+      SUM(cost_usd) AS cost_usd,
+      MAX(updated_at) AS sampled_at
+    FROM (
+      SELECT
+        b.device_id,
+        b.bucket_start_ms,
+        b.model_pool,
+        b.model,
+        date(b.bucket_start_ms / 1000, 'unixepoch', '+8 hours') AS day_str,
+        MAX(b.requests) AS requests,
+        MAX(b.input_tokens) AS input_tokens,
+        MAX(b.cache_read_tokens) AS cache_read_tokens,
+        MAX(b.output_tokens) AS output_tokens,
+        MAX(b.cost_usd) AS cost_usd,
+        MAX(b.updated_at) AS updated_at
+      FROM shared_quota_buckets b
+      JOIN shared_quota_pools p ON p.id = b.pool_id
+      WHERE b.user_id = ?
+        AND p.archived_at IS NULL
+        AND b.model_pool = 'gemini'
+        AND b.bucket_start_ms >= ?
+        AND b.bucket_start_ms < ?
+      GROUP BY b.device_id, b.bucket_start_ms, b.model_pool, b.model
+    )
+    GROUP BY day_str, model
+    HAVING SUM(requests) > 0 OR SUM(input_tokens) > 0 OR SUM(cache_read_tokens) > 0 OR SUM(output_tokens) > 0
+    ORDER BY day_str, model
+  `).all(userId, startMs, endMs);
+
+  const byDate = new Map<string, GeminiAnalyticsDay>();
+  for (const row of rows) {
+    const date = String(row.day_str);
+    const requests = Number(row.requests ?? 0);
+    const inputTokens = Number(row.input_tokens ?? 0);
+    const cacheReadTokens = Number(row.cache_read_tokens ?? 0);
+    const outputTokens = Number(row.output_tokens ?? 0);
+    const totalTokens = inputTokens + cacheReadTokens + outputTokens;
+    const costUsd = roundUsd(Number(row.cost_usd ?? 0));
+    const scaledCost = includeCost ? Math.round(costUsd * SUB2API_MONEY_SCALE) : null;
+    const currency = includeCost ? "USD" : null;
+    const sampledAt = String(row.sampled_at ?? "");
+
+    let day = byDate.get(date);
+    if (!day) {
+      day = {
+        date,
+        requests: 0,
+        tokens: 0,
+        actualCost: includeCost ? 0 : null,
+        currency,
+        sampledAt,
+        modelsCurrent: true,
+        modelsCheckedOn: date,
+        models: [],
+        equivalentCostUsd: 0,
+      };
+      byDate.set(date, day);
+    }
+    day.requests = (day.requests ?? 0) + requests;
+    day.tokens = (day.tokens ?? 0) + totalTokens;
+    day.equivalentCostUsd = roundUsd(day.equivalentCostUsd + costUsd);
+    if (includeCost) {
+      day.actualCost = (day.actualCost ?? 0) + (scaledCost ?? 0);
+    }
+    if (sampledAt > day.sampledAt) day.sampledAt = sampledAt;
+    day.models.push({
+      model: String(row.model),
+      requests,
+      tokens: totalTokens,
+      actualCost: scaledCost,
+      currency,
+      inputTokens,
+      outputTokens,
+      cacheCreationTokens: 0,
+      cacheReadTokens,
+    });
+  }
+  return [...byDate.values()];
 }

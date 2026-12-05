@@ -11,14 +11,14 @@ export interface SubscriptionPreset {
 }
 
 export const SUBSCRIPTION_PRESETS: readonly SubscriptionPreset[] = [
-  { id: "chatgpt-plus", label: "ChatGPT Plus", name: "ChatGPT Plus", price: "20", currency: "USD", billingCycle: "monthly", noteHint: "OpenAI 个人会员" },
-  { id: "claude-pro", label: "Claude Pro", name: "Claude Pro", price: "20", currency: "USD", billingCycle: "monthly", noteHint: "Anthropic 个人会员" },
-  { id: "claude-max", label: "Claude Max", name: "Claude Max (5x)", price: "100", currency: "USD", billingCycle: "monthly", noteHint: "Claude Code 高额度档" },
-  { id: "gemini-pro", label: "Gemini AI Pro", name: "Google AI Pro (Gemini)", price: "19.99", currency: "USD", billingCycle: "monthly", noteHint: "含 2TB Google One" },
-  { id: "cursor-pro", label: "Cursor Pro", name: "Cursor Pro", price: "20", currency: "USD", billingCycle: "monthly", noteHint: "AI IDE 编程订阅" },
-  { id: "glm-coding", label: "GLM Coding", name: "智谱 GLM Coding Plan", price: "40", currency: "CNY", billingCycle: "monthly", noteHint: "国产官方编程包月" },
-  { id: "perplexity-pro", label: "Perplexity Pro", name: "Perplexity Pro", price: "20", currency: "USD", billingCycle: "monthly", noteHint: "AI 联网搜索会员" },
-  { id: "relay-topup", label: "中转站按量", name: "AI 中转站按量预算", price: "50", currency: "CNY", billingCycle: "custom", noteHint: "按量充值记录" },
+  { id: "gemini-shared", label: "Gemini 合租", name: "Gemini 共享合租", price: "35", currency: "CNY", billingCycle: "monthly", noteHint: "Antigravity / Gemini 熟人合租分摊" },
+  { id: "gemini-pro", label: "Gemini 个人", name: "Google AI Pro (Gemini)", price: "145", currency: "CNY", billingCycle: "monthly", noteHint: "约 $19.99/月，含 2TB Google One" },
+  { id: "glm-coding", label: "智谱 GLM", name: "智谱 GLM Coding Plan", price: "40", currency: "CNY", billingCycle: "monthly", noteHint: "国产官方编程包月" },
+  { id: "relay-topup", label: "中转站预算", name: "AI 中转站月预算", price: "100", currency: "CNY", billingCycle: "monthly", noteHint: "API 中转站按量充值 / 包月" },
+  { id: "chatgpt-plus", label: "ChatGPT Plus", name: "ChatGPT Plus", price: "145", currency: "CNY", billingCycle: "monthly", noteHint: "约 $20/月，可按实际人民币扣款改价" },
+  { id: "claude-pro", label: "Claude Pro", name: "Claude Pro", price: "145", currency: "CNY", billingCycle: "monthly", noteHint: "约 $20/月，可按实际人民币扣款改价" },
+  { id: "cursor-pro", label: "Cursor Pro", name: "Cursor Pro", price: "145", currency: "CNY", billingCycle: "monthly", noteHint: "AI IDE 编程订阅，约 $20/月" },
+  { id: "claude-max", label: "Claude Max", name: "Claude Max (5x)", price: "720", currency: "CNY", billingCycle: "monthly", noteHint: "约 $100/月，Claude Code 高额度档" },
 ];
 
 export const CURRENCY_OPTIONS = [

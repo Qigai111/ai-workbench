@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { hasWorkspaceDb } from "@/db/client";
 import { listWorkspaceUsers, sessionUser } from "@/db/identity";
+import { readTeamGeminiUsageByUser } from "@/db/shared-quota";
 import { readTeamUsage } from "@/db/team-usage";
 import { requestToken } from "@/lib/auth";
 import { inWorkspace } from "@/lib/workspace";
@@ -36,16 +37,33 @@ export async function GET(request: Request) {
   }
   const { start, end } = usageRange(period as UsagePeriod, date, today);
   const periodDays = usageDates(start, end).length;
-  const users = listWorkspaceUsers().map(({ id, teamAlias }) => inWorkspace(id, () => ({
-    label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
-    ...(hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary),
-  })));
+  const geminiByUser = readTeamGeminiUsageByUser(start, end);
+  const users = listWorkspaceUsers().map(({ id, teamAlias }) => inWorkspace(id, () => {
+    const base = hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary;
+    const gem = geminiByUser.get(id) ?? null;
+    const mergedRequests = base.requests === null && !gem ? null : (base.requests ?? 0) + (gem?.requests ?? 0);
+    const mergedTokens = base.tokens === null && !gem ? null : (base.tokens ?? 0) + (gem?.tokens ?? 0);
+    return {
+      label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
+      ...base,
+      ...(gem ? { apiRequests: base.requests, apiTokens: base.tokens, gemini: gem } : {}),
+      requests: mergedRequests,
+      tokens: mergedTokens,
+      requestDays: Math.max(base.requestDays, gem?.activeDays ?? 0),
+      tokenDays: Math.max(base.tokenDays, gem?.activeDays ?? 0),
+    };
+  }));
 
   const coverage = new Map<string, boolean>();
   for (const { costs } of users) for (const cost of costs) {
     coverage.set(cost.currency, cost.knownTotal !== null || (coverage.get(cost.currency) ?? false));
   }
-  const currencies = [...coverage].sort(([a, pricedA], [b, pricedB]) => Number(pricedB) - Number(pricedA) || a.localeCompare(b))
+  const currencies = [...coverage]
+    .sort(([a, pricedA], [b, pricedB]) => {
+      if (a === "CNY" && b !== "CNY") return -1;
+      if (b === "CNY" && a !== "CNY") return 1;
+      return Number(pricedB) - Number(pricedA) || a.localeCompare(b);
+    })
     .map(([currency]) => currency);
   const report: TeamReport = { today, timezone: ANALYTICS_TIMEZONE, period: period as UsagePeriod, start, end, periodDays, currencies, users };
   return NextResponse.json(report, { headers: { "Cache-Control": "private, no-store" } });

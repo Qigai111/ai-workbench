@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as signIn } from "@/app/api/auth/login/route";
 import { GET as overview } from "@/app/api/overview/route";
+import { GET as getTeamUsage } from "@/app/api/team-usage/route";
+import { GET as getUsageAnalytics } from "@/app/api/usage-analytics/route";
 import { GET as getSharedQuota, POST as mutateSharedQuota } from "@/app/api/shared-quota/route";
 import { POST as postReport } from "@/app/api/shared-quota/report/route";
 import { GET as downloadReporter } from "@/app/api/shared-quota/download/route";
@@ -463,7 +465,8 @@ describe("shared quota pricing & attribution", () => {
   });
 
   it("supports private solo Gemini pool (memberCount === 1) without family sharing and isolates it from other users", async () => {
-    await setLogin("solo_user", password);
+    const soloId = await setLogin("solo_user", password);
+    updateTeamAlias(soloId, "独享成员");
     await setLogin("other_user", password);
     const soloCookie = await cookieFor("solo_user");
     const otherCookie = await cookieFor("other_user");
@@ -525,10 +528,48 @@ describe("shared quota pricing & attribution", () => {
     expect(soloOverview.sharedQuotas[0].active5h.remainingPercent).toBe(75);
     expect(soloOverview.sharedQuotas[0].active5h.isComplete).toBe(true);
 
+    // Personal overview merges Gemini tokens & requests & model ranking without polluting API actualCost
+    expect(soloOverview.usage.hasGemini).toBe(true);
+    const dayPeriod = soloOverview.usage.periods.find((p: { period: string }) => p.period === "day");
+    expect(dayPeriod.requests).toBe(12);
+    expect(dayPeriod.tokens).toBe(300_000);
+    expect(dayPeriod.costs).toEqual([]);
+    expect(dayPeriod.gemini).toMatchObject({ requests: 12, tokens: 300_000 });
+    expect(dayPeriod.modelUsage.tokens[0]).toMatchObject({ name: "Gemini 4 Neon", amount: 300_000 });
+
+    // Personal usage analytics (/api/usage-analytics) exposes virtual Gemini source (-1) with daily & model breakdown
+    const analyticsRes = await (await getUsageAnalytics(req("/api/usage-analytics?period=day&date=2026-12-05", { cookie: soloCookie }))).json();
+    expect(analyticsRes.accountId).toBe(-1);
+    expect(analyticsRes.accounts).toEqual([
+      expect.objectContaining({ id: -1, name: "Gemini（Antigravity 同步）", canRefresh: false, firstDate: "2026-12-05" }),
+    ]);
+    expect(analyticsRes.days).toHaveLength(1);
+    expect(analyticsRes.days[0]).toMatchObject({ date: "2026-12-05", requests: 12, tokens: 300_000, currency: "USD" });
+    expect(analyticsRes.days[0].models[0]).toMatchObject({ model: "Gemini 4 Neon", requests: 12, tokens: 300_000 });
+
     // Other user cannot see the solo pool at all
     const otherPools = await (await getSharedQuota(req("/api/shared-quota", { cookie: otherCookie }))).json();
     expect(otherPools.pools).toEqual([]);
     const otherOverview = await (await overview(req("/api/overview", { cookie: otherCookie }))).json();
     expect(otherOverview.sharedQuotas).toEqual([]);
+
+    // Team usage API (/api/team-usage) aggregates Gemini usage into the team leaderboard!
+    const teamDay = await (await getTeamUsage(req("/api/team-usage?period=day&date=2026-12-05", { cookie: otherCookie }))).json();
+    const soloTeamRow = teamDay.users.find((u: { label: string }) => u.label === "独享成员");
+    expect(soloTeamRow).toBeDefined();
+    expect(soloTeamRow.requests).toBe(12);
+    expect(soloTeamRow.tokens).toBe(300_000);
+    expect(soloTeamRow.gemini).toMatchObject({
+      requests: 12,
+      tokens: 300_000,
+      activeDays: 1,
+    });
+    expect(soloTeamRow.gemini.costUsd).toBeGreaterThan(3);
+
+    // Other date outside bucket range must NOT leak Gemini totals
+    const prevDay = await (await getTeamUsage(req("/api/team-usage?period=day&date=2026-12-04", { cookie: otherCookie }))).json();
+    const soloPrevRow = prevDay.users.find((u: { label: string }) => u.label === "独享成员");
+    expect(soloPrevRow.gemini ?? null).toBeNull();
+    expect(soloPrevRow.tokens).toBeNull();
   });
 });

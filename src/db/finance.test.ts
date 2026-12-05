@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "@/db/client";
 import { readMonthBill, saveCashEntry, setMonthlyBudget } from "@/db/finance";
-import { archiveAccount, archiveSubscription, createAccount, createSubscription, updateAccount, updateSubscription } from "@/db/repositories";
+import { archiveAccount, archiveSubscription, createAccount, createSubscription, deleteSubscriptionPermanently, listSubscriptions, restoreSubscription, updateAccount, updateSubscription } from "@/db/repositories";
 import { readTeamUsage } from "@/db/team-usage";
 import { listOverviewUsageAccounts, readAnalyticsDays, saveUsageScan } from "@/db/usage-analytics";
 import { minorToCost, parseMinor } from "@/lib/finance";
@@ -212,4 +212,31 @@ it("detects tail-only backfill gaps in team usage and prevents switched-away ada
   const novPeriod = usage.periods.find((p) => p.period === "month")!;
   expect(novPeriod.coverage.gaps).toEqual([]);
   expect(usage.previousMonth.coverage.reported).toBe(1);
+});
+
+it("exposes inherited prior-month budgets and supports restoring or permanently deleting archived subscriptions", () => {
+  setMonthlyBudget("2026-10", "CNY", 50000);
+  const novBill = readMonthBill("2026-11", "2026-11-10");
+  expect(novBill.inheritedBudgets).toEqual([{ currency: "CNY", limitMinor: 50000, fromMonth: "2026-10" }]);
+
+  // Setting an explicit November budget overrides inheritance cleanly
+  setMonthlyBudget("2026-11", "CNY", 80000);
+  expect(readMonthBill("2026-11", "2026-11-10").inheritedBudgets).toBeUndefined();
+  expect(readMonthBill("2026-12", "2026-12-05").inheritedBudgets).toEqual([{ currency: "CNY", limitMinor: 80000, fromMonth: "2026-11" }]);
+
+  // Clearing with clearInherited removes prior inherited rows up to that month
+  setMonthlyBudget("2026-12", "CNY", null, true);
+  expect(readMonthBill("2026-12", "2026-12-05").inheritedBudgets).toBeUndefined();
+
+  // Archive -> restore -> archive -> permanently delete subscription lifecycle
+  const sub = createSubscription({ ...plan, name: "Gemini 合租", currency: "CNY", priceMinor: 3500 });
+  expect(deleteSubscriptionPermanently(sub.id)).toBe(false); // active cannot be hard-deleted
+  archiveSubscription(sub.id);
+  expect(listSubscriptions(false)).toHaveLength(0);
+  const restored = restoreSubscription(sub.id);
+  expect(restored?.archivedAt).toBeNull();
+  expect(listSubscriptions(false)).toHaveLength(1);
+  archiveSubscription(sub.id);
+  expect(deleteSubscriptionPermanently(sub.id)).toBe(true);
+  expect(listSubscriptions(true)).toHaveLength(0);
 });

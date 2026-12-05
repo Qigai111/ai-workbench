@@ -13,7 +13,7 @@ const code = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/);
 const amount = z.number().int().positive().max(MAX_MINOR);
 const monthSchema = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/);
 const command = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("budget"), month: monthSchema, currency: code, limitMinor: amount.nullable() }),
+  z.strictObject({ action: z.literal("budget"), month: monthSchema, currency: code, limitMinor: amount.nullable(), clearInherited: z.boolean().optional() }),
   z.strictObject({ action: z.literal("removeCash"), id }),
   z.strictObject({ action: z.literal("cash"), id: id.optional(), paidOn: z.string().refine(isCalendarDate),
     title: z.string().trim().min(1).max(100), kind: z.enum(["subscription", "topup", "refund", "other"]), currency: code, amountMinor: amount }),
@@ -37,7 +37,7 @@ export const POST = withWorkspace(async (request) => {
   const data = input.data;
   if (data.action === "budget") {
     if (data.month > today().slice(0, 7)) return Response.json({ error: "请选择当前或历史月份" }, { status: 400 });
-    setMonthlyBudget(data.month, data.currency, data.limitMinor);
+    setMonthlyBudget(data.month, data.currency, data.limitMinor, Boolean(data.clearInherited));
   } else if (data.action === "cash") {
     if (data.paidOn < "1000-01-01" || data.paidOn > today()) return Response.json({ error: "请填写实际付款日期" }, { status: 400 });
     if (!saveCashEntry(data, data.id)) return Response.json({ error: "付款记录不存在" }, { status: 404 });

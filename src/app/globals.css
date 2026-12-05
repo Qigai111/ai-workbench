@@ -497,6 +497,17 @@ select.analytics-input { max-width: min(100%, 280px); }
 .subscription-line > strong { font-size: 15px; font-variant-numeric: tabular-nums; }
 .subscription-details { font-size: 14.5px; overflow-wrap: anywhere; }
 .subscription-details p { color: var(--muted); margin-bottom: 6px; }
+.sub-summary-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 11px 22px; border-bottom: 1px solid var(--line); background: var(--panel-soft); font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sub-summary-bar strong { color: var(--text); font-weight: 600; }
+.sub-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fx-pill { border: 1px dashed var(--control-line); background: var(--panel-soft); color: var(--muted); border-radius: 99px; padding: 4px 10px; font-size: 12.5px; font-weight: 500; transition: border-color 0.15s ease, color 0.15s ease; }
+.fx-pill:hover { border-color: var(--cyan); color: var(--cyan); }
+.finance-fx-edit { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }
+.finance-fx-edit input { width: 66px; padding: 4px 7px; border: 1px solid var(--cyan); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+.budget-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.advanced-fields { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-soft); padding: 10px 14px; }
+.advanced-fields > summary { cursor: pointer; font-size: 14px; font-weight: 500; color: var(--muted); }
+.advanced-fields-body { display: grid; gap: 12px; margin-top: 12px; }
 .renewal-soon { color: var(--amber); font-size: 14.5px; font-weight: 500; }
 .upcoming-renewals .section-heading { margin-bottom: 6px; }
 .upcoming-renewals .renewal-row { padding-block: 6px; border: 0; }

@@ -99,14 +99,41 @@ export function readMonthBill(month: string, today: string): MonthBill {
     WHERE paid_on BETWEEN ? AND ? ORDER BY paid_on DESC, id DESC`).all(start, end) as unknown as CashEntry[];
   const budgets = db.prepare("SELECT currency, limit_minor AS limitMinor FROM monthly_budgets WHERE month = ?").all(month)
     .map(({ currency, limitMinor }) => ({ currency: String(currency), limitMinor: Number(limitMinor) }));
+  const explicitCurrencies = new Set(budgets.map((b) => b.currency));
+  const priorRows = db.prepare(`
+    SELECT b.currency, b.limit_minor AS limitMinor, b.month AS fromMonth
+    FROM monthly_budgets b
+    INNER JOIN (
+      SELECT currency, MAX(month) AS max_month
+      FROM monthly_budgets
+      WHERE month < ?
+      GROUP BY currency
+    ) latest ON latest.currency = b.currency AND latest.max_month = b.month
+    ORDER BY b.currency
+  `).all(month);
+  const inheritedBudgets = priorRows
+    .map((row) => ({ currency: String(row.currency), limitMinor: Number(row.limitMinor), fromMonth: String(row.fromMonth) }))
+    .filter((row) => !explicitCurrencies.has(row.currency));
   const rows = readCosts(start, end);
-  return { month, today, start, end, rows, currencies: summarizeBill(rows, cash, budgets), cash };
+  return {
+    month, today, start, end, rows,
+    currencies: summarizeBill(rows, cash, budgets),
+    cash,
+    ...(inheritedBudgets.length > 0 ? { inheritedBudgets } : {}),
+  };
 }
 
-export function setMonthlyBudget(month: string, currency: string, limit: number | null) {
-  if (limit === null) getDb().prepare("DELETE FROM monthly_budgets WHERE month = ? AND currency = ?").run(month, currency);
-  else getDb().prepare(`INSERT INTO monthly_budgets VALUES (?, ?, ?)
-    ON CONFLICT(month, currency) DO UPDATE SET limit_minor = excluded.limit_minor`).run(month, currency, limit);
+export function setMonthlyBudget(month: string, currency: string, limit: number | null, clearInherited = false) {
+  if (limit === null) {
+    if (clearInherited) {
+      getDb().prepare("DELETE FROM monthly_budgets WHERE month <= ? AND currency = ?").run(month, currency);
+    } else {
+      getDb().prepare("DELETE FROM monthly_budgets WHERE month = ? AND currency = ?").run(month, currency);
+    }
+  } else {
+    getDb().prepare(`INSERT INTO monthly_budgets VALUES (?, ?, ?)
+      ON CONFLICT(month, currency) DO UPDATE SET limit_minor = excluded.limit_minor`).run(month, currency, limit);
+  }
 }
 
 export function saveCashEntry(entry: Omit<CashEntry, "id">, id?: number): boolean {
