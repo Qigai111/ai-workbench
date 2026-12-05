@@ -49,6 +49,9 @@ export interface TeamUsageSummary {
 
 export interface TeamMember extends TeamUsageSummary {
   label: string;
+  userId: number;
+  avatarData?: string;
+  currentQuote?: string;
 }
 
 export interface TeamReport {

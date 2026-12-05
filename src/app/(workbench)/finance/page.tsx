@@ -7,6 +7,8 @@ import { FinanceSummary } from "@/components/FinanceSummary";
 import { Modal } from "@/components/Modal";
 import { SubscriptionsPanel } from "@/components/SubscriptionsPanel";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { useToast } from "@/components/ToastProvider";
+import { parseError } from "@/lib/error-handler";
 import { CURRENCY_OPTIONS } from "@/lib/connect-guides";
 import type { Subscription } from "@/lib/types";
 import { cashKinds, parseMinor, type CashEntry, type CashKind, type MonthBill, type SubscriptionCatalog } from "@/lib/finance";
@@ -129,17 +131,16 @@ export default function FinancePage() {
   const [budgetCurrency, setBudgetCurrency] = useState("CNY");
   const [budgetAmount, setBudgetAmount] = useState("");
   const [paymentKind, setPaymentKind] = useState<CashKind>("subscription");
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""); // 保留用于表单验证错误
   const [saving, setSaving] = useState(false);
+  const toast = useToast();
   const selected = month || query.data?.month || "";
   const latest = query.lastData?.today.slice(0, 7);
   const paymentCurrency = editor?.type === "cash" ? editor.entry?.currency || editor.subscription?.currency || "CNY" : "CNY";
   const canLinkPayment = paymentKind === "subscription" || paymentKind === "refund";
 
   const openEditor = (next: Editor) => {
-    setError("");
-    setMessage("");
+    setError(""); // 清除表单错误
     if (next.type === "budget") {
       const code = next.currency || "CNY";
       setBudgetCurrency(code);
@@ -151,16 +152,19 @@ export default function FinancePage() {
   };
 
   async function write(body: object, options?: { newMonth?: string; successMsg?: string }) {
-    setError("");
     setSaving(true);
     try {
       await apiRequest("/api/finance", { method: "POST", body: JSON.stringify(body) });
       setEditor(null);
-      if (options?.successMsg) setMessage(options.successMsg);
+      if (options?.successMsg) toast.success(options.successMsg);
       if (options?.newMonth && options.newMonth !== selected) setMonth(options.newMonth);
       else await query.refresh();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "保存失败"); }
-    finally { setSaving(false); }
+    } catch (cause) {
+      const errorInfo = parseError(cause);
+      toast.error(errorInfo.message);
+    } finally {
+      setSaving(false);
+    }
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -186,7 +190,9 @@ export default function FinancePage() {
           { newMonth: paidOn.slice(0, 7), successMsg: "付款记录已保存" },
         );
       }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "请检查金额"); }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "请检查金额");
+    }
   }
 
   return <>
@@ -195,8 +201,7 @@ export default function FinancePage() {
       <div className="field"><input aria-label="账单月份" type="month" value={selected} min="1000-01" max={latest} onChange={(event) => { if (event.target.validity.valid) setMonth(event.target.value); }} /></div>
       <button className="icon-button" title="下个月" aria-label="下个月" disabled={!selected || selected === latest} onClick={() => setMonth(stepUsagePeriod("month", `${selected}-01`, 1).slice(0, 7))}><ChevronRight size={17} /></button>
     </div>{latest && selected !== latest && <button className="button small" onClick={() => setMonth("")}>回到本月</button>}</WorkspaceHeader>
-    {(query.error || (!editor && error)) && <p className="notice page-error" role="alert">{query.error || error}{query.error && <> <button className="button small" onClick={() => void query.refresh()}>重新读取</button></>}</p>}
-    {message && <p className="library-feedback secondary" role="status">{message}</p>}
+    {query.error && <p className="notice page-error" role="alert">{query.error} <button className="button small" onClick={() => void query.refresh()}>重新读取</button></p>}
     {!bill && !query.error && <p className="empty" role="status">正在读取账单…</p>}
     {bill && (
       <FinanceSummary

@@ -17,6 +17,8 @@ import {
 import { hasCodexLogin } from "@/lib/adapters/codex";
 import { syncAccount } from "@/lib/sync/runner";
 import { inWorkspace, workspaceId } from "@/lib/workspace";
+import { checkAndNotifyDailyChampion } from "@/lib/sync/daily-champion";
+import { dateInTimezone } from "@/lib/time";
 
 export interface WorkerLoopOptions {
   sync?: typeof syncAccount;
@@ -24,6 +26,7 @@ export interface WorkerLoopOptions {
   newsIntervalMs?: number;
   syncRadar?: () => Promise<unknown>;
   radarIntervalMs?: number;
+  checkDailyChampion?: typeof checkAndNotifyDailyChampion;
   now?: () => number;
   isShuttingDown?: () => boolean;
   onError?: (message: string, error: unknown) => void;
@@ -49,6 +52,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   const newsIntervalMs = options.newsIntervalMs ?? defaultNewsIntervalMs();
   const syncRadar = options.syncRadar;
   const radarIntervalMs = options.radarIntervalMs ?? defaultRadarIntervalMs();
+  const checkDailyChampion = options.checkDailyChampion ?? checkAndNotifyDailyChampion;
   const now = options.now ?? (() => Date.now());
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const onError = options.onError ?? ((message: string, error: unknown) => console.error(message, error));
@@ -61,6 +65,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   let lastSharedQuotaPrunedAt = 0;
   let lastNewsSyncAt = 0;
   let lastRadarSyncAt = 0;
+  let lastChampionCheckDate = "";
   let tickRunning = false;
 
   const syncKey = (accountId: number) => `${workspaceId()}:${accountId}`;
@@ -197,6 +202,26 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
           } catch (error) {
             onError("worker global pruning failed", error);
           }
+        }
+        // 每日冠军检查：每天 23:50 运行
+        try {
+          const timezone = process.env.AIW_TIMEZONE || "Asia/Shanghai";
+          const currentDate = dateInTimezone(new Date(currentNow), timezone);
+          const currentTime = new Intl.DateTimeFormat("en-CA", {
+            timeZone: timezone,
+            hour: "2-digit",
+            minute: "2-digit",
+            hourCycle: "h23",
+          }).format(new Date(currentNow));
+          
+          // 检查是否到了 23:50，且今天还没运行过
+          if (currentTime === "23:50" && lastChampionCheckDate !== currentDate) {
+            lastChampionCheckDate = currentDate;
+            const baseUrl = process.env.AIW_BASE_URL || "http://localhost:3100";
+            await checkDailyChampion(timezone, baseUrl);
+          }
+        } catch (error) {
+          onError("worker daily champion check failed", error);
         }
       }
     } finally {

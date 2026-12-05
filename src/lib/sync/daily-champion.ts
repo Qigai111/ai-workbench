@@ -1,0 +1,86 @@
+import { listWorkspaceUsers, getTodayChampion, setTodayChampion, getUserEmail } from "@/db/identity";
+import { readTeamUsage } from "@/db/team-usage";
+import { sendChampionNotification } from "@/lib/email";
+import { todayInTimezone, dateInTimezone } from "@/lib/time";
+import { inWorkspace } from "@/lib/workspace";
+import { hasWorkspaceDb } from "@/db/client";
+
+interface ChampionCandidate {
+  userId: number;
+  userName: string;
+  tokens: number;
+}
+
+function getTopTokenUser(date: string): ChampionCandidate | null {
+  const users = listWorkspaceUsers();
+  let topUser: ChampionCandidate | null = null;
+  let maxTokens = 0;
+
+  for (const { id, teamAlias } of users) {
+    const tokens = inWorkspace(id, () => {
+      if (!hasWorkspaceDb()) return 0;
+      const usage = readTeamUsage(date, date);
+      return usage.tokens ?? 0;
+    });
+
+    if (tokens > maxTokens) {
+      maxTokens = tokens;
+      topUser = {
+        userId: id,
+        userName: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
+        tokens,
+      };
+    }
+  }
+
+  return topUser;
+}
+
+export async function checkAndNotifyDailyChampion(timezone: string, baseUrl: string): Promise<void> {
+  const today = todayInTimezone(timezone);
+  
+  // 计算昨天的日期
+  const todayDate = new Date(`${today}T00:00:00Z`);
+  const yesterdayDate = new Date(todayDate);
+  yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
+  const yesterday = dateInTimezone(yesterdayDate, timezone);
+
+  // 获取今日 token 消费最多的用户
+  const topUser = getTopTokenUser(today);
+  
+  if (!topUser || topUser.tokens === 0) {
+    console.log(`[DailyChampion] ${today} 暂无用量数据，跳过冠军评选`);
+    return;
+  }
+
+  // 检查是否已经有今日冠军
+  const existingChampion = getTodayChampion(today);
+  if (existingChampion && existingChampion.userId === topUser.userId) {
+    console.log(`[DailyChampion] ${today} 冠军未变化: ${topUser.userName} (${topUser.tokens} tokens)`);
+    return;
+  }
+
+  // 检查是否与昨日冠军相同
+  const yesterdayChampion = getTodayChampion(yesterday);
+  if (yesterdayChampion && yesterdayChampion.userId === topUser.userId) {
+    console.log(`[DailyChampion] ${today} 冠军与昨日相同: ${topUser.userName}，跳过邮件通知`);
+    // 仍然更新今日冠军记录
+    setTodayChampion(today, topUser.userId);
+    return;
+  }
+
+  // 设置新的今日冠军
+  setTodayChampion(today, topUser.userId);
+  console.log(`[DailyChampion] ${today} 新冠军: ${topUser.userName} (${topUser.tokens} tokens)`);
+
+  // 发送邮件通知
+  try {
+    const userEmail = getUserEmail(topUser.userId);
+    const quoteLink = `${baseUrl}/team`;
+    await sendChampionNotification(userEmail, topUser.userName, quoteLink);
+    console.log(`[DailyChampion] 已发送邮件通知到: ${userEmail}`);
+  } catch (error) {
+    // 邮件发送失败不应中断主流程
+    console.error(`[DailyChampion] 发送邮件失败:`, error);
+  }
+}

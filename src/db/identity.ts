@@ -681,3 +681,109 @@ export async function redeemInviteToken(
     throw error;
   }
 }
+
+export interface UserProfile {
+  avatarData?: string;
+  currentQuote?: string;
+}
+
+export interface DailyChampion {
+  date: string;
+  userId: number;
+  userName: string;
+  quote: string | null;
+  createdAt: string;
+}
+
+export function getUserProfile(userId: number): UserProfile {
+  const row = identity().prepare("SELECT avatar_data, current_quote FROM users WHERE id = ?").get(userId) as
+    { avatar_data: string | null; current_quote: string | null } | undefined;
+  if (!row) return {};
+  return {
+    avatarData: row.avatar_data ?? undefined,
+    currentQuote: row.current_quote ?? undefined,
+  };
+}
+
+export function setUserAvatar(userId: number, avatarData: string): void {
+  const result = identity().prepare("UPDATE users SET avatar_data = ? WHERE id = ?").run(avatarData, userId);
+  if (!result.changes) throw new Error("找不到用户");
+}
+
+export function setUserQuote(userId: number, quote: string): void {
+  const result = identity().prepare("UPDATE users SET current_quote = ? WHERE id = ?").run(quote, userId);
+  if (!result.changes) throw new Error("找不到用户");
+}
+
+export function getTodayChampion(date: string): DailyChampion | null {
+  const row = identity().prepare(`
+    SELECT dc.date, dc.user_id, dc.quote, dc.created_at, u.team_alias, u.username
+    FROM daily_champions dc
+    JOIN users u ON u.id = dc.user_id
+    WHERE dc.date = ?
+  `).get(date) as {
+    date: string;
+    user_id: number;
+    quote: string | null;
+    created_at: string;
+    team_alias: string | null;
+    username: string;
+  } | undefined;
+  
+  if (!row) return null;
+  
+  return {
+    date: row.date,
+    userId: Number(row.user_id),
+    userName: row.team_alias || `成员 ${String(row.user_id).padStart(2, "0")}`,
+    quote: row.quote,
+    createdAt: row.created_at,
+  };
+}
+
+export function setTodayChampion(date: string, userId: number, quote?: string): void {
+  const db = identity();
+  const now = new Date().toISOString();
+  
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    // 删除该用户的旧冠军记录（如果存在）
+    db.prepare("DELETE FROM daily_champions WHERE user_id = ?").run(userId);
+    
+    // 插入或更新今日冠军
+    db.prepare(`
+      INSERT INTO daily_champions (date, user_id, quote, created_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(date) DO UPDATE SET
+        user_id = excluded.user_id,
+        quote = excluded.quote,
+        created_at = excluded.created_at
+    `).run(date, userId, quote ?? null, now);
+    
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function updateChampionQuote(userId: number, date: string, quote: string): boolean {
+  const result = identity().prepare(`
+    UPDATE daily_champions 
+    SET quote = ? 
+    WHERE user_id = ? AND date = ?
+  `).run(quote, userId, date);
+  
+  return Boolean(result.changes);
+}
+
+export function getYesterdayChampion(yesterday: string): DailyChampion | null {
+  return getTodayChampion(yesterday);
+}
+
+export function getUserEmail(userId: number): string {
+  const row = identity().prepare("SELECT username FROM users WHERE id = ?").get(userId) as
+    { username: string } | undefined;
+  if (!row) throw new Error("找不到用户");
+  return row.username;
+}

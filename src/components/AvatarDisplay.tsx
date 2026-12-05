@@ -1,0 +1,39 @@
+import { User, Bot, Sparkles, Zap, Trophy } from "lucide-react";
+import styles from "./Avatar.module.css";
+
+interface AvatarDisplayProps {
+  avatarData?: string;
+  userId: number;
+  size?: "small" | "medium" | "large";
+}
+
+const defaultAvatars = [
+  { icon: User, color: "#3b82f6" },     // 蓝色
+  { icon: Bot, color: "#8b5cf6" },      // 紫色
+  { icon: Sparkles, color: "#ec4899" }, // 粉色
+  { icon: Zap, color: "#f59e0b" },      // 橙色
+  { icon: Trophy, color: "#10b981" },   // 绿色
+];
+
+export function AvatarDisplay({ avatarData, userId, size = "medium" }: AvatarDisplayProps) {
+  const sizeClass = size === "small" ? styles.small : size === "large" ? styles.large : styles.medium;
+
+  // 如果有自定义头像
+  if (avatarData && avatarData.startsWith("data:image")) {
+    return (
+      <div className={`${styles.avatar} ${sizeClass}`}>
+        <img src={avatarData} alt="用户头像" className={styles.image} />
+      </div>
+    );
+  }
+
+  // 使用默认头像
+  const avatarIndex = ((userId - 1) % 5);
+  const { icon: Icon, color } = defaultAvatars[avatarIndex];
+
+  return (
+    <div className={`${styles.avatar} ${sizeClass}`} style={{ backgroundColor: color }}>
+      <Icon className={styles.icon} />
+    </div>
+  );
+}

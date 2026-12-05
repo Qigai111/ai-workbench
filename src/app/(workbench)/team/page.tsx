@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { PodiumDisplay } from "@/components/PodiumDisplay";
+import { YesterdayChampion } from "@/components/YesterdayChampion";
+import { ChampionQuoteDialog } from "@/components/ChampionQuoteDialog";
 import { DEFAULT_USD_TO_CNY, formatMoneyDisplay, toCnyRate } from "@/lib/finance";
 import { DEFAULT_CNY_RATE } from "@/lib/shared-quota";
 import type { TeamMember, TeamReport } from "@/lib/team-spend";
@@ -47,10 +50,20 @@ function UsageRanking({ users, metric, source }: { users: TeamMember[]; metric: 
   const ranked = users
     .map((member) => ({ member, value: memberMetricValue(member, metric, source) }))
     .sort((a, b) => compare(a.value, b.value) || a.member.label.localeCompare(b.member.label));
+  
+  // 跳过前 3 名，因为它们在 PodiumDisplay 中显示
+  const rankedFrom4th = ranked.slice(3);
+  
   if (!ranked.some((item) => item.value !== null)) {
     return <p className="empty">{source === "gemini" ? "本周期暂无 Gemini 同步用量" : source === "api" ? "本周期暂无 API 中转用量" : "本周期暂无已报告用量"}</p>;
   }
-  return <ol className={styles.ranking} role="list">{ranked.map(({ member, value }, index) => {
+  
+  if (rankedFrom4th.length === 0) {
+    return <p className="empty">其他成员暂无用量数据</p>;
+  }
+  
+  return <ol className={styles.ranking} role="list" start={4}>{rankedFrom4th.map(({ member, value }, index) => {
+    const actualRank = index + 4; // 从第 4 名开始
     const partial = source !== "gemini" && (metric === "requests" ? member.partialRequests : member.partialTokens);
     const apiVal = metric === "requests"
       ? (member.apiRequests !== undefined ? member.apiRequests : member.requests)
@@ -58,7 +71,7 @@ function UsageRanking({ users, metric, source }: { users: TeamMember[]; metric: 
     const gemVal = member.gemini ? (metric === "requests" ? member.gemini.requests : member.gemini.tokens) : null;
     const gemCny = member.gemini && member.gemini.costUsd > 0 ? formatCnyFromUsd(member.gemini.costUsd) : null;
     return <li className={styles.row} key={member.label}>
-      <span className={styles.rank} aria-hidden="true">{value !== null ? index + 1 : "—"}</span>
+      <span className={styles.rank} aria-hidden="true">{value !== null ? actualRank : "—"}</span>
       <div className={styles.nameWrap}>
         <span className={styles.name}>{member.label}</span>
         {(apiVal !== null || gemVal !== null) && (
@@ -209,6 +222,13 @@ function TeamRankings({ period, date, setToday, metric, setMetric, source, setSo
 
   return <>
     {error && <div className="notice page-error" role="alert">刷新失败，正在显示上次同步的排行。</div>}
+    
+    {/* 领奖台展示 TOP 1-3 */}
+    <PodiumDisplay members={data.users} />
+    
+    {/* 昨日冠军 */}
+    <YesterdayChampion />
+    
     <p className={styles.periodLabel}>
       {data.start}{data.start !== data.end && ` 至 ${data.end}`} · 北京时间 · {data.users.length} 位成员
       {teamGeminiTokens > 0 && ` · 含 Gemini 同步 ${formatUsageCount(teamGeminiTokens)} Tokens（等效 ${formatCnyFromUsd(teamGeminiUsd)}）`}
@@ -262,6 +282,7 @@ export default function TeamPage() {
   const [source, setSource] = useState<UsageSource>("all");
   const [currencyChoice, setCurrencyChoice] = useState("");
   return <>
+    <ChampionQuoteDialog />
     <WorkspaceHeader area="team" />
     <div className={styles.controls}>
       <div className="filters" role="group" aria-label="统计周期">{([["day", "日"], ["week", "周"], ["month", "月"]] as const).map(([key, label]) => <button key={key} type="button" className={`filter${period === key ? " active" : ""}`} aria-pressed={period === key} onClick={() => setPeriod(key)}>{label}</button>)}</div>
