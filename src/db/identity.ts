@@ -66,6 +66,8 @@ function identity() {
   };
   ensureColumn("users", "disabled_at", "TEXT");
   ensureColumn("users", "created_at", "TEXT");
+  ensureColumn("users", "avatar_data", "TEXT");
+  ensureColumn("users", "current_quote", "TEXT");
   ensureColumn("news_items", "content_json", "TEXT NOT NULL DEFAULT ''");
   identityDb = db;
   return db;
