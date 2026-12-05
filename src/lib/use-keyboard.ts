@@ -2,7 +2,7 @@
  * 键盘快捷键Hook和工具
  */
 
-import { useEffect, useCallback, useRef } from "react";
+import { useEffect, useRef } from "react";
 
 export type KeyboardShortcut = {
   key: string;
@@ -21,7 +21,9 @@ export type KeyboardShortcut = {
  */
 export function useKeyboardShortcuts(shortcuts: KeyboardShortcut[], enabled = true) {
   const shortcutsRef = useRef(shortcuts);
-  shortcutsRef.current = shortcuts;
+  useEffect(() => {
+    shortcutsRef.current = shortcuts;
+  }, [shortcuts]);
 
   useEffect(() => {
     if (!enabled) return;

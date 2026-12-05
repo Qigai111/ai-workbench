@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useCallback, type ReactNode } from "react";
 import { CheckCircle, XCircle, AlertCircle, Info, X } from "lucide-react";
 
 export type ToastType = "success" | "error" | "warning" | "info";
@@ -42,6 +42,7 @@ function ToastItem({ toast, onDismiss }: ToastItemProps) {
   const duration = toast.duration ?? 5000;
   const [progress, setProgress] = useState(100);
   const [isExiting, setIsExiting] = useState(false);
+  const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const icons = {
     success: <CheckCircle size={18} />,
@@ -51,26 +52,28 @@ function ToastItem({ toast, onDismiss }: ToastItemProps) {
   };
 
   const handleDismiss = useCallback(() => {
+    if (dismissTimer.current !== null) return;
     setIsExiting(true);
-    setTimeout(() => onDismiss(toast.id), 200);
+    dismissTimer.current = setTimeout(() => onDismiss(toast.id), 200);
   }, [toast.id, onDismiss]);
 
   // 自动消失和进度条
-  useState(() => {
+  useEffect(() => {
+    const start = performance.now();
     const interval = setInterval(() => {
-      setProgress((prev) => {
-        const next = prev - (100 / duration) * 50;
-        if (next <= 0) {
-          clearInterval(interval);
-          handleDismiss();
-          return 0;
-        }
-        return next;
-      });
+      setProgress(Math.max(0, 100 * (1 - (performance.now() - start) / duration)));
     }, 50);
+    const timeout = setTimeout(handleDismiss, duration);
 
-    return () => clearInterval(interval);
-  });
+    return () => {
+      clearInterval(interval);
+      clearTimeout(timeout);
+      if (dismissTimer.current !== null) {
+        clearTimeout(dismissTimer.current);
+        dismissTimer.current = null;
+      }
+    };
+  }, [duration, handleDismiss]);
 
   return (
     <div

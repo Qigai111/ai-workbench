@@ -26,7 +26,7 @@ export const GET = withWorkspace(async (request, { params }: { params: Promise<{
       avatarData: `default-${defaultAvatarId}`,
       isDefault: true,
     });
-  } catch (error) {
+  } catch {
     return NextResponse.json({ error: "获取头像失败" }, { status: 500 });
   }
 });

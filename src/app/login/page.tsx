@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
 import { LoginForm } from "@/components/LoginForm";
+import { ToastProvider } from "@/components/ToastProvider";
 import { WorkbenchBrand } from "@/components/WorkbenchBrand";
 import { librarySharePath } from "@/lib/library";
 
@@ -17,7 +18,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <h1>登录爱之家</h1>
         <p>{destination === "/" ? "查看你的 AI 用量、余额和套餐额度。" : "使用自己的工作台账号登录后，即可查看团队分享。"}</p>
         {updated === "1" && <div className="notice" role="status">登录信息已更新，请重新登录。</div>}
-        <LoginForm destination={destination} />
+        <ToastProvider><LoginForm destination={destination} /></ToastProvider>
         <p className="login-invite">首次使用？请联系管理员开通账户。</p>
       </div>
     </div>

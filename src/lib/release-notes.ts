@@ -8,6 +8,17 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 2,
+    version: "0.1.1",
+    publishedAt: "2026-12-05T19:45:00+08:00",
+    title: "账单操作反馈与工作台界面更新",
+    changes: [
+      { title: "付款和预算操作有即时反馈", description: "登记或删除付款、保存或清除预算后，账单页会显示操作结果。" },
+      { title: "首页和个人设置更易使用", description: "首页加载时显示内容占位，修改密码时显示新密码的强度。" },
+      { title: "适配深色显示和打印", description: "页面配色会跟随系统的深色设置，打印时会隐藏导航和操作按钮。" },
+    ],
+  },
+  {
     id: 1,
     version: "0.1.0",
     publishedAt: "2026-12-05T17:13:14+08:00",

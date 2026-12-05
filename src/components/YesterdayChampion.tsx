@@ -34,9 +34,9 @@ export function YesterdayChampion() {
       <div className={styles.content}>
         <div className={styles.name}>{name}</div>
         <div className={styles.quote}>
-          <span className={styles.quoteIcon}>"</span>
+          <span className={styles.quoteIcon}>&ldquo;</span>
           {quote}
-          <span className={styles.quoteIcon}>"</span>
+          <span className={styles.quoteIcon}>&rdquo;</span>
         </div>
       </div>
     </div>

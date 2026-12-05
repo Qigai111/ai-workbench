@@ -51,19 +51,17 @@ function UsageRanking({ users, metric, source }: { users: TeamMember[]; metric: 
     .map((member) => ({ member, value: memberMetricValue(member, metric, source) }))
     .sort((a, b) => compare(a.value, b.value) || a.member.label.localeCompare(b.member.label));
   
-  // 跳过前 3 名，因为它们在 PodiumDisplay 中显示
-  const rankedFrom4th = ranked.slice(3);
-  
   if (!ranked.some((item) => item.value !== null)) {
     return <p className="empty">{source === "gemini" ? "本周期暂无 Gemini 同步用量" : source === "api" ? "本周期暂无 API 中转用量" : "本周期暂无已报告用量"}</p>;
   }
-  
-  if (rankedFrom4th.length === 0) {
-    return <p className="empty">其他成员暂无用量数据</p>;
-  }
-  
-  return <ol className={styles.ranking} role="list" start={4}>{rankedFrom4th.map(({ member, value }, index) => {
-    const actualRank = index + 4; // 从第 4 名开始
+
+  const podium = ranked.filter((item): item is { member: TeamMember; value: number } => item.value !== null && item.value > 0).slice(0, 3);
+  const remaining = ranked.slice(podium.length);
+
+  return <>
+    <PodiumDisplay members={podium} metricLabel={metric === "requests" ? "请求数" : "Tokens"} />
+    {remaining.length > 0 && <ol className={styles.ranking} role="list" start={podium.length + 1}>{remaining.map(({ member, value }, index) => {
+    const actualRank = index + podium.length + 1;
     const partial = source !== "gemini" && (metric === "requests" ? member.partialRequests : member.partialTokens);
     const apiVal = metric === "requests"
       ? (member.apiRequests !== undefined ? member.apiRequests : member.requests)
@@ -91,7 +89,8 @@ function UsageRanking({ users, metric, source }: { users: TeamMember[]; metric: 
         {source === "gemini" && value !== null && gemCny && <small>等效 {gemCny}</small>}
       </span>
     </li>;
-  })}</ol>;
+    })}</ol>}
+  </>;
 }
 
 function memberUnifiedCny(member: TeamMember) {
@@ -222,9 +221,6 @@ function TeamRankings({ period, date, setToday, metric, setMetric, source, setSo
 
   return <>
     {error && <div className="notice page-error" role="alert">刷新失败，正在显示上次同步的排行。</div>}
-    
-    {/* 领奖台展示 TOP 1-3 */}
-    <PodiumDisplay members={data.users} />
     
     {/* 昨日冠军 */}
     <YesterdayChampion />

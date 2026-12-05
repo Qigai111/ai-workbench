@@ -21,7 +21,7 @@ export function useAutoRefresh(
 ) {
   const { interval = 300_000, staleTime = 300_000, enabled = true } = options;
   const [isStale, setIsStale] = useState(false);
-  const lastRefreshRef = useRef<number>(Date.now());
+  const [lastRefresh, setLastRefresh] = useState(Date.now);
   const isRefreshingRef = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -29,7 +29,7 @@ export function useAutoRefresh(
     isRefreshingRef.current = true;
     try {
       await refreshFn();
-      lastRefreshRef.current = Date.now();
+      setLastRefresh(Date.now());
       setIsStale(false);
     } finally {
       isRefreshingRef.current = false;
@@ -41,15 +41,18 @@ export function useAutoRefresh(
     if (!enabled) return;
 
     const checkStale = () => {
-      const elapsed = Date.now() - lastRefreshRef.current;
+      const elapsed = Date.now() - lastRefresh;
       setIsStale(elapsed > staleTime);
     };
 
-    checkStale();
+    const initialCheck = setTimeout(checkStale, 0);
     const timer = setInterval(checkStale, 60_000); // 每分钟检查一次
 
-    return () => clearInterval(timer);
-  }, [staleTime, enabled]);
+    return () => {
+      clearTimeout(initialCheck);
+      clearInterval(timer);
+    };
+  }, [staleTime, enabled, lastRefresh]);
 
   // 自动刷新
   useEffect(() => {
@@ -82,6 +85,6 @@ export function useAutoRefresh(
   return {
     refresh,
     isStale,
-    lastRefresh: lastRefreshRef.current,
+    lastRefresh,
   };
 }

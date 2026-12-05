@@ -57,7 +57,7 @@ export function ChampionQuoteDialog() {
       setTimeout(() => {
         window.location.reload();
       }, 2000);
-    } catch (err) {
+    } catch {
       setError("网络错误，请重试");
     } finally {
       setIsSubmitting(false);

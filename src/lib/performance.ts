@@ -2,7 +2,7 @@
  * 性能优化工具：防抖和节流
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * 防抖函数
@@ -54,22 +54,21 @@ export function throttle<T extends (...args: unknown[]) => unknown>(
  * @param callback 要防抖的回调函数
  * @param delay 延迟时间（毫秒）
  */
-export function useDebounce<T extends (...args: unknown[]) => unknown>(
-  callback: T,
+export function useDebounce<Args extends unknown[]>(
+  callback: (...args: Args) => unknown,
   delay: number
-): (...args: Parameters<T>) => void {
+): (...args: Args) => void {
   const callbackRef = useRef(callback);
-  callbackRef.current = callback;
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    callbackRef.current = callback;
+  }, [callback]);
+  useEffect(() => () => clearTimeout(timer.current), [delay]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const debouncedCallback = useCallback(
-    debounce((...args: unknown[]) => {
-      callbackRef.current(...(args as Parameters<T>));
-    }, delay),
-    [delay]
-  );
-
-  return debouncedCallback as (...args: Parameters<T>) => void;
+  return useCallback((...args: Args) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => callbackRef.current(...args), delay);
+  }, [delay]);
 }
 
 /**
@@ -77,22 +76,25 @@ export function useDebounce<T extends (...args: unknown[]) => unknown>(
  * @param callback 要节流的回调函数
  * @param limit 时间限制（毫秒）
  */
-export function useThrottle<T extends (...args: unknown[]) => unknown>(
-  callback: T,
+export function useThrottle<Args extends unknown[]>(
+  callback: (...args: Args) => unknown,
   limit: number
-): (...args: Parameters<T>) => void {
+): (...args: Args) => void {
   const callbackRef = useRef(callback);
-  callbackRef.current = callback;
+  const lastCall = useRef(-Infinity);
+  useEffect(() => {
+    callbackRef.current = callback;
+  }, [callback]);
+  useEffect(() => {
+    lastCall.current = -Infinity;
+  }, [limit]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const throttledCallback = useCallback(
-    throttle((...args: unknown[]) => {
-      callbackRef.current(...(args as Parameters<T>));
-    }, limit),
-    [limit]
-  );
-
-  return throttledCallback as (...args: Parameters<T>) => void;
+  return useCallback((...args: Args) => {
+    const now = performance.now();
+    if (now - lastCall.current < limit) return;
+    lastCall.current = now;
+    callbackRef.current(...args);
+  }, [limit]);
 }
 
 /**
@@ -115,6 +117,3 @@ export function useDebouncedValue<T>(value: T, delay: number): T {
 
   return debouncedValue;
 }
-
-// useState import
-import { useState } from "react";

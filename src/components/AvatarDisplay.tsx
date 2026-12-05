@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { User, Bot, Sparkles, Zap, Trophy } from "lucide-react";
 import styles from "./Avatar.module.css";
 
@@ -17,12 +18,13 @@ const defaultAvatars = [
 
 export function AvatarDisplay({ avatarData, userId, size = "medium" }: AvatarDisplayProps) {
   const sizeClass = size === "small" ? styles.small : size === "large" ? styles.large : styles.medium;
+  const pixels = size === "small" ? 32 : size === "large" ? 80 : 48;
 
   // 如果有自定义头像
   if (avatarData && avatarData.startsWith("data:image")) {
     return (
       <div className={`${styles.avatar} ${sizeClass}`}>
-        <img src={avatarData} alt="用户头像" className={styles.image} />
+        <Image src={avatarData} alt="用户头像" width={pixels} height={pixels} unoptimized className={styles.image} />
       </div>
     );
   }
