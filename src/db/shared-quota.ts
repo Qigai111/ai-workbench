@@ -657,6 +657,7 @@ export function readHomeSharedQuotas(userId: number, nowMs = Date.now()): HomeSh
     return {
       poolId: pool.id,
       poolName: pool.name,
+      memberCount: pool.members.length,
       cnyRate: pool.cnyRate,
       modelPool: primary?.modelPool ?? "gemini",
       active5h,

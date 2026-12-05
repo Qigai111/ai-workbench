@@ -23,16 +23,20 @@ function QuotaWindowBar({
   label,
   window,
   cnyRate,
+  isSolo,
 }: {
   label: string;
   window: NonNullable<HomeSharedQuotaSummary["active5h"]>;
   cnyRate: number;
+  isSolo: boolean;
 }) {
   const tone = window.remainingPercent <= 15 ? " critical" : window.remainingPercent <= 35 ? " warning" : "";
-  const shareText = window.myAttributedQuotaPercent !== null
-    ? `你约占 ${window.myAttributedQuotaPercent.toFixed(1)}%`
-    : "你约占 未知";
-  const costText = window.myCostUsd > 0 ? ` · ${fmtUsd(window.myCostUsd)} (${fmtCny(window.myCostUsd, cnyRate)})` : "";
+  const costPair = `${fmtUsd(window.myCostUsd)} (${fmtCny(window.myCostUsd, cnyRate)})`;
+  const footText = isSolo
+    ? window.myCostUsd > 0
+      ? `本轮等效消耗 ${costPair}`
+      : `本轮已用 ${window.usedPercent.toFixed(1)}%`
+    : `${window.myAttributedQuotaPercent !== null ? `你约占 ${window.myAttributedQuotaPercent.toFixed(1)}%` : "你约占 未知"}${window.myCostUsd > 0 ? ` · ${costPair}` : ""}`;
   return (
     <div className="plan-row">
       <div className="plan-row-head">
@@ -42,34 +46,39 @@ function QuotaWindowBar({
       <div className="plan-bar" aria-hidden="true">
         <div className={`plan-bar-fill${tone}`} style={{ width: `${Math.min(100, Math.max(0, window.remainingPercent))}%` }} />
       </div>
-      <div className="plan-row-foot">{shareText}{costText}</div>
+      <div className="plan-row-foot">{footText}</div>
       <time className="plan-row-foot" dateTime={window.resetAt}>{formatResetShort(window.resetAt)}</time>
     </div>
   );
 }
 
 export function SharedQuotaCard({ pool }: { pool: HomeSharedQuotaSummary }) {
-  const incomplete = Boolean((pool.active5h && !pool.active5h.isComplete) || (pool.activeWeekly && !pool.activeWeekly.isComplete));
+  const isSolo = pool.memberCount <= 1;
+  const incomplete = !isSolo && Boolean((pool.active5h && !pool.active5h.isComplete) || (pool.activeWeekly && !pool.activeWeekly.isComplete));
   return (
-    <article className="resource-card" aria-label={`共享额度 ${pool.poolName}`}>
+    <article className="resource-card" aria-label={`${isSolo ? "个人 Gemini 额度" : "共享额度"} ${pool.poolName}`}>
       <div className="resource-top">
         <div>
           <h3 className="resource-name">{pool.poolName}</h3>
-          <div className="resource-sub">Antigravity 共享套餐 · {modelPoolLabels[pool.modelPool]}</div>
+          <div className="resource-sub">
+            {isSolo ? "Antigravity 个人独享" : "Antigravity 共享套餐"} · {modelPoolLabels[pool.modelPool]}
+          </div>
         </div>
-        <Link className="text-link" href="/ai/quota">分摊详情 <ArrowUpRight size={14} /></Link>
+        <Link className="text-link" href="/ai/quota">{isSolo ? "用量详情" : "分摊详情"} <ArrowUpRight size={14} /></Link>
       </div>
       {pool.active5h || pool.activeWeekly ? (
         <div className="resource-windows">
-          {pool.active5h && <QuotaWindowBar label="5 小时额度" window={pool.active5h} cnyRate={pool.cnyRate} />}
-          {pool.activeWeekly && <QuotaWindowBar label="周额度" window={pool.activeWeekly} cnyRate={pool.cnyRate} />}
+          {pool.active5h && <QuotaWindowBar label="5 小时额度" window={pool.active5h} cnyRate={pool.cnyRate} isSolo={isSolo} />}
+          {pool.activeWeekly && <QuotaWindowBar label="周额度" window={pool.activeWeekly} cnyRate={pool.cnyRate} isSolo={isSolo} />}
         </div>
       ) : (
-        <p className="resource-sub">已加入共享池，等待客户端上报总池额度与用量</p>
+        <p className="resource-sub">
+          {isSolo ? "个人额度池已创建，等待本机同步客户端上报额度与用量" : "已加入共享池，等待客户端上报总池额度与用量"}
+        </p>
       )}
       <div className="resource-footer">
         <span className="resource-status">
-          {pool.sampledAt ? `采样于 ${formatQuotaTime(pool.sampledAt)}` : "等待总池快照"}
+          {pool.sampledAt ? `采样于 ${formatQuotaTime(pool.sampledAt)}` : "等待额度快照"}
         </span>
         {incomplete && <span className="resource-status stale">含未同步成员 · 待校准</span>}
       </div>

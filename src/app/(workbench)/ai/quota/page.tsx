@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
-import { Download, Plus, RefreshCw, SlidersHorizontal, Users } from "lucide-react";
+import { Suspense, useState, useSyncExternalStore } from "react";
+import { useSearchParams } from "next/navigation";
+import { Download, Plus, RefreshCw, SlidersHorizontal, User, Users } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { formatQuotaTime } from "@/components/CodexQuota";
 import { Modal } from "@/components/Modal";
@@ -93,12 +94,14 @@ function CycleCard({
   currentUserId,
   cnyRate,
   nowMs,
+  isSolo,
   onOpenManual,
 }: {
   cycle: CycleAttribution;
   currentUserId: number;
   cnyRate: number;
   nowMs: number;
+  isSolo: boolean;
   onOpenManual: (windowKind: WindowKind) => void;
 }) {
   const severity = remainingSeverity(cycle.remainingPercent);
@@ -112,14 +115,16 @@ function CycleCard({
           <h2>{windowKindLabels[cycle.windowKind]}</h2>
           <p className={styles.cycleMeta}>
             {cycle.isFallbackWindow
-              ? "按最近滚动窗口统计 · 尚未收到本轮总池剩余额度"
+              ? isSolo
+                ? "按最近滚动窗口统计 · 尚未收到本轮剩余百分比"
+                : "按最近滚动窗口统计 · 尚未收到本轮总池剩余额度"
               : `${fmtCountdown(cycle.resetAt, nowMs)}（${cycle.resetAt ? formatQuotaTime(cycle.resetAt) : "未知"}）`}
           </p>
         </div>
         <div className={styles.pillRow}>
-          {cycle.isFallbackWindow && <span className="tag warn">待推送总池额度</span>}
+          {cycle.isFallbackWindow && <span className="tag warn">{isSolo ? "待推送剩余额度" : "待推送总池额度"}</span>}
           {!cycle.isFallbackWindow && cycle.estimatedFullCycleUsd !== null && (
-            <span className="tag cyan" title="按当前全员上报等效金额 ÷ 总池已用百分比反推">
+            <span className="tag cyan" title={isSolo ? "按本轮已上报等效金额 ÷ 已用百分比反推" : "按当前全员上报等效金额 ÷ 总池已用百分比反推"}>
               估算满额 ≈ {fmtUsd(cycle.estimatedFullCycleUsd)}
             </span>
           )}
@@ -147,12 +152,16 @@ function CycleCard({
             {usedPct !== null && <span className={styles.quotaSub}> · 已用 {usedPct.toFixed(1)}%</span>}
           </div>
           <span className={styles.quotaSub}>
-            已上报合计 {fmtUsd(cycle.totalCostUsd)}（{fmtCny(cycle.totalCostUsd, cnyRate)}）
+            {isSolo ? "本轮等效消耗" : "已上报合计"} {fmtUsd(cycle.totalCostUsd)}（{fmtCny(cycle.totalCostUsd, cnyRate)}）
           </span>
         </div>
 
-        <div className={styles.segmentedBar} role="img" aria-label="成员占用比例条">
-          {usedPct !== null && cycle.totalCostUsd > 0 ? (
+        <div className={styles.segmentedBar} role="img" aria-label={isSolo ? "已用额度进度条" : "成员占用比例条"}>
+          {isSolo ? (
+            usedPct !== null && usedPct > 0 ? (
+              <div className="plan-bar-fill" style={{ width: `${Math.min(100, usedPct)}%` }} />
+            ) : null
+          ) : usedPct !== null && cycle.totalCostUsd > 0 ? (
             cycle.members.map((member, index) => {
               const width = member.attributedQuotaPercent ?? 0;
               if (width <= 0) return null;
@@ -185,15 +194,24 @@ function CycleCard({
 
         <p className={styles.quotaSub}>
           {cycle.sampledAt
-            ? `总池采样 ${formatQuotaTime(cycle.sampledAt)}（北京时间） · 周期起点 ${formatQuotaTime(cycle.cycleStartAt)}`
+            ? `${isSolo ? "额度采样" : "总池采样"} ${formatQuotaTime(cycle.sampledAt)}（北京时间） · 周期起点 ${formatQuotaTime(cycle.cycleStartAt)}`
             : `统计区间自 ${formatQuotaTime(cycle.cycleStartAt)} 起`}
         </p>
       </div>
 
       {!cycle.isComplete && cycle.pendingMembers.length > 0 && (
         <div className="notice" role="status">
-          <strong>待校准：</strong>
-          {cycle.pendingMembers.join("、")} 近期未同步，当前占比仅反映已同步成员；对方补传后将自动重算。
+          {isSolo ? (
+            <>
+              <strong>待同步：</strong>
+              本机客户端近期尚未上报，在电脑运行同步脚本或保持定时任务开启后将自动更新。
+            </>
+          ) : (
+            <>
+              <strong>待校准：</strong>
+              {cycle.pendingMembers.join("、")} 近期未同步，当前占比仅反映已同步成员；对方补传后将自动重算。
+            </>
+          )}
         </div>
       )}
 
@@ -218,10 +236,9 @@ function CycleCard({
               <div className={styles.memberRow}>
                 <div>
                   <div className={styles.memberIdentity}>
-                    <span className={`${styles.swatch} ${swatchClass}`} aria-hidden="true" />
+                    {!isSolo && <span className={`${styles.swatch} ${swatchClass}`} aria-hidden="true" />}
                     <span className={styles.memberName}>
-                      {member.label}
-                      {member.userId === currentUserId ? "（你）" : ""}
+                      {isSolo ? "本轮个人用量明细" : `${member.label}${member.userId === currentUserId ? "（你）" : ""}`}
                     </span>
                     <span className={`secondary-text ${syncClass}`}>{syncLabel}</span>
                   </div>
@@ -232,20 +249,31 @@ function CycleCard({
                   </div>
                 </div>
                 <div className={styles.memberMetric}>
-                  <div className={styles.memberQuota}>
-                    {member.attributedQuotaPercent !== null
-                      ? `约占 ${member.attributedQuotaPercent.toFixed(1)}%`
-                      : member.sharePercent !== null
-                        ? `${member.sharePercent.toFixed(1)}%`
-                        : "—"}
-                  </div>
-                  <div className={styles.memberShare}>
-                    {member.attributedQuotaPercent !== null && member.sharePercent !== null
-                      ? `占已用 ${member.sharePercent.toFixed(1)}%`
-                      : member.sharePercent !== null
-                        ? "金额占比"
-                        : "本轮无用量"}
-                  </div>
+                  {isSolo ? (
+                    <>
+                      <div className={styles.memberQuota}>{fmtUsd(member.costUsd)}</div>
+                      <div className={styles.memberShare}>
+                        {member.costUsd > 0 ? `约 ${fmtCny(member.costUsd, cnyRate)}` : "本轮无用量"}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className={styles.memberQuota}>
+                        {member.attributedQuotaPercent !== null
+                          ? `约占 ${member.attributedQuotaPercent.toFixed(1)}%`
+                          : member.sharePercent !== null
+                            ? `${member.sharePercent.toFixed(1)}%`
+                            : "—"}
+                      </div>
+                      <div className={styles.memberShare}>
+                        {member.attributedQuotaPercent !== null && member.sharePercent !== null
+                          ? `占已用 ${member.sharePercent.toFixed(1)}%`
+                          : member.sharePercent !== null
+                            ? "金额占比"
+                            : "本轮无用量"}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -253,7 +281,7 @@ function CycleCard({
             return (
               <li key={member.userId}>
                 {member.models.length > 0 ? (
-                  <details className={styles.memberDetails}>
+                  <details className={styles.memberDetails} open={isSolo}>
                     <summary>{rowContent}</summary>
                     <div className={styles.modelBreakdown}>
                       {member.models.map((item) => (
@@ -278,7 +306,11 @@ function CycleCard({
   );
 }
 
-export default function SharedQuotaPage() {
+function SharedQuotaPageInner() {
+  const searchParams = useSearchParams();
+  const initialCreateParam = searchParams.get("create");
+  const initialCreateMode: "solo" | "shared" = initialCreateParam === "shared" ? "shared" : "solo";
+
   const state = useApi<SharedQuotaPayload>(ENDPOINT, {
     currentUserId: 0,
     now: "",
@@ -295,10 +327,30 @@ export default function SharedQuotaPage() {
   const [sshTarget, setSshTarget] = useState("");
 
   // Modal states
-  const [createOpen, setCreateOpen] = useState(false);
-  const [newPoolName, setNewPoolName] = useState("Gemini 共享套餐");
+  const [createOpen, setCreateOpen] = useState(initialCreateParam === "solo" || initialCreateParam === "shared");
+  const [createMode, setCreateMode] = useState<"solo" | "shared">(initialCreateMode);
+  const [newPoolName, setNewPoolName] = useState(initialCreateMode === "solo" ? "我的 Gemini 额度" : "Gemini 共享套餐");
   const [newPoolRate, setNewPoolRate] = useState(String(DEFAULT_CNY_RATE));
   const [newPoolMembers, setNewPoolMembers] = useState<number[]>([]);
+
+  function openCreateModal(mode: "solo" | "shared") {
+    setCreateMode(mode);
+    setNewPoolName(mode === "solo" ? "我的 Gemini 额度" : "Gemini 共享套餐");
+    setNewPoolMembers([]);
+    setCreateOpen(true);
+  }
+
+  function switchCreateMode(nextMode: "solo" | "shared") {
+    setCreateMode(nextMode);
+    if (nextMode === "solo") {
+      setNewPoolMembers([]);
+      if (newPoolName === "Gemini 共享套餐" || !newPoolName.trim()) {
+        setNewPoolName("我的 Gemini 额度");
+      }
+    } else if (newPoolName === "我的 Gemini 额度" || !newPoolName.trim()) {
+      setNewPoolName("Gemini 共享套餐");
+    }
+  }
 
   const [membersOpen, setMembersOpen] = useState(false);
   const [addMemberUserId, setAddMemberUserId] = useState("");
@@ -336,14 +388,17 @@ export default function SharedQuotaPage() {
   async function handleCreatePool(event: React.FormEvent) {
     event.preventDefault();
     const rate = Number(newPoolRate);
+    const isSoloCreate = createMode === "solo";
     const result = await runAction<{ ok: boolean; poolId: number }>(
       {
         action: "create_pool",
         name: newPoolName.trim(),
-        memberUserIds: newPoolMembers,
+        memberUserIds: isSoloCreate ? [] : newPoolMembers,
         cnyRate: Number.isFinite(rate) ? rate : DEFAULT_CNY_RATE,
       },
-      "共享额度池已创建。请在下方生成上传密钥并完成本机同步配对。",
+      isSoloCreate
+        ? "个人 Gemini 额度池已创建（仅自己可见）。请在下方生成上传密钥并配对本机同步客户端。"
+        : "共享额度池已创建。请在下方生成上传密钥并完成本机同步配对。",
     );
     if (result?.poolId) {
       setSelectedPoolId(result.poolId);
@@ -451,11 +506,13 @@ export default function SharedQuotaPage() {
     ? state.data.workspaceUsers.filter((u) => !activePool.members.some((m) => m.userId === u.id))
     : [];
 
+  const activeIsSolo = Boolean(activePool && activePool.members.length <= 1);
+
   return (
     <>
       <WorkspaceHeader area="ai">
-        <button type="button" className="button primary small" onClick={() => setCreateOpen(true)}>
-          <Plus size={15} aria-hidden="true" /> 新建共享池
+        <button type="button" className="button primary small" onClick={() => openCreateModal("solo")}>
+          <Plus size={15} aria-hidden="true" /> 新建额度池
         </button>
         <button type="button" className="button small" onClick={() => void state.refresh()}>
           <RefreshCw size={14} aria-hidden="true" /> 刷新
@@ -464,17 +521,20 @@ export default function SharedQuotaPage() {
 
       {state.error && <div className="notice page-error" role="alert">{state.error}</div>}
       {message && <p className="notice page-error" role="status">{message}</p>}
-      {state.loading && <p className="empty" role="status">正在读取共享额度…</p>}
+      {state.loading && <p className="empty" role="status">正在读取 Gemini 额度…</p>}
 
       {!state.loading && state.data.pools.length === 0 && (
         <section className={styles.emptyHero}>
-          <h2>还没有共享额度池</h2>
+          <h2>接入 Antigravity / Gemini 实时额度</h2>
           <p>
-            和几位同伴共用同一个 Antigravity / Gemini 套餐时，创建共享额度池并添加共用成员（仅池内成员可见）。每人通过本机只读同步工具定时上传 15 分钟分桶用量，工作台会按真实 5 小时和周重置周期自动换算各人占用比例。
+            <strong>支持个人独享（无需 Google 家庭共享）</strong>，也支持和熟人合租共享套餐。在电脑运行只读同步工具定时上报 15 分钟用量与 5h/周剩余比例，多台电脑用同一密钥自动累加；个人独享池严格隔离，仅自己可见。
           </p>
           <div className="detail-actions">
-            <button type="button" className="button primary" onClick={() => setCreateOpen(true)}>
-              <Plus size={16} aria-hidden="true" /> 创建第一个共享额度池
+            <button type="button" className="button primary" onClick={() => openCreateModal("solo")}>
+              <User size={15} aria-hidden="true" /> 新建个人 Gemini 额度（独享）
+            </button>
+            <button type="button" className="button" onClick={() => openCreateModal("shared")}>
+              <Users size={15} aria-hidden="true" /> 新建多人共享池（合租分摊）
             </button>
           </div>
         </section>
@@ -487,18 +547,22 @@ export default function SharedQuotaPage() {
               {state.data.pools.length > 1 ? (
                 <select
                   className="analytics-input"
-                  aria-label="选择共享额度池"
+                  aria-label="选择 Gemini 额度池"
                   value={activePool.id}
                   onChange={(event) => setSelectedPoolId(Number(event.target.value))}
                 >
                   {state.data.pools.map((pool) => (
-                    <option key={pool.id} value={pool.id}>{pool.name}</option>
+                    <option key={pool.id} value={pool.id}>
+                      {pool.name}{pool.members.length <= 1 ? "（个人独享）" : `（${pool.members.length} 人共享）`}
+                    </option>
                   ))}
                 </select>
               ) : (
                 <span className={styles.poolTitle}>{activePool.name}</span>
               )}
-              <span className="tag">{activePool.members.length} 位成员</span>
+              <span className={`tag ${activeIsSolo ? "cyan" : ""}`}>
+                {activeIsSolo ? "个人独享 · 仅自己可见" : `${activePool.members.length} 位成员共享`}
+              </span>
               <span className="secondary-text">参考汇率 1 USD = ¥{activePool.cnyRate}</span>
             </div>
 
@@ -506,10 +570,10 @@ export default function SharedQuotaPage() {
               {activePool.role === "owner" && (
                 <>
                   <button type="button" className="button small" onClick={() => setMembersOpen(true)}>
-                    <Users size={14} aria-hidden="true" /> 管理成员
+                    <Users size={14} aria-hidden="true" /> {activeIsSolo ? "邀请成员转为共享" : "管理成员"}
                   </button>
                   <button type="button" className="button small danger" disabled={busy} onClick={() => void handleArchivePool()}>
-                    归档共享池
+                    {activeIsSolo ? "归档额度池" : "归档共享池"}
                   </button>
                 </>
               )}
@@ -537,6 +601,7 @@ export default function SharedQuotaPage() {
                 currentUserId={state.data.currentUserId}
                 cnyRate={activePool.cnyRate}
                 nowMs={nowMs}
+                isSolo={activeIsSolo}
                 onOpenManual={openManualModal}
               />
             )}
@@ -546,6 +611,7 @@ export default function SharedQuotaPage() {
                 currentUserId={state.data.currentUserId}
                 cnyRate={activePool.cnyRate}
                 nowMs={nowMs}
+                isSolo={activeIsSolo}
                 onOpenManual={openManualModal}
               />
             )}
@@ -555,7 +621,7 @@ export default function SharedQuotaPage() {
             <section className={styles.panelCard}>
               <details className="resource-details" style={{ marginTop: 0, borderTop: 0 }}>
                 <summary>
-                  <span>历史周期分摊（共 {activeModelView.history.length} 轮）</span>
+                  <span>{activeIsSolo ? "历史周期记录" : "历史周期分摊"}（共 {activeModelView.history.length} 轮）</span>
                   <span className="secondary-text">按重置时间自动归档</span>
                 </summary>
                 <div className={styles.historyList} style={{ marginTop: 12 }}>
@@ -566,18 +632,20 @@ export default function SharedQuotaPage() {
                           {windowKindLabels[item.windowKind]} · {formatQuotaTime(item.cycleStartAt)} ~ {item.resetAt ? formatQuotaTime(item.resetAt) : "未知"}
                         </strong>
                         <span className="secondary-text">
-                          总已用 {item.usedPercent !== null ? `${item.usedPercent.toFixed(1)}%` : "未知"} · 合计 {fmtUsd(item.totalCostUsd)}
-                          {!item.isComplete ? " · 含未补齐成员" : ""}
+                          已用 {item.usedPercent !== null ? `${item.usedPercent.toFixed(1)}%` : "未知"} · {activeIsSolo ? "等效消耗" : "合计"} {fmtUsd(item.totalCostUsd)}
+                          {!activeIsSolo && !item.isComplete ? " · 含未补齐成员" : ""}
                         </span>
                       </div>
-                      <div className={styles.historyShares}>
-                        {item.members.map((m) => (
-                          <span key={m.userId}>
-                            {m.label}：{m.attributedQuotaPercent !== null ? `占套餐 ${m.attributedQuotaPercent.toFixed(1)}%` : "—"}（{fmtUsd(m.costUsd)}
-                            {m.sharePercent !== null ? ` / ${m.sharePercent.toFixed(1)}%` : ""}）
-                          </span>
-                        ))}
-                      </div>
+                      {!activeIsSolo && (
+                        <div className={styles.historyShares}>
+                          {item.members.map((m) => (
+                            <span key={m.userId}>
+                              {m.label}：{m.attributedQuotaPercent !== null ? `占套餐 ${m.attributedQuotaPercent.toFixed(1)}%` : "—"}（{fmtUsd(m.costUsd)}
+                              {m.sharePercent !== null ? ` / ${m.sharePercent.toFixed(1)}%` : ""}）
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -740,17 +808,42 @@ export default function SharedQuotaPage() {
       )}
 
       {createOpen && (
-        <Modal title="新建共享额度池" onClose={() => setCreateOpen(false)}>
+        <Modal title={createMode === "solo" ? "新建个人 Gemini 额度" : "新建多人共享额度池"} onClose={() => setCreateOpen(false)}>
           <form className="form" onSubmit={(e) => void handleCreatePool(e)}>
+            <div className="ledger-controls" role="group" aria-label="额度池使用模式">
+              <button
+                type="button"
+                aria-pressed={createMode === "solo"}
+                onClick={() => switchCreateMode("solo")}
+              >
+                <User size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} aria-hidden="true" />
+                个人独享（无需家庭共享）
+              </button>
+              <button
+                type="button"
+                aria-pressed={createMode === "shared"}
+                onClick={() => switchCreateMode("shared")}
+              >
+                <Users size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} aria-hidden="true" />
+                多人共享（合租分摊）
+              </button>
+            </div>
+
+            <p className="secondary-text" style={{ margin: 0 }}>
+              {createMode === "solo"
+                ? "仅自己可见、数据完全隔离。直接用你本机登录的 Antigravity / Gemini 账号同步 5h 与周额度（多台电脑复用同一上传密钥会自动累加），以后想合租也可以随时邀请成员。"
+                : "和几位熟人共用同一份 Gemini / Antigravity 套餐时使用；池内成员各自运行本机同步客户端，自动按真实用量换算分摊占比。"}
+            </p>
+
             <div className="field">
-              <label htmlFor="pool-name">共享池名称</label>
+              <label htmlFor="pool-name">{createMode === "solo" ? "额度名称" : "共享池名称"}</label>
               <input
                 id="pool-name"
                 required
                 maxLength={48}
                 value={newPoolName}
                 onChange={(e) => setNewPoolName(e.target.value)}
-                placeholder="例如：Gemini 共享套餐"
+                placeholder={createMode === "solo" ? "例如：我的 Gemini 额度" : "例如：Gemini 共享套餐"}
               />
             </div>
             <div className="field">
@@ -765,35 +858,39 @@ export default function SharedQuotaPage() {
                 onChange={(e) => setNewPoolRate(e.target.value)}
               />
             </div>
-            <div className="field">
-              <label>选择共同使用的工作台成员（创建后仍可随时增删）</label>
-              {otherWorkspaceUsers.length === 0 ? (
-                <p className="secondary-text">当前工作台只有你一位用户。后续在服务器用 <code>npm run user -- add &lt;用户名&gt;</code> 开通成员账号后，点「管理成员」加入即可。</p>
-              ) : (
-                <div className={styles.memberPicker}>
-                  {otherWorkspaceUsers.map((user) => {
-                    const checked = newPoolMembers.includes(user.id);
-                    return (
-                      <label className="check-label" key={user.id}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            setNewPoolMembers((prev) =>
-                              e.target.checked ? [...prev, user.id] : prev.filter((id) => id !== user.id),
-                            );
-                          }}
-                        />
-                        {user.label}
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            {createMode === "shared" && (
+              <div className="field">
+                <label>选择共同使用的工作台成员（创建后仍可随时增删）</label>
+                {otherWorkspaceUsers.length === 0 ? (
+                  <p className="secondary-text">当前工作台只有你一位用户。后续站长在「管理后台」开通成员账号后，点「管理成员」加入即可。</p>
+                ) : (
+                  <div className={styles.memberPicker}>
+                    {otherWorkspaceUsers.map((user) => {
+                      const checked = newPoolMembers.includes(user.id);
+                      return (
+                        <label className="check-label" key={user.id}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setNewPoolMembers((prev) =>
+                                e.target.checked ? [...prev, user.id] : prev.filter((id) => id !== user.id),
+                              );
+                            }}
+                          />
+                          {user.label}
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="form-actions">
               <button type="button" className="button" onClick={() => setCreateOpen(false)}>取消</button>
-              <button type="submit" className="button primary" disabled={busy || !newPoolName.trim()}>创建共享池</button>
+              <button type="submit" className="button primary" disabled={busy || !newPoolName.trim()}>
+                {createMode === "solo" ? "创建个人 Gemini 额度" : "创建共享池"}
+              </button>
             </div>
           </form>
         </Modal>
@@ -841,7 +938,7 @@ export default function SharedQuotaPage() {
                 <button type="submit" className="button primary" disabled={busy || !addMemberUserId}>加入共享池</button>
               </form>
             ) : (
-              <p className="secondary-text">所有工作台用户都已加入该共享池。如需新增成员，请在服务器运行 <code>npm run user -- add &lt;用户名&gt;</code>。</p>
+              <p className="secondary-text">所有工作台用户都已加入该额度池。如需新增成员，可由站长在「管理后台」生成邀请链接或新建账号。</p>
             )}
 
             <div className="form-actions">
@@ -894,5 +991,13 @@ export default function SharedQuotaPage() {
         </Modal>
       )}
     </>
+  );
+}
+
+export default function SharedQuotaPage() {
+  return (
+    <Suspense fallback={<p className="empty" role="status">正在读取 Gemini 额度…</p>}>
+      <SharedQuotaPageInner />
+    </Suspense>
   );
 }

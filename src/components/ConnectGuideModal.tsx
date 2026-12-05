@@ -13,6 +13,7 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
+  User,
   Users,
 } from "lucide-react";
 import { apiRequest } from "@/components/ClientPage";
@@ -86,9 +87,9 @@ const SCENARIO_CARDS: ReadonlyArray<{
   },
   {
     id: "local_shared",
-    title: "Codex / 熟人共享",
-    badge: "本机同步 / 合租",
-    desc: "想同步本机 Codex 额度，或和熟人合租 Gemini / Antigravity 按真实用量分摊。",
+    title: "Gemini / Codex 同步",
+    badge: "个人独享 / 合租",
+    desc: "个人独享 Gemini（无需家庭共享）、熟人共享额度池，或本机 Codex 额度同步。",
     icon: "laptop",
   },
 ];
@@ -305,7 +306,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
     : target === "subscription"
       ? "接入指引 · 登记常规包月订阅"
       : target === "local_shared"
-        ? "接入指引 · 本机同步与熟人共享额度"
+        ? "接入指引 · Gemini（个人独享/共享）与 Codex 本机同步"
         : `接入指引 · ${activeGuide?.title ?? "接入账户"}`;
 
   return (
@@ -654,20 +655,20 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
       {target === "local_shared" && (
         <div className={styles.wizardBody}>
           <div className={styles.wizardChoiceList}>
-            <div className={styles.card} style={{ boxShadow: "none", background: "var(--panel-soft)", gap: 10 }}>
+            <div className={styles.card} style={{ boxShadow: "none", background: "var(--accent-soft)", borderColor: "var(--accent-line)", gap: 10 }}>
               <div className={styles.cardHead}>
                 <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <Laptop size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
-                  个人 Codex 本机额度同步
+                  <User size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
+                  个人独享 Gemini（Antigravity）
                 </strong>
-                <span className="tag cyan">Windows 一键脚本</span>
+                <span className="tag cyan">无需家庭共享 · 仅自己可见</span>
               </div>
               <p className={styles.itemMuted}>
-                生成一次性上传密钥并下载 PowerShell 配置脚本，即可从本机 Codex 桌面端自动同步 5 小时/周额度窗口，无需把账号密码存到服务器。
+                单人使用 Antigravity CLI / 桌面端即可直接接入：只读同步本机 5 小时/周剩余额度与等效花费，数据严格私有，多台电脑复用同一上传密钥自动累加。
               </p>
               <div>
-                <Link className="button small primary" href="/ai/codex-connector" onClick={onClose}>
-                  前往 Codex 本机同步 <ArrowRight size={14} aria-hidden="true" />
+                <Link className="button small primary" href="/ai/quota?create=solo" onClick={onClose}>
+                  新建个人 Gemini 额度 <ArrowRight size={14} aria-hidden="true" />
                 </Link>
               </div>
             </div>
@@ -676,16 +677,34 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
               <div className={styles.cardHead}>
                 <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <Users size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
-                  熟人共享额度池（Gemini / Antigravity）
+                  熟人共享 Gemini 额度池
                 </strong>
-                <span className="tag cyan">多设备自动累加</span>
+                <span className="tag">多人合租 · 自动分摊</span>
               </div>
               <p className={styles.itemMuted}>
-                加入站内共享额度池后生成个人上报令牌，本机 `agy-quota-sync` 自动统计用量占比（多台电脑复用同一令牌会自动累加）。
+                和几位熟人共用同一个 Antigravity / Gemini 套餐时，创建共享池并添加成员，每人用本机脚本同步后自动按真实用量换算占比。
               </p>
               <div>
-                <Link className="button small primary" href="/ai/quota" onClick={onClose}>
-                  前往共享额度 <ArrowRight size={14} aria-hidden="true" />
+                <Link className="button small" href="/ai/quota?create=shared" onClick={onClose}>
+                  前往共享额度池 <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+
+            <div className={styles.card} style={{ boxShadow: "none", background: "var(--panel-soft)", gap: 10 }}>
+              <div className={styles.cardHead}>
+                <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <Laptop size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
+                  个人 Codex 本机额度同步
+                </strong>
+                <span className="tag">Windows 一键脚本</span>
+              </div>
+              <p className={styles.itemMuted}>
+                生成一次性上传密钥并下载 PowerShell 配置脚本，即可从本机 Codex 桌面端自动同步 5 小时/周额度窗口，无需把账号密码存到服务器。
+              </p>
+              <div>
+                <Link className="button small" href="/ai/codex-connector" onClick={onClose}>
+                  前往 Codex 本机同步 <ArrowRight size={14} aria-hidden="true" />
                 </Link>
               </div>
             </div>

@@ -282,6 +282,7 @@ export interface SharedQuotaPoolReport {
 export interface HomeSharedQuotaSummary {
   poolId: number;
   poolName: string;
+  memberCount: number;
   cnyRate: number;
   modelPool: ModelPool;
   active5h: {

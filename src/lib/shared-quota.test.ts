@@ -295,6 +295,7 @@ describe("shared quota pricing & attribution", () => {
     // Overview API exposes home summary card for Alice & Bob, NOT for outsider
     const aliceOverview = await (await overview(req("/api/overview", { cookie: aliceCookie }))).json();
     expect(aliceOverview.sharedQuotas).toHaveLength(1);
+    expect(aliceOverview.sharedQuotas[0].memberCount).toBe(2);
     expect(aliceOverview.sharedQuotas[0].active5h.myAttributedQuotaPercent).toBeCloseTo(24, 1);
     const outsiderOverview = await (await overview(req("/api/overview", { cookie: outsiderCookie }))).json();
     expect(outsiderOverview.sharedQuotas).toEqual([]);
@@ -459,5 +460,75 @@ describe("shared quota pricing & attribution", () => {
     expect(pruned).toEqual({ bucketsDeleted: 1, cyclesDeleted: 1 });
     expect(idDb.prepare("SELECT COUNT(*) AS n FROM shared_quota_buckets WHERE pool_id = ?").get(poolId)?.n).toBe(1);
     expect(idDb.prepare("SELECT COUNT(*) AS n FROM shared_quota_cycles WHERE pool_id = ?").get(poolId)?.n).toBe(1);
+  });
+
+  it("supports private solo Gemini pool (memberCount === 1) without family sharing and isolates it from other users", async () => {
+    await setLogin("solo_user", password);
+    await setLogin("other_user", password);
+    const soloCookie = await cookieFor("solo_user");
+    const otherCookie = await cookieFor("other_user");
+
+    const now = Date.parse("2026-12-05T04:00:00.000Z");
+    vi.setSystemTime(new Date(now));
+
+    const createRes = await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie: soloCookie,
+      body: { action: "create_pool", name: "我的 Gemini 额度", memberUserIds: [], cnyRate: 6.7 },
+    }));
+    expect(createRes.status).toBe(201);
+    const { poolId } = await createRes.json();
+
+    const tokenRes = await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie: soloCookie,
+      body: { action: "issue_token", poolId },
+    }));
+    expect(tokenRes.status).toBe(201);
+    const { token } = await tokenRes.json();
+
+    const bucketMs = alignBucket(Date.parse("2026-12-05T03:30:00.000Z"));
+    const repRes = await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: {
+        version: 1,
+        deviceId: "solo-desktop",
+        sampledAt: new Date(now).toISOString(),
+        quota: [
+          { modelPool: "gemini", windowKind: "5h", remainingPercent: 75, resetAt: "2026-12-05T08:00:00.000Z" },
+        ],
+        buckets: [
+          {
+            bucketStartMs: bucketMs,
+            modelPool: "gemini",
+            model: "Gemini 4 Neon",
+            requests: 12,
+            inputTokens: 100_000,
+            cacheReadTokens: 0,
+            outputTokens: 200_000,
+            costUsd: 3.3,
+          },
+        ],
+      },
+    }));
+    expect(repRes.status).toBe(201);
+
+    // Solo user sees memberCount === 1 on both /api/overview and /api/shared-quota
+    const soloOverview = await (await overview(req("/api/overview", { cookie: soloCookie }))).json();
+    expect(soloOverview.sharedQuotas).toHaveLength(1);
+    expect(soloOverview.sharedQuotas[0]).toMatchObject({
+      poolId,
+      poolName: "我的 Gemini 额度",
+      memberCount: 1,
+    });
+    expect(soloOverview.sharedQuotas[0].active5h.remainingPercent).toBe(75);
+    expect(soloOverview.sharedQuotas[0].active5h.isComplete).toBe(true);
+
+    // Other user cannot see the solo pool at all
+    const otherPools = await (await getSharedQuota(req("/api/shared-quota", { cookie: otherCookie }))).json();
+    expect(otherPools.pools).toEqual([]);
+    const otherOverview = await (await overview(req("/api/overview", { cookie: otherCookie }))).json();
+    expect(otherOverview.sharedQuotas).toEqual([]);
   });
 });

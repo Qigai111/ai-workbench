@@ -11,7 +11,7 @@ export const workspaces = {
     href: "/ai",
     views: [
       { label: "账户额度", href: "/ai" },
-      { label: "共享额度", href: "/ai/quota" },
+      { label: "Gemini 额度", href: "/ai/quota" },
       { label: "用量分析", href: "/ai/usage" },
       { label: "Codex 本机同步", href: "/ai/codex-connector" },
     ] as readonly WorkspaceView[],
