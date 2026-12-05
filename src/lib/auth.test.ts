@@ -138,12 +138,12 @@ it("keeps existing data for the first login and isolates same-numbered records i
   const teamReport = await leaderboard.json();
   expect(teamReport).toMatchObject({ start: `${today.slice(0, 7)}-01`, end: today });
   expect(teamReport.users).toEqual([
-    { label: "New Star", unpricedApiRows: 0, partialRequests: true, partialTokens: true, requests: 3, requestDays: 1, tokens: 9, tokenDays: 1, costs: [{ currency: "USD", apiCost: 25, apiDays: 1, apiMissingRows: 0, subscriptionDailyAverage: null, subscriptionCost: null, subscriptionCount: 0, unpricedSubscriptions: 0, knownTotal: 25, isPartial: true }] },
+    { label: "New Star", unpricedApiRows: 0, partialRequests: true, partialTokens: true, requests: 3, requestDays: 1, tokens: 9, tokenDays: 1, costs: [{ currency: "CNY", apiCost: 25, apiDays: 1, apiMissingRows: 0, subscriptionDailyAverage: null, subscriptionCost: null, subscriptionCount: 0, unpricedSubscriptions: 0, knownTotal: 25, isPartial: true }] },
     { label: "灯塔", unpricedApiRows: 0, partialRequests: true, partialTokens: true, requests: 5, requestDays: 1, tokens: 23, tokenDays: 1, costs: expect.arrayContaining([
-      expect.objectContaining({ currency: "CNY", apiCost: 275, apiDays: 1, subscriptionCost: null, unpricedSubscriptions: 1, knownTotal: 275, isPartial: true }),
-      expect.objectContaining({ currency: "USD", apiCost: 75, apiDays: 1, subscriptionDailyAverage: 66_666_667, subscriptionCost: 66_666_667, subscriptionCount: 1, knownTotal: 66_666_742, isPartial: true }),
+      expect.objectContaining({ currency: "CNY", apiCost: 350, apiDays: 1, subscriptionCost: null, unpricedSubscriptions: 1, knownTotal: 350, isPartial: true }),
+      expect.objectContaining({ currency: "USD", apiCost: null, apiDays: 0, subscriptionDailyAverage: 66_666_667, subscriptionCost: 66_666_667, subscriptionCount: 1, knownTotal: 66_666_667, isPartial: true }),
     ]) },
-    expect.objectContaining({ label: "成员 03", partialRequests: true, partialTokens: true, requests: 0, requestDays: 1, tokens: 0, tokenDays: 1, costs: [expect.objectContaining({ currency: "USD", apiCost: 0, knownTotal: 0 })] }),
+    expect.objectContaining({ label: "成员 03", partialRequests: true, partialTokens: true, requests: 0, requestDays: 1, tokens: 0, tokenDays: 1, costs: [expect.objectContaining({ currency: "CNY", apiCost: 0, knownTotal: 0 })] }),
     expect.objectContaining({ label: "成员 04", partialRequests: false, partialTokens: false, requests: null, requestDays: 0, tokens: null, tokenDays: 0, costs: [] }),
   ]);
   expect(JSON.stringify(teamReport)).not.toContain("Guest relay");
@@ -152,10 +152,10 @@ it("keeps existing data for the first login and isolates same-numbered records i
   expect(JSON.stringify(teamReport)).not.toContain("owner");
   const aggregate = await (await teamUsage(request("/api/team-usage?period=day", { cookie: ownerCookie }))).json();
   expect(aggregate).toMatchObject({ period: "day", periodDays: 1, start: today, end: today });
-  expect(aggregate.users[1].costs).toMatchObject([{ currency: "CNY", knownTotal: 275 }, { currency: "USD", knownTotal: 66_666_742 }]);
+  expect(aggregate.users[1].costs).toMatchObject([{ currency: "CNY", knownTotal: 350 }, { currency: "USD", knownTotal: 66_666_667 }]);
   expect(aggregate.users[1]).toMatchObject({ partialRequests: true, partialTokens: false });
   const historic = await (await teamUsage(request(`/api/team-usage?date=${outsidePeriod}`, { cookie: ownerCookie }))).json();
-  expect(historic.users[1].costs).toMatchObject([{ currency: "USD", apiCost: null, apiDays: 0, apiMissingRows: 1, knownTotal: null }]);
+  expect(historic.users[1].costs).toMatchObject([{ currency: "CNY", apiCost: null, apiDays: 0, apiMissingRows: 1, knownTotal: null }]);
   const weekly = await (await teamUsage(request("/api/team-usage?period=week", { cookie: guestCookie }))).json();
   expect(weekly).toMatchObject({ period: "week", ...usageRange("week", today, today) });
   expect(weekly.users[1]).toMatchObject({ label: "灯塔", requests: 5, tokens: 23 });

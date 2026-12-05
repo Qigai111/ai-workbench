@@ -12,7 +12,10 @@ import { GET as downloadReporter } from "@/app/api/shared-quota/download/route";
 import { closeDb } from "@/db/client";
 import { closeIdentity, getIdentityDb, setLogin, updateTeamAlias } from "@/db/identity";
 import { pruneSharedQuotaHistory } from "@/db/shared-quota";
+import { createAccount } from "@/db/repositories";
+import { saveUsageScan } from "@/db/usage-analytics";
 import { BUCKET_MS, computeCanonicalBucketCostUsd } from "@/lib/shared-quota";
+import { inWorkspace } from "@/lib/workspace";
 
 const origin = "http://127.0.0.1:3100";
 const password = "fixture-only-password";
@@ -571,5 +574,20 @@ describe("shared quota pricing & attribution", () => {
     const soloPrevRow = prevDay.users.find((u: { label: string }) => u.label === "独享成员");
     expect(soloPrevRow.gemini ?? null).toBeNull();
     expect(soloPrevRow.tokens).toBeNull();
+
+    inWorkspace(soloId, () => {
+      const relay = createAccount({ name: "Private relay", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(relay.id, [
+        { date: "2026-12-03", requests: 3, tokens: 120, currency: "USD", actualCost: 300_000_000 },
+        { date: "2026-12-04", requests: 5, tokens: 250, currency: "USD", actualCost: 100_000_000 },
+      ], "2026-12-05", new Date(now).toISOString());
+    });
+    const teamWeek = await (await getTeamUsage(req("/api/team-usage?period=week&date=2026-12-05", { cookie: otherCookie }))).json();
+    expect(teamWeek.users.find((u: { label: string }) => u.label === "独享成员")).toMatchObject({
+      requests: 20, tokens: 300_370, requestDays: 3, tokenDays: 3,
+      costs: [{ currency: "CNY", apiCost: 400_000_000, knownTotal: 400_000_000 }],
+    });
+    const teamMonth = await (await getTeamUsage(req("/api/team-usage?period=month&date=2026-12-05", { cookie: otherCookie }))).json();
+    expect(teamMonth.users.find((u: { label: string }) => u.label === "独享成员").gemini).not.toHaveProperty("dates");
   });
 });

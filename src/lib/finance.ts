@@ -11,6 +11,12 @@ export function currencyCode(value: string | null | undefined) {
   return code && /^[A-Z]{3}$/.test(code) ? code : null;
 }
 
+export function relayBillingCurrency(value: string | null | undefined) {
+  const code = currencyCode(value);
+  // The team's Sub2API sites label credits USD and charge one yuan per credit.
+  return code === "USD" ? "CNY" : code;
+}
+
 export function toCnyRate(currency: string, usdToCny = DEFAULT_USD_TO_CNY): number | null {
   switch (currency.trim().toUpperCase()) {
     case "CNY": return 1;

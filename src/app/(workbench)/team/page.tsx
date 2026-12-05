@@ -4,11 +4,11 @@ import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
-import { DEFAULT_USD_TO_CNY, toCnyRate } from "@/lib/finance";
+import { DEFAULT_USD_TO_CNY, formatMoneyDisplay, toCnyRate } from "@/lib/finance";
 import { DEFAULT_CNY_RATE } from "@/lib/shared-quota";
 import type { TeamMember, TeamReport } from "@/lib/team-spend";
 import { usagePeriods, type UsagePeriod } from "@/lib/usage-analytics";
-import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
+import { formatUsageCount } from "@/lib/usage-format";
 import styles from "./team.module.css";
 
 type Metric = "requests" | "tokens";
@@ -16,9 +16,7 @@ type UsageSource = "all" | "api" | "gemini";
 const CNY_UNIFIED = "__CNY_TOTAL__";
 
 function formatCurrencyAmount(value: number | null | undefined, currency: string) {
-  if (value == null) return "未报告";
-  const prefix = currency === "CNY" ? "¥" : currency === "USD" ? "$" : `${currency} `;
-  return `${prefix}${formatUsageCost(value)}`;
+  return value == null ? "未报告" : formatMoneyDisplay(value, currency);
 }
 
 function formatCnyFromUsd(usd: number, rate = DEFAULT_CNY_RATE) {
@@ -75,7 +73,7 @@ function UsageRanking({ users, metric, source }: { users: TeamMember[]; metric: 
           </span>
         )}
       </div>
-      <span className={styles.rankingValue}>{value === null ? "未报告" : formatUsageCount(value)}
+      <span className={styles.rankingValue} title={value?.toLocaleString("zh-CN")}>{value === null ? "未报告" : formatUsageCount(value)}
         {value !== null && partial && <small>含部分未同步</small>}
         {source === "gemini" && value !== null && gemCny && <small>等效 {gemCny}</small>}
       </span>
@@ -91,7 +89,6 @@ function memberUnifiedCny(member: TeamMember) {
   let apiMissingRows = 0;
   let unpricedSubscriptions = 0;
   let isPartial = false;
-  let hasConvertedForeign = false;
 
   for (const item of member.costs) {
     const rate = toCnyRate(item.currency, DEFAULT_USD_TO_CNY);
@@ -99,7 +96,6 @@ function memberUnifiedCny(member: TeamMember) {
       isPartial = true;
       continue;
     }
-    if (item.currency !== "CNY") hasConvertedForeign = true;
     if (item.apiCost !== null) apiCny = (apiCny ?? 0) + Math.round(item.apiCost * rate);
     if (item.subscriptionCost !== null) subCny = (subCny ?? 0) + Math.round(item.subscriptionCost * rate);
     if (item.subscriptionDailyAverage !== null) dailyCny = (dailyCny ?? 0) + Math.round(item.subscriptionDailyAverage * rate);
@@ -110,7 +106,7 @@ function memberUnifiedCny(member: TeamMember) {
   }
 
   const knownTotal = apiCny === null && subCny === null ? null : (apiCny ?? 0) + (subCny ?? 0);
-  if (knownTotal === null && !hasConvertedForeign && member.costs.length === 0) return null;
+  if (member.costs.length === 0) return null;
   return {
     apiCost: apiCny,
     apiDays,
@@ -120,7 +116,6 @@ function memberUnifiedCny(member: TeamMember) {
     unpricedSubscriptions,
     knownTotal,
     isPartial,
-    hasConvertedForeign,
   };
 }
 
@@ -130,18 +125,14 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
   const ranked = users.map((member) => ({
     member,
     cost: isUnified ? memberUnifiedCny(member) : (member.costs.find((item) => item.currency === currency) ?? null),
-  })).sort((a, b) => {
-    const primary = compare(a.cost?.knownTotal ?? null, b.cost?.knownTotal ?? null);
-    if (primary !== 0) return primary;
-    return compare(a.member.gemini?.costUsd ?? null, b.member.gemini?.costUsd ?? null) || a.member.label.localeCompare(b.member.label);
-  });
+  })).sort((a, b) => compare(a.cost?.knownTotal ?? null, b.cost?.knownTotal ?? null) || a.member.label.localeCompare(b.member.label));
   const hasAnySpend = ranked.some(({ cost }) => cost?.knownTotal != null);
   const hasAnyGemini = ranked.some(({ member }) => (member.gemini?.costUsd ?? 0) > 0);
 
   return <>
     {!hasAnySpend && (
       <p className="empty">
-        {hasAnyGemini ? "本周期暂无实付花费记录（展开成员可查看 Gemini 套餐等效消耗）" : "该币种本周期暂无已知金额"}
+        {hasAnyGemini ? "本周期暂无已知花费（展开成员可查看 Gemini 等效消耗）" : "该币种本周期暂无已知金额"}
       </p>
     )}
     <ol className={`${styles.ranking} ${styles.costRanking}`} role="list">{ranked.map(({ member, cost }, index) => {
@@ -152,11 +143,10 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
         <span className={styles.rank} aria-hidden="true">{rank}</span>
         <div className={styles.nameWrap}>
           <span className={styles.name}>{member.label}</span>
-          {gem && (
+          {(cost?.apiCost != null || cost?.subscriptionCost != null) && (
             <span className={styles.nameMeta}>
-              <span className={styles.sourceTag}>
-                Gemini 等效 {formatCnyFromUsd(gem.costUsd)}（${gem.costUsd.toFixed(2)}，不计入实付）
-              </span>
+              {cost?.apiCost != null && <span>中转实扣 {formatCurrencyAmount(cost.apiCost, displayCurrency)}</span>}
+              {cost?.subscriptionCost != null && <span>订阅分摊 {formatCurrencyAmount(cost.subscriptionCost, displayCurrency)}</span>}
             </span>
           )}
         </div>
@@ -168,11 +158,11 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
         {canExpand ? <details className={styles.costDetails}>
           <summary className={styles.row}>{row}<ChevronDown size={16} aria-hidden="true" /><span className={styles.srOnly}>费用明细</span></summary>
           <dl className={styles.breakdown}>
-            <div><dt>API 实扣</dt><dd>{formatCurrencyAmount(cost?.apiCost, displayCurrency)}{cost && cost.apiDays > 0 && <small>{cost.apiDays}/{periodDays} 天有实扣</small>}
+            <div><dt>中转实扣</dt><dd>{formatCurrencyAmount(cost?.apiCost, displayCurrency)}{cost && cost.apiDays > 0 && <small>{cost.apiDays}/{periodDays} 天有实扣记录</small>}
               {!!cost?.apiMissingRows && <small>{cost.apiMissingRows} 条记录缺少金额</small>}
               {member.unpricedApiRows > 0 && <small>{member.unpricedApiRows} 条记录缺少币种</small>}</dd></div>
-            <div><dt>套餐日均</dt><dd>{formatCurrencyAmount(cost?.subscriptionDailyAverage, displayCurrency)}</dd></div>
-            <div><dt>套餐分摊</dt><dd>{formatCurrencyAmount(cost?.subscriptionCost, displayCurrency)}{!!cost?.unpricedSubscriptions && <small>{cost.unpricedSubscriptions} 项有未知费用</small>}{!!member.unknownPlanCurrency && <small>{member.unknownPlanCurrency} 项缺少币种或历史价格</small>}</dd></div>
+            {periodDays > 1 && <div><dt>统计期末订阅日分摊</dt><dd>{formatCurrencyAmount(cost?.subscriptionDailyAverage, displayCurrency)}</dd></div>}
+            <div><dt>订阅分摊</dt><dd>{formatCurrencyAmount(cost?.subscriptionCost, displayCurrency)}{!!cost?.unpricedSubscriptions && <small>{cost.unpricedSubscriptions} 项有未知费用</small>}{!!member.unknownPlanCurrency && <small>{member.unknownPlanCurrency} 项缺少币种或历史价格</small>}</dd></div>
             {gem && (
               <div>
                 <dt>Gemini 等效消耗</dt>
@@ -257,7 +247,8 @@ function TeamRankings({ period, date, setToday, metric, setMetric, source, setSo
       {!currency && unknownCurrency > 0 && <p className={styles.disclosure}>{unknownCurrency} 条 API 记录缺少币种。</p>}
       {!currency && unknownPlanCurrency > 0 && <p className={styles.disclosure}>{unknownPlanCurrency} 项套餐缺少币种或历史价格。</p>}
       {(currency || hasAnyGemini) && <details className={styles.disclosure}><summary>费用与 Gemini 统计口径</summary>
-        <p>花费榜统计 API 实扣与已登记套餐分摊（外币默认按 1 USD ≈ {DEFAULT_USD_TO_CNY} CNY 折算为人民币）。Antigravity / Gemini 本机同步用量已自动并入上方「用量榜」，其官方 API 等效消耗单独列示在明细中，避免与已登记的月套餐费用重复计算。</p>
+        <p>中转站每 1 USD 记作 ¥1。月付订阅按当月天数、年付订阅按当年天数分摊，计入每天的花费。实际以外币支付的订阅按参考汇率折算，1 USD ≈ ¥{DEFAULT_USD_TO_CNY}。</p>
+        {hasAnyGemini && <p>Gemini 同步的请求数与 Tokens 计入用量榜。官方 API 等效消耗单独列在成员明细里，花费榜按中转实扣与订阅分摊排序。</p>}
       </details>}
     </section>
   </>;

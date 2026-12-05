@@ -1,6 +1,7 @@
 import { getDb } from "@/db/client";
-import { currencyCode, minorToCost, summarizeBill, type CashEntry, type CostRow, type MonthBill } from "@/lib/finance";
-import { dailyCharge } from "@/lib/team-spend";
+import { readRelayBillingDays } from "@/db/usage-analytics";
+import { currencyCode, minorToCost, relayBillingCurrency, summarizeBill, type CashEntry, type CostRow, type MonthBill } from "@/lib/finance";
+import { dailyCharge, subscriptionCycleStart } from "@/lib/team-spend";
 import { usageDates, usageRange } from "@/lib/usage-analytics";
 
 type Terms = { effective_on: string; price_minor: number | null; currency: string; billing_cycle: string; auto_renew: number; renew_date: string | null; included_account_id: number | null };
@@ -24,20 +25,26 @@ export function readSubscriptionCosts(start: string, end: string) {
   const rows = new Map<string, RankedRow>();
   const included = new Map<number, Set<string>>();
   const subscriptions = db.prepare(`SELECT id, name, date(created_at, '+8 hours') AS created_on, date(archived_at, '+8 hours') AS archived_on
-    FROM subscriptions WHERE date(created_at, '+8 hours') <= ? AND (archived_at IS NULL OR date(archived_at, '+8 hours') > ?) ORDER BY id`).all(end, start);
-  const readTerms = db.prepare("SELECT * FROM subscription_terms WHERE subscription_id = ? AND effective_on <= ? ORDER BY effective_on DESC");
+    FROM subscriptions WHERE archived_at IS NULL OR date(archived_at, '+8 hours') > ? ORDER BY id`).all(start);
+  const readTerms = db.prepare(`SELECT * FROM subscription_terms WHERE subscription_id = ? AND (effective_on <= ? OR effective_on = ?)
+    ORDER BY effective_on DESC`);
   for (const sub of subscriptions) {
-    const terms = readTerms.all(sub.id, end) as unknown as Terms[];
+    const createdOn = String(sub.created_on);
+    const terms = readTerms.all(sub.id, end, createdOn) as unknown as Terms[];
+    const initial = terms.at(-1);
+    const recordedAtCreation = initial?.effective_on === createdOn ? initial : undefined;
+    const activeSince = recordedAtCreation ? subscriptionCycleStart(createdOn, recordedAtCreation.billing_cycle,
+      Boolean(recordedAtCreation.auto_renew), recordedAtCreation.renew_date) : createdOn;
     const source = { key: String(sub.id), title: String(sub.name), kind: "subscription" as const };
     for (const day of dates) {
-      if (day < String(sub.created_on) || (sub.archived_on && day >= String(sub.archived_on))) continue;
-      const term = terms.find((entry) => entry.effective_on <= day);
+      if (day < activeSince || (sub.archived_on && day >= String(sub.archived_on))) continue;
+      const term = day < createdOn ? recordedAtCreation : terms.find((entry) => entry.effective_on <= day);
       if (!term) {
         addDay(rows, { ...source, currency: null }, day, null, "历史价格或账期未记录");
         continue;
       }
       if (!term.auto_renew && term.renew_date && day > term.renew_date) continue;
-      if (term.included_account_id !== null && (term.auto_renew || term.renew_date)) {
+      if (term.included_account_id !== null) {
         const covered = included.get(term.included_account_id) ?? new Set<string>();
         covered.add(day);
         included.set(term.included_account_id, covered);
@@ -46,7 +53,7 @@ export function readSubscriptionCosts(start: string, end: string) {
       const price = term.price_minor === null ? null : minorToCost(term.price_minor);
       const cycle = term.billing_cycle;
       if (currency && price !== null && Number.isSafeInteger(price) && price >= 0
-        && (cycle === "monthly" || cycle === "yearly") && (term.auto_renew || term.renew_date)) {
+        && (cycle === "monthly" || cycle === "yearly")) {
         addDay(rows, { ...source, currency }, day, dailyCharge(cycle, price, day));
       } else addDay(rows, { ...source, currency }, day, null, "缺少金额、币种或可核实的账期");
     }
@@ -66,22 +73,28 @@ function readCosts(start: string, end: string): CostRow[] {
     FROM accounts WHERE adapter IN ('sub2api', 'newapi', 'oneapi', 'manual') OR EXISTS (
       SELECT 1 FROM usage_daily_sub2api WHERE account_id = accounts.id AND usage_date BETWEEN ? AND ?
     ) ORDER BY id`).all(start, end);
-  const readDays = db.prepare("SELECT usage_date, actual_cost, currency FROM usage_daily_sub2api WHERE account_id = ? AND usage_date BETWEEN ? AND ?");
+  const records = new Map<number, Map<string, ReturnType<typeof readRelayBillingDays>[number]>>();
+  for (const row of readRelayBillingDays(start, end)) {
+    const id = Number(row.account_id);
+    const daysByDate = records.get(id) ?? new Map();
+    daysByDate.set(String(row.usage_date), row);
+    records.set(id, daysByDate);
+  }
   for (const account of accounts) {
     const source = { key: String(account.id), title: String(account.name), kind: "api" as const };
-    const actual = new Map(readDays.all(account.id, start, end).map((row) => [String(row.usage_date), row]));
+    const actual = records.get(Number(account.id));
     const covered = included.get(Number(account.id));
     const createdOn = String(account.created_on);
     const firstDate = account.first_date == null ? null : String(account.first_date);
     const trackedFrom = firstDate && firstDate < createdOn ? firstDate : createdOn;
-    const isTrackedSource = account.adapter === "sub2api" || actual.size > 0;
+    const isTrackedSource = account.adapter === "sub2api" || actual !== undefined;
     for (const day of dates) {
       if (covered?.has(day)) continue;
-      const record = actual.get(day);
+      const record = actual?.get(day);
       if (!record && account.archived_on && day > String(account.archived_on)) continue;
       if (!record && trackedFrom > end) continue;
       if (!record && !isTrackedSource && day < createdOn) continue;
-      const currency = currencyCode(record?.currency as string | null | undefined);
+      const currency = relayBillingCurrency(record?.currency as string | null | undefined);
       const amount = record && currency ? record.actual_cost as number | null : null;
       const reason = amount !== null ? "" : !record && day < trackedFrom ? "未接入且无历史记录" :
         record ? "缺少实扣或币种" : isTrackedSource ? "缺少账户日记录" : "该来源未同步实际扣款";

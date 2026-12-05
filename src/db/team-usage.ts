@@ -1,6 +1,7 @@
 import { getDb } from "@/db/client";
 import { readSubscriptionCosts } from "@/db/finance";
-import { currencyCode, type CostRow } from "@/lib/finance";
+import { readRelayBillingDays } from "@/db/usage-analytics";
+import { relayBillingCurrency, type CostRow } from "@/lib/finance";
 import type { TeamUsageSummary } from "@/lib/team-spend";
 import { usageDates } from "@/lib/usage-analytics";
 
@@ -19,18 +20,15 @@ function groupPlans(rows: CostRow[]) {
   return groups;
 }
 
-export function readTeamUsage(start: string, end: string): TeamUsageSummary {
+export function readTeamUsage(start: string, end: string): TeamUsageSummary & { requestDates: Set<string>; tokenDates: Set<string> } {
   const database = getDb();
-  const totals = database.prepare(`
-    SELECT SUM(requests) AS requests,
-      COUNT(DISTINCT CASE WHEN requests IS NOT NULL THEN usage_date END) AS request_days,
-      SUM(total_tokens) AS tokens,
-      COUNT(DISTINCT CASE WHEN total_tokens IS NOT NULL THEN usage_date END) AS token_days
-    FROM usage_daily_sub2api WHERE usage_date BETWEEN ? AND ?
-  `).get(start, end)!;
   const { rows: planRows, included } = readSubscriptionCosts(start, end);
   const unknownPlanCurrency = planRows.filter((row) => row.currency === null).length;
   let unpricedApiRows = 0;
+  let requests: number | null = null;
+  let tokens: number | null = null;
+  const requestDates = new Set<string>();
+  const tokenDates = new Set<string>();
   let partialRequests = false, partialTokens = false;
   const reportedDays = new Map<number, Set<string>>();
   const dates = usageDates(start, end);
@@ -49,17 +47,24 @@ export function readTeamUsage(start: string, end: string): TeamUsageSummary {
     )
   `).all(end, end, start, start, end, start, end);
   const apiByCurrency = new Map<string, { amount: number | null; days: Set<string>; missing: number }>();
-  for (const row of database.prepare(`SELECT account_id, usage_date, currency, actual_cost, requests, total_tokens FROM usage_daily_sub2api
-    WHERE usage_date BETWEEN ? AND ?`).iterate(start, end)) {
+  for (const row of readRelayBillingDays(start, end)) {
     const date = String(row.usage_date);
     const id = Number(row.account_id);
     const reported = reportedDays.get(id) ?? new Set<string>();
     reported.add(date);
     reportedDays.set(id, reported);
     if (row.requests === null) partialRequests = true;
+    else {
+      requests = (requests ?? 0) + Number(row.requests);
+      requestDates.add(date);
+    }
     if (row.total_tokens === null) partialTokens = true;
+    else {
+      tokens = (tokens ?? 0) + Number(row.total_tokens);
+      tokenDates.add(date);
+    }
     if (included.get(id)?.has(date)) continue;
-    const currency = currencyCode(row.currency as string | null);
+    const currency = relayBillingCurrency(row.currency as string | null);
     if (!currency) {
       unpricedApiRows++;
       continue;
@@ -88,7 +93,7 @@ export function readTeamUsage(start: string, end: string): TeamUsageSummary {
     }
   }
   const plansByCurrency = groupPlans(planRows);
-  const dailyByCurrency = groupPlans(readSubscriptionCosts(end, end).rows);
+  const dailyByCurrency = start === end ? plansByCurrency : groupPlans(readSubscriptionCosts(end, end).rows);
   const currencies = new Set([...apiByCurrency.keys(), ...plansByCurrency.keys()]);
   const costs = [...currencies].sort().map((currency) => {
     const api = apiByCurrency.get(currency);
@@ -111,10 +116,12 @@ export function readTeamUsage(start: string, end: string): TeamUsageSummary {
     partialRequests,
     partialTokens,
     ...(unknownPlanCurrency ? { unknownPlanCurrency } : {}),
-    requests: totals.requests == null ? null : Number(totals.requests),
-    requestDays: Number(totals.request_days),
-    tokens: totals.tokens == null ? null : Number(totals.tokens),
-    tokenDays: Number(totals.token_days),
+    requests,
+    requestDays: requestDates.size,
+    requestDates,
+    tokens,
+    tokenDays: tokenDates.size,
+    tokenDates,
     costs,
   };
 }

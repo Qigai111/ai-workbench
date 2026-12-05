@@ -5,6 +5,25 @@ export function lastUsageScan(accountId: number): string | undefined {
   return getDb().prepare("SELECT scanned_on FROM usage_analytics_sync WHERE account_id = ?").get(accountId)?.scanned_on as string | undefined;
 }
 
+export function readRelayBillingDays(start: string, end: string) {
+  return getDb().prepare(`
+    SELECT account_id, usage_date, requests, total_tokens, actual_cost, currency
+    FROM usage_daily_sub2api WHERE usage_date BETWEEN ? AND ?
+    UNION ALL
+    SELECT snapshot.account_id, date(snapshot.sampled_at, '+8 hours'),
+      json_extract(snapshot.snapshot_json, '$.today.requests'),
+      json_extract(snapshot.snapshot_json, '$.today.tokens'),
+      json_extract(snapshot.snapshot_json, '$.today.actualCost'),
+      json_extract(snapshot.snapshot_json, '$.currency')
+    FROM sub2api_usage snapshot JOIN accounts ON accounts.id = snapshot.account_id
+    WHERE accounts.adapter = 'sub2api' AND accounts.site_timezone = 'Asia/Shanghai'
+      AND json_type(snapshot.snapshot_json, '$.today') = 'object'
+      AND date(snapshot.sampled_at, '+8 hours') BETWEEN ? AND ?
+      AND NOT EXISTS (SELECT 1 FROM usage_daily_sub2api day WHERE day.account_id = snapshot.account_id
+        AND day.usage_date = date(snapshot.sampled_at, '+8 hours'))
+  `).all(start, end, start, end);
+}
+
 function transaction(write: () => void) {
   const db = getDb();
   db.exec("BEGIN IMMEDIATE");

@@ -8,16 +8,18 @@ import { inWorkspace } from "@/lib/workspace";
 import { ANALYTICS_TIMEZONE, usageDates, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
 import { todayInTimezone } from "@/lib/time";
 import { isCalendarDate } from "@/lib/validation";
-import type { TeamReport, TeamUsageSummary } from "@/lib/team-spend";
+import type { TeamReport } from "@/lib/team-spend";
 
-const emptySummary: TeamUsageSummary = {
+const emptySummary: ReturnType<typeof readTeamUsage> = {
   unpricedApiRows: 0,
   partialRequests: false,
   partialTokens: false,
   requests: null,
   requestDays: 0,
+  requestDates: new Set(),
   tokens: null,
   tokenDays: 0,
+  tokenDates: new Set(),
   costs: [],
 };
 
@@ -39,8 +41,10 @@ export async function GET(request: Request) {
   const periodDays = usageDates(start, end).length;
   const geminiByUser = readTeamGeminiUsageByUser(start, end);
   const users = listWorkspaceUsers().map(({ id, teamAlias }) => inWorkspace(id, () => {
-    const base = hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary;
-    const gem = geminiByUser.get(id) ?? null;
+    const { requestDates, tokenDates, ...base } = hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary;
+    const geminiUsage = geminiByUser.get(id);
+    const gem = geminiUsage?.summary;
+    const geminiDates = geminiUsage?.dates ?? [];
     const mergedRequests = base.requests === null && !gem ? null : (base.requests ?? 0) + (gem?.requests ?? 0);
     const mergedTokens = base.tokens === null && !gem ? null : (base.tokens ?? 0) + (gem?.tokens ?? 0);
     return {
@@ -49,8 +53,8 @@ export async function GET(request: Request) {
       ...(gem ? { apiRequests: base.requests, apiTokens: base.tokens, gemini: gem } : {}),
       requests: mergedRequests,
       tokens: mergedTokens,
-      requestDays: Math.max(base.requestDays, gem?.activeDays ?? 0),
-      tokenDays: Math.max(base.tokenDays, gem?.activeDays ?? 0),
+      requestDays: new Set([...requestDates, ...geminiDates]).size,
+      tokenDays: new Set([...tokenDates, ...geminiDates]).size,
     };
   }));
 

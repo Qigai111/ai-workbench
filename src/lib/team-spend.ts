@@ -1,6 +1,6 @@
 import type { Subscription } from "@/lib/types";
 import { dateInTimezone } from "@/lib/time";
-import { ANALYTICS_TIMEZONE, usageDates, type UsagePeriod } from "@/lib/usage-analytics";
+import { ANALYTICS_TIMEZONE, shiftUsageDate, usageDates, type UsagePeriod } from "@/lib/usage-analytics";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 
 export const TEAM_SPEND_SCALE = SUB2API_MONEY_SCALE;
@@ -73,6 +73,17 @@ export function dailyCharge(cycle: "monthly" | "yearly", scaledPrice: number, da
   return base + (dayIndex < scaledPrice - base * days ? 1 : 0);
 }
 
+export function subscriptionCycleStart(createdOn: string, cycle: string, autoRenew: boolean, renewDate: string | null): string {
+  if (!renewDate || (cycle !== "monthly" && cycle !== "yearly")) return createdOn;
+  // A non-renewing plan includes its expiry date. A renewal is the next cycle's first day.
+  const boundary = autoRenew ? renewDate : shiftUsageDate(renewDate, 1);
+  const [year, month, day] = boundary.split("-").map(Number);
+  const targetMonth = month - (cycle === "monthly" ? 2 : 13);
+  const lastDay = new Date(Date.UTC(year, targetMonth + 1, 0)).getUTCDate();
+  const start = new Date(Date.UTC(year, targetMonth, Math.min(day, lastDay))).toISOString().slice(0, 10);
+  return start < createdOn ? start : createdOn;
+}
+
 const localDate = (timestamp: string) => dateInTimezone(new Date(timestamp), ANALYTICS_TIMEZONE);
 
 export function accrueSubscriptionCosts(subscriptions: Subscription[], start: string, end: string): SubscriptionCost[] {
@@ -83,7 +94,8 @@ export function accrueSubscriptionCosts(subscriptions: Subscription[], start: st
     const createdOn = localDate(subscription.createdAt);
     const archivedOn = archivedAt ? localDate(archivedAt) : null;
     const pricedSince = pricingUpdatedAt ? localDate(pricingUpdatedAt) : createdOn;
-    const applicableDays = days.filter((date) => date >= createdOn && (!archivedOn || date < archivedOn)
+    const activeSince = pricingUpdatedAt ? createdOn : subscriptionCycleStart(createdOn, billingCycle, autoRenew, renewDate);
+    const applicableDays = days.filter((date) => date >= activeSince && (!archivedOn || date < archivedOn)
       && (autoRenew || !renewDate || date <= renewDate));
     if (!applicableDays.length) continue;
     const currency = subscription.currency.trim().toUpperCase();
@@ -91,11 +103,11 @@ export function accrueSubscriptionCosts(subscriptions: Subscription[], start: st
     groups.set(currency, group);
     const scaledPrice = priceMinor === null ? NaN : priceMinor * (TEAM_SPEND_SCALE / 100);
     if (!/^[A-Z]{3}$/.test(currency) || (billingCycle !== "monthly" && billingCycle !== "yearly") || !Number.isSafeInteger(scaledPrice)
-      || !Number.isSafeInteger(priceMinor) || scaledPrice < 0 || (!autoRenew && !renewDate)) {
+      || !Number.isSafeInteger(priceMinor) || scaledPrice < 0) {
       group.unpricedSubscriptions++;
       continue;
     }
-    const pricedDays = applicableDays.filter((date) => date >= pricedSince);
+    const pricedDays = applicableDays.filter((date) => date >= (pricingUpdatedAt ? pricedSince : activeSince));
     if (pricedDays.length < applicableDays.length) group.unpricedSubscriptions++;
     if (!pricedDays.length) continue;
     group.subscriptionCount++;

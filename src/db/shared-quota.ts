@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { getIdentityDb } from "@/db/identity";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
+import type { TeamGeminiSummary } from "@/lib/team-spend";
 import type { AnalyticsDay } from "@/lib/usage-analytics";
 import {
   activeSharedModelPools,
@@ -669,11 +670,9 @@ export function readHomeSharedQuotas(userId: number, nowMs = Date.now()): HomeSh
   });
 }
 
-export interface TeamGeminiUsage {
-  requests: number;
-  tokens: number;
-  costUsd: number;
-  activeDays: number;
+interface TeamGeminiUsage {
+  summary: TeamGeminiSummary;
+  dates: string[];
 }
 
 export function readTeamGeminiUsageByUser(start: string, end: string): Map<number, TeamGeminiUsage> {
@@ -688,7 +687,7 @@ export function readTeamGeminiUsageByUser(start: string, end: string): Map<numbe
       SUM(requests) AS requests,
       SUM(total_tokens) AS tokens,
       SUM(cost_usd) AS cost_usd,
-      COUNT(DISTINCT day_str) AS active_days
+      GROUP_CONCAT(DISTINCT day_str) AS dates
     FROM (
       SELECT
         b.user_id,
@@ -713,11 +712,15 @@ export function readTeamGeminiUsageByUser(start: string, end: string): Map<numbe
   `).all(startMs, endMs);
 
   for (const row of rows) {
+    const dates = String(row.dates).split(",");
     result.set(Number(row.user_id), {
-      requests: Number(row.requests ?? 0),
-      tokens: Number(row.tokens ?? 0),
-      costUsd: roundUsd(Number(row.cost_usd ?? 0)),
-      activeDays: Number(row.active_days ?? 0),
+      summary: {
+        requests: Number(row.requests ?? 0),
+        tokens: Number(row.tokens ?? 0),
+        costUsd: roundUsd(Number(row.cost_usd ?? 0)),
+        activeDays: dates.length,
+      },
+      dates,
     });
   }
   return result;

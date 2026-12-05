@@ -282,13 +282,14 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
           </div>
           <label className="field">
             下次续费或到期日（可选）
-            <input name="renew" type="date" defaultValue={editing?.renewDate ?? ""} />
+            <input name="renew" type="date" defaultValue={editing?.renewDate ?? ""} aria-describedby="subscription-renew-hint" />
           </label>
         </div>
         <label className="check-label">
           <input name="autoRenew" type="checkbox" defaultChecked={editing?.autoRenew ?? true} />
           <span>到期自动续费（提前 14 天在首页与订阅页提醒）</span>
         </label>
+        <p className="secondary" id="subscription-renew-hint">月付、年付金额会按日计入花费。补录时可填写本期续费或到期日，系统会据此回算本期。</p>
 
         <details className="advanced-fields" open={hasAdvancedValues || Boolean(presetDraft?.noteHint)}>
           <summary>高级选项：关联额度账户与备注（可选）</summary>
@@ -325,7 +326,7 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
           </div>
         </details>
 
-        {editing && <p className="secondary" style={{ fontSize: 13 }}>修改价格或周期从今天起生效，之前的历史月账单保持不变。</p>}
+        {editing && <p className="secondary" style={{ fontSize: 13 }}>价格或周期的修改按北京时间从保存当天生效。</p>}
         {error && <p className="notice page-error" role="alert">{error}</p>}
         <div className="form-actions">
           <button type="button" className="button" disabled={saving} onClick={() => setEditor(null)}>取消</button>

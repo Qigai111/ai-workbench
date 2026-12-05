@@ -24,7 +24,7 @@ describe("team subscription cost allocation", () => {
     expect(accrueSubscriptionCosts([annual], "2024-02-29", "2024-02-29")[0].amount).toBe(TEAM_SPEND_SCALE);
     expect(accrueSubscriptionCosts([annual], "2025-02-28", "2025-02-28")[0].amount).toBe(100_273_973);
     const expires = subscription({ createdAt: "2026-11-12T00:00:00Z", renewDate: "2026-11-20", autoRenew: false });
-    expect(accrueSubscriptionCosts([expires], "2026-11-01", "2026-11-30")[0].amount).toBe(600_000_003);
+    expect(accrueSubscriptionCosts([expires], "2026-11-01", "2026-11-30")[0].amount).toBe(1_333_333_340);
   });
 
   it("uses Beijing boundaries across months and only applies the current price from its last edit", () => {
@@ -45,7 +45,10 @@ describe("team subscription cost allocation", () => {
     ], "2026-11-20", "2026-11-20");
     expect(costs.map(({ currency }) => currency)).toEqual(["CAD", "CNY", "EUR", "GBP", "JPY", "USD"]);
     expect(costs[0]).toMatchObject({ amount: 0, unpricedSubscriptions: 0 });
-    for (const cost of costs.slice(1, -1)) expect(cost).toMatchObject({ amount: null, unpricedSubscriptions: 1 });
+    for (const cost of costs.filter(({ currency }) => ["CNY", "EUR", "GBP"].includes(currency))) {
+      expect(cost).toMatchObject({ amount: null, unpricedSubscriptions: 1 });
+    }
+    expect(costs[4]).toMatchObject({ currency: "JPY", amount: 66_666_667, unpricedSubscriptions: 0 });
     expect(costs.at(-1)?.amount).not.toBeNull();
   });
 });
