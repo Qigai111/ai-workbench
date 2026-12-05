@@ -8,6 +8,15 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 5,
+    version: "0.1.4",
+    publishedAt: "2026-12-05T20:27:00+08:00",
+    title: "团队领奖台深色模式可读性修复",
+    changes: [
+      { title: "前三名姓名和用量更清楚", description: "领奖台的底色与文字随系统配色切换，长代号会换行显示。" },
+    ],
+  },
+  {
     id: 4,
     version: "0.1.3",
     publishedAt: "2026-12-05T20:03:00+08:00",
