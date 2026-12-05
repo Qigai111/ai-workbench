@@ -27,7 +27,10 @@ import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, shiftUsageDate, usageRange } from "@/lib/usage-analytics";
 import { inWorkspace } from "@/lib/workspace";
 import { GET as profile, PATCH as editProfile } from "@/app/api/profile/route";
+import { GET as getReleases, POST as readRelease } from "@/app/api/releases/route";
 import { freshnessMs, quotaIsStale, reportPath, type QuotaReport } from "@/lib/codex-connector";
+import { latestReleaseId, releaseNotes } from "@/lib/release-notes";
+import { acknowledgeRelease } from "@/db/release-reads";
 
 const origin = "http://127.0.0.1:3100";
 const password = "fixture-only-password";
@@ -252,6 +255,28 @@ it("keeps payments and budgets private and only shares deliberately published en
 }, 15_000);
 
 const credentialsPath = "/api/auth/credentials";
+
+it("remembers announcement acknowledgements per account across sessions", async () => {
+  const ownerId = await setLogin("owner", password);
+  await setLogin("guest", password);
+  const [owner, guest] = await Promise.all([cookieFor("owner"), cookieFor("guest")]);
+  const releases = "/api/releases";
+  const state = async (cookie: string) => {
+    const response = await getReleases(request(releases, { cookie }));
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    return response.json();
+  };
+  const markRead = (releaseId: number, origin?: string) => readRelease(request(releases, { method: "POST", cookie: owner, origin, body: { releaseId } }));
+  expect((await getReleases(request(releases))).status).toBe(401);
+  expect(await state(owner)).toEqual({ releaseId: latestReleaseId, readId: 0, notes: releaseNotes });
+  expect((await markRead(latestReleaseId + 1)).status).toBe(400);
+  expect((await markRead(latestReleaseId, "https://example.com")).status).toBe(403);
+  expect(await (await markRead(latestReleaseId)).json()).toEqual({ readId: latestReleaseId });
+  expect(await state(await cookieFor("owner"))).toMatchObject({ releaseId: latestReleaseId, readId: latestReleaseId });
+  expect(await state(guest)).toMatchObject({ releaseId: latestReleaseId, readId: 0 });
+  acknowledgeRelease(ownerId, latestReleaseId + 1);
+  expect(await (await markRead(latestReleaseId)).json()).toEqual({ readId: latestReleaseId + 1 });
+});
 
 it("shares structured cases, guides and channels only while published by their author", async () => {
   await setLogin("owner", password);

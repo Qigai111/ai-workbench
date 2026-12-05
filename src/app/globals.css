@@ -142,6 +142,7 @@ code {
   transition: color 0.15s ease;
 }
 .shell-footer-link:hover { color: var(--cyan); }
+.release-log-button { padding: 0; border: 0; background: transparent; font: inherit; }
 .shell-footer-repo {
   display: inline-flex;
   align-items: center;
@@ -313,6 +314,11 @@ html:has(.modal[open]) { overflow: hidden; }
 .modal { width: min(580px, calc(100% - 32px)); max-height: min(780px, 90dvh); overflow: auto; overscroll-behavior: contain; padding: 0; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
 .modal.modal-wide { width: min(740px, calc(100% - 28px)); max-height: min(820px, 92dvh); }
 .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px; border-bottom: 1px solid var(--line); }
+.release-notes { display: grid; gap: 18px; padding: 18px 22px; }
+.release-note + .release-note { border-top: 1px solid var(--line); padding-top: 18px; }
+.release-note h3 { margin-top: 4px; }
+.release-note ul { display: grid; gap: 12px; margin: 14px 0 0; padding-inline-start: 20px; }
+.release-note li p { margin-top: 4px; color: var(--muted); line-height: 1.55; }
 .form { padding: 22px; display: grid; gap: 16px; }
 .form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .form-options { border-top: 1px solid var(--line); }

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AdminProvider } from "@/components/AdminContext";
 import { FeedbackModal } from "@/components/FeedbackModal";
+import { ReleaseNotice } from "@/components/ReleaseNotice";
 import { WorkbenchBrand } from "@/components/WorkbenchBrand";
 import { activeWorkspace, primaryWorkspaces, PROJECT_GITHUB_ISSUES_URL, PROJECT_GITHUB_PULLS_URL, PROJECT_GITHUB_REPO, PROJECT_GITHUB_URL, workspaces } from "@/lib/navigation";
 import { Bot, Compass, ExternalLink, LayoutDashboard, LogOut, MessageSquarePlus, Settings2, Shield, UsersRound, Wallet } from "lucide-react";
@@ -104,6 +105,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
               <span>团队开源共建 · 欢迎一起维护源码、提 Issue 或提交 PR</span>
             </div>
             <div className="shell-footer-links">
+              <ReleaseNotice />
               <a
                 href={PROJECT_GITHUB_URL}
                 target="_blank"
