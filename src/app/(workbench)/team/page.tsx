@@ -5,6 +5,7 @@ import { ChevronDown } from "lucide-react";
 import { useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PodiumDisplay } from "@/components/PodiumDisplay";
+import { AvatarDisplay } from "@/components/AvatarDisplay";
 import { YesterdayChampion } from "@/components/YesterdayChampion";
 import { ChampionQuoteDialog } from "@/components/ChampionQuoteDialog";
 import { DEFAULT_USD_TO_CNY, formatMoneyDisplay, toCnyRate } from "@/lib/finance";
@@ -71,7 +72,7 @@ function UsageRanking({ users, metric, source }: { users: TeamMember[]; metric: 
     return <li className={styles.row} key={member.label}>
       <span className={styles.rank} aria-hidden="true">{value !== null ? actualRank : "—"}</span>
       <div className={styles.nameWrap}>
-        <span className={styles.name}>{member.label}</span>
+         <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarData={member.avatarData} size="small" /><span className={styles.name}>{member.label}</span></div>
         {(apiVal !== null || gemVal !== null) && (
           <span className={styles.nameMeta}>
             {source !== "gemini" && apiVal !== null && <span>API 中转 {formatUsageCount(apiVal)}</span>}
@@ -154,7 +155,7 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
       const row = <>
         <span className={styles.rank} aria-hidden="true">{rank}</span>
         <div className={styles.nameWrap}>
-          <span className={styles.name}>{member.label}</span>
+           <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarData={member.avatarData} size="small" /><span className={styles.name}>{member.label}</span></div>
           {(cost?.apiCost != null || cost?.subscriptionCost != null) && (
             <span className={styles.nameMeta}>
               {cost?.apiCost != null && <span>中转实扣 {formatCurrencyAmount(cost.apiCost, displayCurrency)}</span>}

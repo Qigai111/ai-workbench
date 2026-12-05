@@ -217,7 +217,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
           // 检查是否到了 23:50，且今天还没运行过
           if (currentTime === "23:50" && lastChampionCheckDate !== currentDate) {
             lastChampionCheckDate = currentDate;
-            const baseUrl = process.env.AIW_BASE_URL || "http://localhost:3100";
+            const baseUrl = process.env.AIW_BASE_URL || "";
             await checkDailyChampion(timezone, baseUrl);
           }
         } catch (error) {

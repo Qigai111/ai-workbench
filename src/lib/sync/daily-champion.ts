@@ -1,4 +1,4 @@
-import { listWorkspaceUsers, getTodayChampion, setTodayChampion, getUserEmail } from "@/db/identity";
+import { listWorkspaceUsers, getTodayChampion, setTodayChampion, getNotificationEmail } from "@/db/identity";
 import { readTeamUsage } from "@/db/team-usage";
 import { sendChampionNotification } from "@/lib/email";
 import { todayInTimezone, dateInTimezone } from "@/lib/time";
@@ -73,12 +73,14 @@ export async function checkAndNotifyDailyChampion(timezone: string, baseUrl: str
   setTodayChampion(today, topUser.userId);
   console.log(`[DailyChampion] ${today} 新冠军: ${topUser.userName} (${topUser.tokens} tokens)`);
 
-  // 发送邮件通知
+  const userEmail = getNotificationEmail(topUser.userId);
+  if (!userEmail) return;
   try {
-    const userEmail = getUserEmail(topUser.userId);
-    const quoteLink = `${baseUrl}/team`;
-    await sendChampionNotification(userEmail, topUser.userName, quoteLink);
-    console.log(`[DailyChampion] 已发送邮件通知到: ${userEmail}`);
+    if (!baseUrl) throw new Error("AIW_BASE_URL 环境变量未设置");
+    const quoteLink = new URL("/team", baseUrl);
+    if (quoteLink.protocol !== "https:") throw new Error("AIW_BASE_URL 必须是正式站 HTTPS 地址");
+    await sendChampionNotification(userEmail, topUser.userName, quoteLink.href);
+    console.log(`[DailyChampion] ${today} 冠军邮件已由服务商接收`);
   } catch (error) {
     // 邮件发送失败不应中断主流程
     console.error(`[DailyChampion] 发送邮件失败:`, error);

@@ -431,6 +431,8 @@ select.analytics-input { max-width: min(100%, 280px); }
 .workspace-stats dt { color: var(--muted); font-size: 14px; }
 .workspace-stats dd { margin: 6px 0 0; font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .profile-hint { color: var(--muted); font-size: 14.5px; line-height: 1.6; }
+.profile-avatar-field { display: flex; align-items: center; gap: 14px; }
+.profile-avatar-field .field { flex: 1; min-width: 0; }
 .profile-security-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
 .profile-security-row span { color: var(--muted); }
 

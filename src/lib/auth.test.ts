@@ -20,13 +20,15 @@ import { POST as postQuota } from "@/app/api/codex-connector/snapshots/route";
 import { GET as downloadConnector } from "@/app/api/codex-connector/download/route";
 import { closeDb, getDb } from "@/db/client";
 import { readSharedEntry } from "@/db/library";
-import { closeIdentity, sessionUser, setLogin, updateTeamAlias } from "@/db/identity";
+import { closeIdentity, getNotificationEmail, sessionUser, setLogin, updateTeamAlias } from "@/db/identity";
 import { createAccount, createSubscription, listSubscriptions, queueSyncRequest, updateSettings, updateSubscription } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, shiftUsageDate, usageRange } from "@/lib/usage-analytics";
 import { inWorkspace } from "@/lib/workspace";
 import { GET as profile, PATCH as editProfile } from "@/app/api/profile/route";
+import { POST as editAvatar } from "@/app/api/me/avatar/route";
+import { GET as readAvatar } from "@/app/api/users/[id]/avatar/route";
 import { GET as getReleases, POST as readRelease } from "@/app/api/releases/route";
 import { freshnessMs, quotaIsStale, reportPath, type QuotaReport } from "@/lib/codex-connector";
 import { latestReleaseId, releaseNotes } from "@/lib/release-notes";
@@ -125,7 +127,7 @@ it("keeps existing data for the first login and isolates same-numbered records i
   } });
   expect(guestReport.usage.previousMonth.coverage).toMatchObject({ slots: 93, reported: 1, priced: 0, complete: false });
   const ownerProfile = await profile(request("/api/profile", { cookie: ownerCookie }));
-  expect(await ownerProfile.json()).toEqual({ profile: { username: "owner", teamAlias: "星河" }, workspace: { accounts: 1, subscriptions: 0 } });
+  expect(await ownerProfile.json()).toEqual({ profile: { userId: 1, username: "owner", teamAlias: "星河", notificationEmail: "", avatarData: null }, workspace: { accounts: 1, subscriptions: 0 } });
   const renamed = await editProfile(request("/api/profile", { method: "PATCH", cookie: ownerCookie, body: { teamAlias: "  New Star  " } }));
   expect(await renamed.json()).toEqual({ profile: { username: "owner", teamAlias: "New Star" } });
   const duplicate = await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, body: { teamAlias: "new star" } }));
@@ -393,9 +395,10 @@ it("preserves an existing session and distinguishes legacy unset prices from exp
   const token = (await cookieFor("owner")).split("=")[1];
   closeIdentity();
   const oldIdentity = new DatabaseSync(join(directory, "identity.db"));
-  oldIdentity.exec("DROP TABLE codex_connectors; DROP INDEX users_team_alias; ALTER TABLE users DROP COLUMN team_alias; DROP TABLE _identity_migrations;");
+  oldIdentity.exec("DROP TABLE codex_connectors; DROP INDEX users_team_alias; ALTER TABLE users DROP COLUMN team_alias; ALTER TABLE users DROP COLUMN notification_email; DROP TABLE _identity_migrations;");
   oldIdentity.close();
   expect(sessionUser(token)).toEqual({ id: 1, username: "owner", teamAlias: "" });
+  expect(getNotificationEmail(1)).toBeNull();
 
   const oldWorkspace = new DatabaseSync(join(directory, "workbench.db"));
   const schema = readFileSync("src/db/migrations/001_init.sql", "utf8");
@@ -408,6 +411,42 @@ it("preserves an existing session and distinguishes legacy unset prices from exp
   expect(updateSubscription(2, { priceMinor: null })).toMatchObject({ priceMinor: null });
   expect(getDb().prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
 });
+
+it("lets members manage their own avatar and notification email without exposing email to the team", async () => {
+  await setLogin("owner", password);
+  const guestId = await setLogin("guest", password);
+  const [owner, guest] = await Promise.all([cookieFor("owner"), cookieFor("guest")]);
+  const email = "First.Member@example.test";
+  const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6EgoAAAAASUVORK5CYII=";
+  const patch = (cookie: string, body: object, origin?: string) => editProfile(request("/api/profile", { method: "PATCH", cookie, body, origin }));
+  const upload = (cookie: string, avatarData: string | null, origin?: string) => editAvatar(request("/api/me/avatar", { method: "POST", cookie, body: { avatarData, userId: guestId }, origin }));
+
+  expect((await patch("", { notificationEmail: email })).status).toBe(401);
+  expect((await patch(owner, { notificationEmail: email }, "https://example.test")).status).toBe(403);
+  expect((await patch(owner, { teamAlias: "星河", notificationEmail: "invalid" })).status).toBe(400);
+  expect((await upload(owner, image, "https://example.test")).status).toBe(403);
+  expect((await upload(owner, "data:image/svg+xml;base64,PHN2Zy8+")).status).toBe(400);
+  expect((await upload(owner, "data:image/png;base64,aW52YWxpZA==")).status).toBe(400);
+  expect((await upload(owner, image)).status).toBe(200);
+  expect((await patch(owner, { notificationEmail: ` ${email} `, userId: guestId })).status).toBe(200);
+  expect((await patch(owner, { teamAlias: "星河" })).status).toBe(200);
+  expect(getNotificationEmail(1)).toBe(email);
+  expect(getNotificationEmail(guestId)).toBeNull();
+
+  const own = await profile(request("/api/profile", { cookie: owner }));
+  expect(own.headers.get("cache-control")).toBe("private, no-store");
+  expect(await own.json()).toMatchObject({ profile: { username: "owner", teamAlias: "星河", avatarData: image, notificationEmail: email } });
+  expect(await (await profile(request("/api/profile", { cookie: guest }))).json()).toMatchObject({ profile: { avatarData: null, notificationEmail: "" } });
+  const team = await (await teamUsage(request("/api/team-usage", { cookie: guest }))).json();
+  expect(team.users[0]).toMatchObject({ userId: 1, avatarData: image });
+  expect(team.users[0]).not.toHaveProperty("notificationEmail");
+  expect(await (await readAvatar(request("/api/users/1/avatar", { cookie: guest }), { params: Promise.resolve({ id: "1" }) })).json()).toEqual({ avatarData: image, isDefault: false });
+
+  expect((await upload(owner, null)).status).toBe(200);
+  expect((await patch(owner, { notificationEmail: " " })).status).toBe(200);
+  expect(getNotificationEmail(1)).toBeNull();
+  expect(await (await profile(request("/api/profile", { cookie: owner }))).json()).toMatchObject({ profile: { username: "owner", teamAlias: "星河", avatarData: null, notificationEmail: "" } });
+}, 15_000);
 
 it("limits repeated login failures before performing another password check", async () => {
   await setLogin("owner", password);

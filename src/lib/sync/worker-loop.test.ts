@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "@/db/client";
-import { closeIdentity, setLogin } from "@/db/identity";
+import { closeIdentity, getTodayChampion, setLogin, updateMemberProfile } from "@/db/identity";
 import {
   beginSyncRun,
   claimSyncRequest,
@@ -16,6 +16,9 @@ import {
   updateSettings,
 } from "@/db/repositories";
 import { createWorkerLoop } from "@/lib/sync/worker-loop";
+import { checkAndNotifyDailyChampion } from "@/lib/sync/daily-champion";
+import { saveUsageScan } from "@/db/usage-analytics";
+import * as email from "@/lib/email";
 import { inWorkspace, workspaceId } from "@/lib/workspace";
 
 let dir: string;
@@ -33,11 +36,39 @@ afterEach(() => {
   closeDb();
   closeIdentity();
   rmSync(dir, { recursive: true, force: true });
+  vi.useRealTimers();
   vi.unstubAllEnvs();
-  vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe("Worker loop reliability, ordering, recovery, and pruning", () => {
+  it("sends champion mail to the member's configured mailbox and skips members without one", async () => {
+    const send = vi.spyOn(email, "sendChampionNotification").mockResolvedValue(undefined);
+    const date = "2026-12-05";
+    const followingDate = "2026-12-06";
+    const origin = "https://workbench.example.test";
+    updateMemberProfile(2, { notificationEmail: "winner@example.test" });
+
+    inWorkspace(1, () => {
+      const account = createAccount({ name: "First champion", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(account.id, [{ date, tokens: 100, requests: 1, actualCost: null, currency: null }], date, new Date().toISOString());
+    });
+    inWorkspace(2, () => {
+      const account = createAccount({ name: "Next champion", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(account.id, [{ date: followingDate, tokens: 200, requests: 1, actualCost: null, currency: null }], followingDate, new Date().toISOString());
+    });
+
+    vi.setSystemTime(new Date(`${date}T15:50:00Z`));
+    await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    expect(getTodayChampion(date)?.userId).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+
+    vi.setSystemTime(new Date(`${followingDate}T15:50:00Z`));
+    await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    expect(send).toHaveBeenCalledExactlyOnceWith("winner@example.test", "成员 02", `${origin}/team`);
+  });
+
   it("drains manual requests across all workspaces before automatic syncs, skips uninitialized workspaces, and recovers interrupted runs", async () => {
     const ownerAccount = inWorkspace(1, () => createAccount({ name: "Owner", kind: "relay", adapter: "newapi", baseUrl: "https://a.example", credential: "secret-a" }));
     const memberAccount = inWorkspace(2, () => createAccount({ name: "Member", kind: "relay", adapter: "newapi", baseUrl: "https://b.example", credential: "secret-b" }));

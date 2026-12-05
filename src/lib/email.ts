@@ -2,6 +2,11 @@ import { Resend } from "resend";
 
 let resend: Resend | null = null;
 
+function escapeHtml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
 function getResend(): Resend {
   if (!resend) {
     if (!process.env.RESEND_API_KEY) {
@@ -17,16 +22,17 @@ export async function sendChampionNotification(
   userName: string,
   quoteLink: string
 ): Promise<void> {
-  try {
-    const resendClient = getResend();
-    await resendClient.emails.send({
-      from: "AI Workbench <noreply@aiworkbench.app>",
-      to: userEmail,
-      subject: "🏆 恭喜！你成为了今日 AI 之王",
-      html: `
+  const from = process.env.AIW_CHAMPION_EMAIL_FROM?.trim();
+  if (!from) throw new Error("AIW_CHAMPION_EMAIL_FROM 环境变量未设置");
+  const resendClient = getResend();
+  const { error } = await resendClient.emails.send({
+    from,
+    to: userEmail,
+    subject: "🏆 恭喜！你成为了今日 AI 之王",
+    html: `
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
           <h1 style="color: #f59e0b; text-align: center;">🏆 恭喜！</h1>
-          <p style="font-size: 16px; line-height: 1.6;">亲爱的 <strong>${userName}</strong>，</p>
+          <p style="font-size: 16px; line-height: 1.6;">亲爱的 <strong>${escapeHtml(userName)}</strong>，</p>
           <p style="font-size: 16px; line-height: 1.6;">
             恭喜你成为今日 AI 之王！你在今天的 token 消费中排名第一，表现卓越！
           </p>
@@ -34,7 +40,7 @@ export async function sendChampionNotification(
             作为今日冠军，你有机会留下一句名言，与所有成员分享你的智慧。
           </p>
           <div style="text-align: center; margin: 30px 0;">
-            <a href="${quoteLink}" 
+            <a href="${escapeHtml(quoteLink)}"
                style="background-color: #f59e0b; color: white; padding: 12px 24px; 
                       text-decoration: none; border-radius: 6px; font-weight: bold; 
                       display: inline-block;">
@@ -46,11 +52,11 @@ export async function sendChampionNotification(
           </p>
           <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;" />
           <p style="font-size: 12px; color: #999; text-align: center;">
-            此邮件由 AI Workbench 自动发送，请勿回复
+            此邮件由爱之家自动发送，请勿回复
           </p>
         </div>
-      `,
-      text: `
+    `,
+    text: `
 恭喜 ${userName}！
 
 你成为了今日 AI 之王！你在今天的 token 消费中排名第一，表现卓越！
@@ -62,12 +68,8 @@ ${quoteLink}
 
 温馨提示：名言限制在 50 字以内，且只能提交一次，请认真思考后再提交哦！
 
-此邮件由 AI Workbench 自动发送，请勿回复
-      `.trim(),
-    });
-  } catch (error) {
-    // 记录错误但不抛出，避免中断主流程
-    console.error("发送冠军通知邮件失败:", error);
-    throw error;
-  }
+此邮件由爱之家自动发送，请勿回复
+    `.trim(),
+  });
+  if (error) throw new Error(`Resend 拒绝发送冠军邮件（${error.name}）`);
 }

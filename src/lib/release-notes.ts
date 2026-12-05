@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 3,
+    version: "0.1.2",
+    publishedAt: "2026-12-05T19:52:00+08:00",
+    title: "个人头像与收件邮箱",
+    changes: [
+      { title: "自定义团队头像", description: "在「个人设置 → 团队资料」上传或恢复默认头像，团队排行会显示你的头像。" },
+      { title: "设置通知收件邮箱", description: "在「个人设置 → 邮件通知」填写收件邮箱，供每日冠军邮件使用。邮箱仅本人可见，留空即可停止接收。" },
+    ],
+  },
+  {
     id: 2,
     version: "0.1.1",
     publishedAt: "2026-12-05T19:40:00+08:00",

@@ -121,21 +121,29 @@ export function markSharesBackfilled(): void {
 }
 
 export function updateTeamAlias(userId: number, alias: string): string {
-  const clean = alias.trim();
-  if (clean.length > 32 || /[\p{Cc}\p{Bidi_Control}]/u.test(clean)) {
+  return updateMemberProfile(userId, { teamAlias: alias }).teamAlias;
+}
+
+export function updateMemberProfile(userId: number, { teamAlias, notificationEmail }: { teamAlias?: string; notificationEmail?: string }) {
+  const clean = teamAlias?.trim();
+  if (clean !== undefined && (clean.length > 32 || /[\p{Cc}\p{Bidi_Control}]/u.test(clean))) {
     throw new Error("团队代号不能超过 32 个字符，也不能包含控制字符");
   }
-  if (/^成员\s*\d+$/u.test(clean.normalize("NFKC"))) throw new Error("这个格式保留给匿名成员，请换一个代号");
+  if (clean !== undefined && /^成员\s*\d+$/u.test(clean.normalize("NFKC"))) throw new Error("这个格式保留给匿名成员，请换一个代号");
   try {
-    const updated = identity().prepare("UPDATE users SET team_alias = ? WHERE id = ?").run(clean, userId);
-    if (!updated.changes) throw new Error("找不到用户");
+    const updated = identity().prepare(`UPDATE users SET
+      team_alias = COALESCE(?, team_alias),
+      notification_email = CASE WHEN ? THEN ? ELSE notification_email END
+      WHERE id = ? RETURNING team_alias, notification_email`).get(clean ?? null, Number(notificationEmail !== undefined), notificationEmail || null, userId) as
+      { team_alias: string; notification_email: string | null } | undefined;
+    if (!updated) throw new Error("找不到用户");
+    return { teamAlias: updated.team_alias, notificationEmail: updated.notification_email ?? "" };
   } catch (error) {
     if (error instanceof Error && error.message.includes("UNIQUE constraint failed: users.team_alias")) {
       throw new Error("这个团队代号已经被使用");
     }
     throw error;
   }
-  return clean;
 }
 
 export function listWorkspaceUsers(): { id: number; teamAlias: string }[] {
@@ -707,7 +715,7 @@ export function getUserProfile(userId: number): UserProfile {
   };
 }
 
-export function setUserAvatar(userId: number, avatarData: string): void {
+export function setUserAvatar(userId: number, avatarData: string | null): void {
   const result = identity().prepare("UPDATE users SET avatar_data = ? WHERE id = ?").run(avatarData, userId);
   if (!result.changes) throw new Error("找不到用户");
 }
@@ -783,9 +791,8 @@ export function getYesterdayChampion(yesterday: string): DailyChampion | null {
   return getTodayChampion(yesterday);
 }
 
-export function getUserEmail(userId: number): string {
-  const row = identity().prepare("SELECT username FROM users WHERE id = ?").get(userId) as
-    { username: string } | undefined;
-  if (!row) throw new Error("找不到用户");
-  return row.username;
+export function getNotificationEmail(userId: number): string | null {
+  const row = identity().prepare("SELECT notification_email FROM users WHERE id = ?").get(userId) as
+    { notification_email: string | null } | undefined;
+  return row?.notification_email ?? null;
 }
