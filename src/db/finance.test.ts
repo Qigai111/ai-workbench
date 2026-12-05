@@ -7,7 +7,7 @@ import { readMonthBill, saveCashEntry, setMonthlyBudget } from "@/db/finance";
 import { archiveAccount, archiveSubscription, createAccount, createSubscription, deleteSubscriptionPermanently, listSubscriptions, restoreSubscription, saveSub2ApiUsage, updateAccount, updateSubscription } from "@/db/repositories";
 import { readTeamUsage } from "@/db/team-usage";
 import { listOverviewUsageAccounts, readAnalyticsDays, saveUsageScan } from "@/db/usage-analytics";
-import { minorToCost, parseMinor } from "@/lib/finance";
+import { estimateMonthlySubscriptionsCny, formatMoneyDisplay, minorToCost, parseMinor } from "@/lib/finance";
 import { dateInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, usageDates } from "@/lib/usage-analytics";
 import { summarizeUsage } from "@/lib/usage-overview";
@@ -98,6 +98,19 @@ it("ranks monthly and yearly subscriptions per day, including a plan first recor
   expect(readTeamUsage("2026-12-04", "2026-12-04").costs).toMatchObject([{ subscriptionCost: cost(100), subscriptionCount: 1 }]);
   expect(readTeamUsage("2026-12-05", "2026-12-05").costs).toMatchObject([{ subscriptionCost: cost(200), subscriptionCount: 2 }]);
   expect(readMonthBill("2026-11", "2026-12-05").currencies).toMatchObject([{ currency: "CNY", subscriptions: cost(6_000) }]);
+});
+
+it("excludes expired subscriptions from the current monthly estimate while preserving their accrual", () => {
+  vi.setSystemTime(new Date("2026-12-05T04:00:00Z"));
+  const monthly = createSubscription({ ...plan, currency: "CNY", priceMinor: 18_500, autoRenew: false, renewDate: "2026-11-30" });
+  const annual = createSubscription({ ...plan, currency: "CNY", billingCycle: "yearly", priceMinor: 143_000, renewDate: "2027-04-13" });
+
+  expect(estimateMonthlySubscriptionsCny([monthly, annual], "2026-11-30")).toMatchObject({ totalCnyMinor: 30_417, counted: 2 });
+  expect(estimateMonthlySubscriptionsCny(listSubscriptions(), "2026-12-05")).toMatchObject({ totalCnyMinor: 11_917, counted: 1 });
+  const day = readTeamUsage("2026-12-05", "2026-12-05").costs[0];
+  const week = readTeamUsage("2026-11-30", "2026-12-05").costs[0];
+  expect(formatMoneyDisplay(day.subscriptionCost, day.currency)).toBe("¥3.92");
+  expect(formatMoneyDisplay(week.subscriptionCost, week.currency)).toBe("¥29.67");
 });
 
 it("uses only the dated same-timezone relay snapshot when its daily record is missing", () => {

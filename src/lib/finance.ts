@@ -55,8 +55,13 @@ export function billingMoney(amount: number | null, currency: string): string {
   return `${currency} ${value > 0 && value < 0.01 ? "< 0.01" : value < 0 && value > -0.01 ? "> -0.01" : money.format(value)}`;
 }
 
+export function subscriptionHasEnded(subscription: Pick<Subscription, "autoRenew" | "renewDate">, today: string): boolean {
+  return !subscription.autoRenew && subscription.renewDate !== null && subscription.renewDate < today;
+}
+
 export function estimateMonthlySubscriptionsCny(
   subscriptions: Subscription[],
+  today: string,
   usdToCny = DEFAULT_USD_TO_CNY,
 ): { totalCnyMinor: number; counted: number; hasForeign: boolean; unpriced: number } {
   let totalCnyMinor = 0;
@@ -64,7 +69,7 @@ export function estimateMonthlySubscriptionsCny(
   let hasForeign = false;
   let unpriced = 0;
   for (const sub of subscriptions) {
-    if (sub.archivedAt) continue;
+    if (sub.archivedAt || subscriptionHasEnded(sub, today)) continue;
     if (sub.priceMinor === null || !sub.currency) {
       unpriced++;
       continue;

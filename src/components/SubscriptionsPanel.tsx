@@ -13,6 +13,7 @@ import {
   formatMoneyDisplay,
   minorToCost,
   parseMinor,
+  subscriptionHasEnded,
   toCnyRate,
   type SubscriptionCatalog,
 } from "@/lib/finance";
@@ -45,13 +46,15 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
   const editing = editor === "new" ? null : editor;
   const { subscriptions = [], accounts = [] } = catalog ?? {};
   const sub2apiAccounts = accounts.filter((account) => account.adapter === "sub2api");
-  const active = subscriptions.filter((item) => !item.archivedAt);
+  const unarchived = subscriptions.filter((item) => !item.archivedAt);
   const archived = subscriptions.filter((item) => Boolean(item.archivedAt));
+  const hasEnded = (item: Subscription) => Boolean(today && subscriptionHasEnded(item, today));
+  const activeCount = unarchived.filter((item) => !hasEnded(item)).length;
   const dueBefore = today && shiftUsageDate(today, 14);
   const isDue = (item: Subscription) => Boolean(today && dueBefore && !item.archivedAt && item.renewDate && item.renewDate >= today && item.renewDate <= dueBefore);
-  const dueList = active.filter(isDue);
-  const list = scope === "archived" ? archived : scope === "due" ? dueList : active;
-  const monthlyEstimate = estimateMonthlySubscriptionsCny(active);
+  const dueList = unarchived.filter(isDue);
+  const list = scope === "archived" ? archived : scope === "due" ? dueList : unarchived;
+  const monthlyEstimate = today ? estimateMonthlySubscriptionsCny(unarchived, today) : null;
 
   async function write(method: string, id?: number, body?: object, suffix = "") {
     setSaving(true);
@@ -121,16 +124,17 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
       </div>
     </div>
 
-    {active.length > 0 && (
+    {unarchived.length > 0 && (
       <div className="sub-summary-bar">
-        <span>在用 <strong>{active.length}</strong> 项</span>
-        <span>
+        <span>在用 <strong>{activeCount}</strong> 项</span>
+        {monthlyEstimate && monthlyEstimate.counted > 0 && <span>
           折合固定月支出{" "}
           <strong>
             {monthlyEstimate.hasForeign ? "≈ " : ""}
             {formatMoneyDisplay(minorToCost(monthlyEstimate.totalCnyMinor), "CNY")} / 月
           </strong>
-        </span>
+        </span>}
+        {unarchived.length > activeCount && <span>{unarchived.length - activeCount} 项已到期</span>}
         {dueList.length > 0 && <span className="tag warn">{dueList.length} 项 14 天内到期</span>}
       </div>
     )}
@@ -139,7 +143,7 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
     {!editor && error && <p className="notice page-error" role="alert">{error}</p>}
     <div className="ledger-controls" role="group" aria-label="订阅范围">
       {[
-        ["active", `使用中 (${active.length})`],
+        ["active", `未归档 (${unarchived.length})`],
         ["due", `14 天内到期 (${dueList.length})`],
         ["archived", `已归档 (${archived.length})`],
       ].map(([key, label]) => (
@@ -164,7 +168,7 @@ export function SubscriptionsPanel({ catalog, today, loading, onChange, onRecord
         <div className="subscription-line">
           <div className="finance-toolbar">
             <span className={isDue(item) ? "renewal-soon" : "secondary-text"}>
-              {item.autoRenew ? "自动续费" : "到期停止"} · {item.renewDate || "续费日未填"}
+              {item.autoRenew ? "自动续费" : hasEnded(item) ? "已到期" : "到期停止"} · {item.renewDate || "续费日未填"}
             </span>
             {account && <Link className="text-link" style={{ fontSize: 13.5 }} href={`/ai#account-${account.id}`}>查看 {account.name} 额度</Link>}
           </div>

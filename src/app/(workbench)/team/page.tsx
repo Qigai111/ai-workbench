@@ -247,7 +247,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, source, setSo
       {!currency && unknownCurrency > 0 && <p className={styles.disclosure}>{unknownCurrency} 条 API 记录缺少币种。</p>}
       {!currency && unknownPlanCurrency > 0 && <p className={styles.disclosure}>{unknownPlanCurrency} 项套餐缺少币种或历史价格。</p>}
       {(currency || hasAnyGemini) && <details className={styles.disclosure}><summary>费用与 Gemini 统计口径</summary>
-        <p>中转站每 1 USD 记作 ¥1。月付订阅按当月天数、年付订阅按当年天数分摊，计入每天的花费。实际以外币支付的订阅按参考汇率折算，1 USD ≈ ¥{DEFAULT_USD_TO_CNY}。</p>
+        <p>中转站每 1 USD 记作 ¥1。月付订阅按当月天数、年付订阅按当年天数分摊。周榜和月榜逐日累计，已到期订阅仍计入有效日期。实际以外币支付的订阅按参考汇率折算，1 USD ≈ ¥{DEFAULT_USD_TO_CNY}。</p>
         {hasAnyGemini && <p>Gemini 同步的请求数与 Tokens 计入用量榜。官方 API 等效消耗单独列在成员明细里，花费榜按中转实扣与订阅分摊排序。</p>}
       </details>}
     </section>

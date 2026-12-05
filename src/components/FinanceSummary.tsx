@@ -140,7 +140,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
   const editTargetBudget = resolveBudgetFor(bill, editTargetCurrency);
 
   const monthlySubSummary = subscriptions && subscriptions.length > 0
-    ? estimateMonthlySubscriptionsCny(subscriptions, usdRate)
+    ? estimateMonthlySubscriptionsCny(subscriptions, bill.today, usdRate)
     : null;
   const hasAnyActivity = displayCost !== null || displayCash !== null || displayBudgetMinor !== null || (monthlySubSummary?.counted ?? 0) > 0;
 
@@ -283,7 +283,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
               {monthlySubSummary && monthlySubSummary.counted > 0 && (
                 <>
                   {" · "}
-                  整月固定订阅共 <strong>{formatMoneyDisplay(minorToCost(monthlySubSummary.totalCnyMinor), "CNY")}/月</strong>
+                  在用订阅折合 <strong>{formatMoneyDisplay(minorToCost(monthlySubSummary.totalCnyMinor), "CNY")}/月</strong>
                 </>
               )}
             </p>
