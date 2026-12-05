@@ -8,4 +8,4 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-- 发布成员可见的改动时，在 `src/lib/release-notes.ts` 顶部登记公告并递增 `id`。弹窗按公告编号为每个账号记录已读。
+- 发布成员可见的改动时，在 `src/lib/release-notes.ts` 顶部登记公告版本号和带时区的上线时间，并递增 `id`。修订已有公告时保留原 `id`，已读状态按账号和公告编号保存。

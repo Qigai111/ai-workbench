@@ -5,7 +5,10 @@ import { latestReleaseId, releaseNotes } from "@/lib/release-notes";
 import { assertSameOrigin } from "@/lib/validation";
 import { workspaceId } from "@/lib/workspace";
 
-export const GET = withWorkspace(() => Response.json({ releaseId: latestReleaseId, readId: readReleaseId(workspaceId()), notes: releaseNotes }));
+// Keep the date field for browser tabs still running the previous release.
+const notes = releaseNotes.map((note) => ({ ...note, date: note.publishedAt.slice(0, 10) }));
+
+export const GET = withWorkspace(() => Response.json({ releaseId: latestReleaseId, readId: readReleaseId(workspaceId()), notes }));
 
 export const POST = withWorkspace(async (request) => {
   try { assertSameOrigin(request); } catch { return Response.json({ error: "请求来源无效" }, { status: 403 }); }

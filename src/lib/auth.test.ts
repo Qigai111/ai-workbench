@@ -268,7 +268,8 @@ it("remembers announcement acknowledgements per account across sessions", async 
   };
   const markRead = (releaseId: number, origin?: string) => readRelease(request(releases, { method: "POST", cookie: owner, origin, body: { releaseId } }));
   expect((await getReleases(request(releases))).status).toBe(401);
-  expect(await state(owner)).toEqual({ releaseId: latestReleaseId, readId: 0, notes: releaseNotes });
+  expect(await state(owner)).toEqual({ releaseId: latestReleaseId, readId: 0,
+    notes: releaseNotes.map((note) => ({ ...note, date: note.publishedAt.slice(0, 10) })) });
   expect((await markRead(latestReleaseId + 1)).status).toBe(400);
   expect((await markRead(latestReleaseId, "https://example.com")).status).toBe(403);
   expect(await (await markRead(latestReleaseId)).json()).toEqual({ readId: latestReleaseId });

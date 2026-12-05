@@ -6,6 +6,15 @@ import { Modal } from "@/components/Modal";
 import type { ReleaseNote } from "@/lib/release-notes";
 
 const endpoint = "/api/releases";
+const releaseTime = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 type ReleaseStatus = { releaseId: number; readId: number; notes: ReleaseNote[] };
 
 export function ReleaseNotice() {
@@ -44,7 +53,10 @@ export function ReleaseNotice() {
     {(unread || showHistory) && <Modal title={showHistory ? "更新日志" : "网站更新了"} onClose={() => void close()}>
       <div className="release-notes">
         {entries.map((entry) => <section className="release-note" key={entry.id}>
-          <time className="secondary-text" dateTime={entry.date}>{entry.date}</time>
+          <div className="release-note-meta">
+            <span className="tag cyan">v{entry.version}</span>
+            <time className="secondary-text" dateTime={entry.publishedAt}>{releaseTime.format(new Date(entry.publishedAt))} 发布（北京时间）</time>
+          </div>
           <h3>{entry.title}</h3>
           <ul>{entry.changes.map((change) => <li key={change.title}>
             <strong>{change.title}</strong>

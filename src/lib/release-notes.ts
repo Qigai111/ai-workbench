@@ -1,6 +1,7 @@
 export interface ReleaseNote {
   id: number;
-  date: string;
+  version: string;
+  publishedAt: string;
   title: string;
   changes: readonly { title: string; description: string }[];
 }
@@ -8,7 +9,8 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     id: 1,
-    date: "2026-12-05",
+    version: "0.1.0",
+    publishedAt: "2026-12-05T17:13:14+08:00",
     title: "订阅账单、团队排行与周额度提醒",
     changes: [
       { title: "订阅和账单放到一起", description: "每项订阅可展开查看所选月份的分摊和已登记实付。点「记付款」即可把一笔已经发生的扣款关联到该订阅。" },
