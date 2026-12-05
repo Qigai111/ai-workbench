@@ -8,6 +8,15 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 4,
+    version: "0.1.3",
+    publishedAt: "2026-12-05T20:03:00+08:00",
+    title: "冠军通知支持 QQ 邮箱发信",
+    changes: [
+      { title: "冠军邮件支持 QQ 发件", description: "站点启用 QQ 邮箱发信后，冠军通知会发送到成员在个人设置里填写的收件邮箱。" },
+    ],
+  },
+  {
     id: 3,
     version: "0.1.2",
     publishedAt: "2026-12-05T19:52:00+08:00",

@@ -1,3 +1,4 @@
+import nodemailer from "nodemailer";
 import { Resend } from "resend";
 
 let resend: Resend | null = null;
@@ -22,11 +23,7 @@ export async function sendChampionNotification(
   userName: string,
   quoteLink: string
 ): Promise<void> {
-  const from = process.env.AIW_CHAMPION_EMAIL_FROM?.trim();
-  if (!from) throw new Error("AIW_CHAMPION_EMAIL_FROM 环境变量未设置");
-  const resendClient = getResend();
-  const { error } = await resendClient.emails.send({
-    from,
+  const message = {
     to: userEmail,
     subject: "🏆 恭喜！你成为了今日 AI 之王",
     html: `
@@ -70,6 +67,34 @@ ${quoteLink}
 
 此邮件由爱之家自动发送，请勿回复
     `.trim(),
-  });
+  };
+  const qqEmail = process.env.AIW_CHAMPION_QQ_EMAIL?.trim();
+  const qqAuthCode = process.env.AIW_CHAMPION_QQ_AUTH_CODE?.trim();
+  if (qqEmail || qqAuthCode) {
+    if (!qqEmail || !/^[A-Z0-9._-]+@qq\.com$/i.test(qqEmail)) throw new Error("请配置有效的 QQ 发件邮箱 AIW_CHAMPION_QQ_EMAIL");
+    if (!qqAuthCode) throw new Error("AIW_CHAMPION_QQ_AUTH_CODE 环境变量未设置");
+    const smtp = nodemailer.createTransport({
+      host: "smtp.qq.com",
+      port: 465,
+      secure: true,
+      auth: { user: qqEmail, pass: qqAuthCode },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+    });
+    try {
+      await smtp.sendMail({ ...message, from: { name: "爱之家", address: qqEmail } });
+    } catch (cause) {
+      const error = cause as { code?: string; responseCode?: number } | undefined;
+      if (error?.code === "EAUTH") throw new Error("QQ 邮箱拒绝 SMTP 登录，请检查邮箱授权码和 SMTP 开关");
+      const status = typeof error?.responseCode === "number" ? `（SMTP ${error.responseCode}）` : "";
+      throw new Error(`QQ 邮箱发送冠军邮件失败${status}`);
+    }
+    return;
+  }
+
+  const from = process.env.AIW_CHAMPION_EMAIL_FROM?.trim();
+  if (!from) throw new Error("AIW_CHAMPION_EMAIL_FROM 环境变量未设置");
+  const { error } = await getResend().emails.send({ ...message, from });
   if (error) throw new Error(`Resend 拒绝发送冠军邮件（${error.name}）`);
 }
