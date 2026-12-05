@@ -874,3 +874,276 @@ select:focus {
   outline-offset: 2px;
   transition: outline 0.15s ease;
 }
+
+/* 空状态 */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+  text-align: center;
+  min-height: 280px;
+}
+.empty-state-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 80px;
+  height: 80px;
+  margin-bottom: 20px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--cyan);
+}
+.empty-state-title {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
+.empty-state-description {
+  margin: 0 0 24px;
+  max-width: 480px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.empty-state-action {
+  display: flex;
+  gap: 12px;
+}
+
+/* 过期数据提示 */
+.stale-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-line);
+  border-radius: var(--radius-sm);
+  color: var(--amber);
+  font-size: 14px;
+  margin-bottom: 16px;
+}
+
+/* 趋势指示器 */
+.trend-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.trend-indicator.up {
+  color: var(--green);
+}
+.trend-indicator.down {
+  color: var(--red);
+}
+.trend-indicator.neutral {
+  color: var(--text);
+}
+.trend-delta {
+  font-size: 0.9em;
+  opacity: 0.8;
+}
+
+/* 迷你图表 */
+.mini-chart {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* 深色模式支持 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1419;
+    --panel: #1a1f24;
+    --panel-soft: #151a1f;
+    --panel-strong: #242a30;
+    --line: #2d3339;
+    --line-strong: #3d4349;
+    --control-line: #4d5359;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --cyan: #3fb98f;
+    --accent-hover: #33a67d;
+    --accent-soft: #1a3329;
+    --accent-line: #2d5940;
+    --accent-bar: #3fb98f;
+    --amber: #f0a742;
+    --amber-soft: #2d2410;
+    --amber-line: #4d3d1a;
+    --red: #f85149;
+    --red-soft: #2d1a1a;
+    --red-line: #4d2a2a;
+    --green: #56d364;
+    --on-accent: #0f1419;
+    --forest: #c9d1d9;
+    --mint: #2d5940;
+    --card-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 10px 24px -18px rgb(0 0 0 / 40%);
+    --card-shadow-hover: 0 2px 6px rgb(0 0 0 / 25%), 0 14px 30px -18px rgb(0 0 0 / 50%);
+    --shadow: 0 24px 72px -28px rgb(0 0 0 / 60%);
+  }
+
+  .shell-header {
+    background: rgb(26 31 36 / 92%);
+    backdrop-filter: blur(10px);
+  }
+
+  .shell-footer {
+    background: rgb(26 31 36 / 72%);
+  }
+}
+
+/* 打印样式 */
+@media print {
+  .shell-header,
+  .shell-footer,
+  .nav,
+  .shell-session,
+  .button,
+  .icon-button,
+  .toast-container,
+  .stale-notice {
+    display: none !important;
+  }
+
+  .app-shell {
+    min-height: auto;
+  }
+
+  .main {
+    padding: 0;
+    max-width: 100%;
+  }
+
+  .panel,
+  .resource-card,
+  .finance-card {
+    break-inside: avoid;
+    box-shadow: none;
+    border: 1px solid var(--line);
+  }
+
+  body {
+    background: white;
+    color: black;
+  }
+
+  :root {
+    --bg: white;
+    --panel: white;
+    --text: black;
+    --muted: #666;
+    --line: #ccc;
+  }
+
+  a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    font-size: 0.9em;
+    color: #666;
+  }
+}
+
+/* 移动端优化增强 */
+@media (max-width: 640px) {
+  /* 确保所有可触摸元素至少44x44px */
+  .button,
+  .icon-button,
+  input[type="checkbox"],
+  input[type="radio"] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* 底部安全区域（iOS） */
+  .shell-footer {
+    padding-bottom: calc(15px + env(safe-area-inset-bottom));
+  }
+
+  /* 触摸友好的间距 */
+  .nav-link {
+    padding: 12px 10px;
+  }
+
+  /* 防止文本溢出 */
+  .topbar-copy,
+  .secondary-text,
+  .profile-hint {
+    word-break: break-word;
+  }
+
+  /* 空状态优化 */
+  .empty-state {
+    padding: 32px 16px;
+    min-height: 240px;
+  }
+
+  .empty-state-icon {
+    width: 64px;
+    height: 64px;
+  }
+
+  /* Toast移动端优化 */
+  .toast-container {
+    max-width: calc(100vw - 16px);
+  }
+}
+
+/* 可访问性增强 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 高对比度模式 */
+@media (prefers-contrast: high) {
+  :root {
+    --line: #000;
+    --line-strong: #000;
+    --control-line: #000;
+  }
+
+  .button,
+  .nav-link,
+  .panel {
+    border-width: 2px;
+  }
+}
+
+/* 焦点指示器增强（可访问性） */
+:focus-visible {
+  outline: 3px solid var(--cyan);
+  outline-offset: 3px;
+}
+
+.button:focus-visible,
+.icon-button:focus-visible {
+  outline-offset: 2px;
+}
+
+/* aria-live区域样式 */
+[aria-live] {
+  position: relative;
+}
+
+/* 屏幕阅读器专用文本 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
