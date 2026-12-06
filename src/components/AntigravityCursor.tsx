@@ -342,7 +342,17 @@ export function AntigravityCursorSettingsSection() {
               >
                 {prefs.enabled ? "点击释放双层脉冲" : "一键开启并体验"}
               </button>
-              <span className={styles.sampleText}>划过这段文字感受激光游标</span>
+              <span className={styles.sampleText} data-ag-cursor="text">
+                划过这段文字感受激光游标
+              </span>
+              <a
+                href="https://github.com/glong888/ai-workbench"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="button small"
+              >
+                外链微标示例
+              </a>
               <button type="button" className="button small" disabled>
                 禁用态示例
               </button>

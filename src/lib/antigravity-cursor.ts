@@ -128,8 +128,8 @@ const INTERACTIVE_SELECTOR = [
 
 const TEXT_INPUT_SELECTOR =
   'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, [contenteditable="true"], [contenteditable=""]';
-const TEXT_CONTENT_SELECTOR =
-  'p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, code, span, strong, em, [data-ag-cursor="text"]';
+// 仅对真实正文段落、代码块与显式标记触发激光游标，避免在看板指标/表格 <span> 上高频闪烁
+const TEXT_CONTENT_SELECTOR = 'p, blockquote, pre, code, [data-ag-cursor="text"]';
 
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -329,7 +329,11 @@ export class AntigravityCursorController {
     peakFlashed: false,
     scrollKick: 0,
     snapBounce: 0,
+    travelAngle: 0,
   };
+
+  private lastRingState = "default";
+  private snapLeaveAt = 0;
 
   private core = { x: 0, y: 0, scale: 1, opacity: 0 };
   private ring: {
@@ -476,10 +480,10 @@ export class AntigravityCursorController {
           position: fixed;
           top: 0;
           left: 0;
-          border: 1.5px solid var(--ag-primary);
+          border: 1.25px solid color-mix(in srgb, var(--ag-primary) 80%, transparent);
           box-shadow:
-            0 0 14px color-mix(in srgb, var(--ag-primary) 24%, transparent),
-            inset 0 0 8px color-mix(in srgb, var(--ag-primary) 6%, transparent);
+            0 0 10px color-mix(in srgb, var(--ag-primary) 18%, transparent),
+            inset 0 0 6px color-mix(in srgb, var(--ag-primary) 5%, transparent);
           will-change: transform, width, height, border-radius, opacity;
           opacity: 0;
           transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
@@ -490,11 +494,12 @@ export class AntigravityCursorController {
           box-shadow: 0 0 10px color-mix(in srgb, var(--ag-primary) 55%, transparent);
         }
         .ag-ring[data-state="snap"] {
-          border-color: color-mix(in srgb, var(--ag-primary) 88%, #ffffff);
+          border-width: 1.5px;
+          border-color: color-mix(in srgb, var(--ag-primary) 92%, #ffffff);
           background: color-mix(in srgb, var(--ag-primary) 5%, transparent);
           box-shadow:
-            0 0 18px color-mix(in srgb, var(--ag-primary) 24%, transparent),
-            inset 0 0 10px color-mix(in srgb, var(--ag-primary) 7%, transparent);
+            0 0 16px color-mix(in srgb, var(--ag-primary) 22%, transparent),
+            inset 0 0 8px color-mix(in srgb, var(--ag-primary) 6%, transparent);
         }
         .ag-ring[data-state="drag"],
         .ag-ring[data-state="dragging"] {
@@ -825,6 +830,7 @@ export class AntigravityCursorController {
     if (!this.enabled) return;
     if (this.hover?.type === "snap") {
       this.hover = null;
+      this.snapLeaveAt = 0;
     }
     this.resetActiveTilt();
     this.pointer.scrollKick = clamp(this.pointer.scrollKick + 0.55, 0, 1);
@@ -864,6 +870,7 @@ export class AntigravityCursorController {
 
   public onRouteChange(): void {
     this.hover = null;
+    this.snapLeaveAt = 0;
     this.pointer.down = false;
     this.pointer.charge = 0;
     this.pointer.allowVortex = false;
@@ -891,6 +898,7 @@ export class AntigravityCursorController {
     this.pointer.down = false;
     this.pointer.charge = 0;
     this.hover = null;
+    this.snapLeaveAt = 0;
     this.releaseAllMagnetic();
     this.resetActiveTilt();
     this.syncNativeCursorVisibility();
@@ -1034,7 +1042,16 @@ export class AntigravityCursorController {
         st.ty = 0;
       }
     }
-    this.hover = nextHover;
+
+    // 离开按钮进入微小空隙时保留 40ms 缓冲，使横向划过一排按钮/标签时无缝滑移不闪圆
+    if (nextHover === null && this.hover?.type === "snap" && this.hover.el.isConnected) {
+      if (this.snapLeaveAt === 0) {
+        this.snapLeaveAt = performance.now();
+      }
+    } else {
+      this.snapLeaveAt = 0;
+      this.hover = nextHover;
+    }
     this.syncNativeCursorVisibility();
 
     if (this.options.tiltCards && nextHover?.type === "card") {
@@ -1263,9 +1280,10 @@ export class AntigravityCursorController {
       }
     }
 
-    // 路由切换或弹窗关闭后若悬停节点已卸载，立刻清理悬停态避免异常滞留
-    if (this.hover && !this.hover.el.isConnected) {
+    // 路由切换、弹窗关闭或 40ms 缝隙防抖超时后释放旧悬停态
+    if (this.hover && (!this.hover.el.isConnected || (this.snapLeaveAt > 0 && now - this.snapLeaveAt > 40))) {
       this.hover = null;
+      this.snapLeaveAt = 0;
       this.syncNativeCursorVisibility();
     }
 
@@ -1275,8 +1293,9 @@ export class AntigravityCursorController {
       this.syncNativeCursorVisibility();
     }
 
-    core.x += (ptr.x - core.x) * 0.62 * dt;
-    core.y += (ptr.y - core.y) * 0.62 * dt;
+    // 1:1 零延迟锁死真实指针坐标，保证高速点击小控件毫无迟滞
+    core.x = ptr.x;
+    core.y = ptr.y;
 
     let targetX = ptr.x;
     let targetY = ptr.y;
@@ -1287,7 +1306,7 @@ export class AntigravityCursorController {
     let targetSX = 1;
     let targetSY = 1;
     let targetCoreOpacity = showCursor ? 1 : 0;
-    let targetRingOpacity = showCursor ? 1 : 0;
+    const targetRingOpacity = showCursor ? 1 : 0;
     let ringState = "default";
     let isExternal = false;
     let showBrackets = false;
@@ -1357,21 +1376,29 @@ export class AntigravityCursorController {
       targetH = this.options.ringSize * 1.36;
       targetR = targetW * 0.5;
     } else {
-      const stretch = clamp(ptr.speed * feel.stretchGain, 0, 0.44);
+      const stretch = clamp(ptr.speed * feel.stretchGain, 0, 0.42);
       targetSX = 1 + stretch;
       targetSY = 1 / Math.sqrt(targetSX);
       if (ptr.speed > 0.8) {
-        targetRot = Math.atan2(ptr.vy, ptr.vx) * (180 / Math.PI);
+        ptr.travelAngle = Math.atan2(ptr.vy, ptr.vx) * (180 / Math.PI);
       }
+      // 减速停止时保持当前运动轴角平滑舒展为正圆，不再突兀旋回 0°
+      targetRot = ptr.travelAngle;
     }
+
+    // 进入非拉伸几何态（贴合按钮/卡片/禁用/取景）瞬间归零旋转角，避免方框斜着旋转变形
+    if (ringState !== this.lastRingState && ringState !== "default" && ringState !== "text" && ringState !== "vortex") {
+      ring.rotation = 0;
+      targetRot = 0;
+    }
+    this.lastRingState = ringState;
 
     if (ptr.down && ptr.charge <= 0.06 && ringState !== "snap" && ringState !== "dragging") {
       targetSX *= 0.86;
       targetSY *= 0.86;
     }
 
-    targetRingOpacity *= 1 - ptr.scrollKick * 0.45;
-
+    // 滚动时保持光标清晰可见，不再突兀淡出
     const posStiff = ringState === "snap" ? Math.min(0.42, feel.posStiff * 1.35) : feel.posStiff;
     stepSpring(ring.x, targetX, posStiff, feel.posDamp, dt);
     stepSpring(ring.y, targetY, posStiff, feel.posDamp, dt);
@@ -1598,6 +1625,7 @@ export class AntigravityCursorController {
       ptr.charge < 0.01 &&
       ptr.scrollKick < 0.01 &&
       ptr.snapBounce < 0.01 &&
+      this.snapLeaveAt === 0 &&
       springSettled &&
       Math.abs(ring.scaleX - targetSX) < 0.005 &&
       Math.abs(ring.opacity - targetRingOpacity) < 0.01 &&
