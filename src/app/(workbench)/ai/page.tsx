@@ -3,8 +3,9 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ChevronDown, Compass, LoaderCircle, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Compass, LoaderCircle, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
+import { CodexQuota } from "@/components/CodexQuota";
 import { ConnectGuideModal } from "@/components/ConnectGuideModal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
@@ -14,11 +15,12 @@ import { Sub2ApiDetails } from "@/components/Sub2ApiUsage";
 import { UsageTrend } from "@/components/UsageTrend";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { ADAPTER_CONNECT_GUIDES, capabilityDisplayLabel } from "@/lib/connect-guides";
+import type { QuotaReport } from "@/lib/codex-connector";
 import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import type { Account } from "@/lib/types";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
-interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; }
+interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; personalCodex?: { report: QuotaReport | null } | null; }
 
 const initialAccount = { name: "", kind: "relay" as Account["kind"], adapter: "newapi" as Account["adapter"], baseUrl: "", currency: "USD", siteTimezone: "Asia/Shanghai", credential: "", credentialKind: "account_token" as "account_token" | "model_key" };
 
@@ -28,7 +30,8 @@ function capabilityLabel(key: string, adapter: Account["adapter"]): string {
 
 function AiPageInner() {
   const searchParams = useSearchParams();
-  const accounts = useApi<AccountResponse>("/api/accounts", { accounts: [], sharedQuotas: [] });
+  const accounts = useApi<AccountResponse>("/api/accounts", { accounts: [], sharedQuotas: [], personalCodex: null });
+  const now = new Date().getTime();
   const [accountForm, setAccountForm] = useState(initialAccount);
   const [guideOpen, setGuideOpen] = useState(searchParams.get("guide") === "1");
   const [modal, setModal] = useState(false);
@@ -153,9 +156,21 @@ function AiPageInner() {
     </WorkspaceHeader>
     {accounts.error && <div className="notice page-error" role="alert">{accounts.error}</div>}
     <div className="page-grid"><section aria-label="中转站与套餐账户">
-      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length ? <div className="resource-grid">
-        {(accounts.data.sharedQuotas ?? []).map((pool) => <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} />)}
-        {accounts.data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)}>
+      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length || accounts.data.personalCodex?.report ? <div className="resource-grid">
+        {accounts.data.personalCodex?.report && (
+          <article className="resource-card" aria-label="个人 Codex 额度">
+            <div className="resource-top">
+              <div>
+                <h3 className="resource-name">个人 Codex 额度</h3>
+                <div className="resource-sub">ChatGPT · 本机定时同步</div>
+              </div>
+              <Link className="text-link" href="/ai/codex-connector">同步设置 <ArrowUpRight size={14} /></Link>
+            </div>
+            <CodexQuota report={accounts.data.personalCodex.report} now={now} showWeeklyReset barStyle />
+          </article>
+        )}
+        {(accounts.data.sharedQuotas ?? []).map((pool) => <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} weeklyResetNow={now} />)}
+        {accounts.data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} weeklyResetNow={now}>
         {account.adapter === "sub2api" ? <Sub2ApiDetails usage={account.sub2apiUsage} /> : account.adapter !== "glmcoding" && account.adapter !== "codex" && <div className="trend-wrap"><div className="trend-heading">最近 7 日消耗</div><UsageTrend accountId={account.id} quotaPerUnit={account.quotaPerUnit} currency={account.currency} updatedAt={account.usage?.updatedAt} /></div>}
         {account.adapter === "codex" && <>
           <p className="secondary">在运行工作台的服务器上完成设备授权。将命令里的 <code>用户名</code> 换成你的工作台登录名。</p>

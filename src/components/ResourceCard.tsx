@@ -63,10 +63,15 @@ function codexWindowLabel(minutes: number | null, fallback: string) {
 }
 
 function CodexWindows({ snapshot, weeklyReset }: { snapshot: CodexSnapshot | null | undefined; weeklyReset?: WeeklyReset }) {
-  const credits = snapshot?.credits;
-  const balance = credits?.unlimited ? "不限额" : credits?.balance != null ? `${credits.balance} 积分` : "未知";
+  if (!snapshot || !snapshot.limits.length) {
+    return <p className="resource-sub">尚未同步服务器额度。Windows 电脑请直接使用「Codex 本机同步」，本卡片如不需要可在下方归档。</p>;
+  }
+  const credits = snapshot.credits;
+  const creditsNum = Number(credits?.balance);
+  const showCredits = Boolean(credits?.unlimited) || (Number.isFinite(creditsNum) && creditsNum > 0);
+  const balance = credits?.unlimited ? "不限额" : `${credits?.balance} 积分`;
   return <>
-    {(snapshot?.limits ?? []).map(({ id, name, primary, secondary }) => <div key={id} className="codex-quota-group">
+    {snapshot.limits.map(({ id, name, primary, secondary }) => <div key={id} className="codex-quota-group">
       {id !== "codex" && <div className="resource-sub">{name ?? id}</div>}
       <div className="resource-windows">
         {[primary, secondary].map((window, index) => window && <PlanBar key={index} detailedReset
@@ -75,7 +80,7 @@ function CodexWindows({ snapshot, weeklyReset }: { snapshot: CodexSnapshot | nul
           weeklyReset={window.durationMinutes === 10_080 ? weeklyReset : undefined} />)}
       </div>
     </div>)}
-    <dl className="resource-metrics"><div><dt>ChatGPT 用量积分余额</dt><dd>{balance}</dd></div></dl>
+    {showCredits && <dl className="resource-metrics"><div><dt>ChatGPT 用量积分</dt><dd>{balance}</dd></div></dl>}
   </>;
 }
 

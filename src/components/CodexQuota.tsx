@@ -27,6 +27,10 @@ export function CodexQuota({
   const stale = quotaIsStale(sampledAt, now);
   const credits = quota.credits?.unlimited ? "无限额" : quota.credits?.balance ?? "未知";
 
+  const creditsNumber = Number(quota.credits?.balance);
+  const hasMeaningfulCredits = Boolean(quota.credits?.unlimited) || (Number.isFinite(creditsNumber) && creditsNumber > 0);
+  const creditsLabel = quota.credits?.unlimited ? "无限额" : hasMeaningfulCredits ? `${quota.credits?.balance} 积分` : null;
+
   if (barStyle) {
     return <>
       {!quota.limits.length ? (
@@ -75,7 +79,7 @@ export function CodexQuota({
           {stale ? "快照已过期 · " : "采样于 "}
           <time dateTime={sampledAt}>{formatQuotaTime(sampledAt)}</time>
         </span>
-        <span>{quota.plan === "plus" ? "Plus" : "Codex"} · 积分 {stale ? "未知" : credits}</span>
+        <span>{quota.plan === "plus" ? "Plus" : "Codex"}{!stale && creditsLabel ? ` · ${creditsLabel}` : ""}</span>
       </div>
     </>;
   }
