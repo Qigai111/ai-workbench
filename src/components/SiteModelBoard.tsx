@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Activity, ChevronDown, Search } from "lucide-react";
 import { AvatarDisplay } from "@/components/AvatarDisplay";
 import { useApi } from "@/components/ClientPage";
@@ -51,18 +52,57 @@ function DailyTrend({ row, metric, currency }: {
   metric: SiteModelMetric;
   currency: string;
 }) {
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const [hover, setHover] = useState<{ index: number; left: number; top: number } | null>(null);
   const values = row.daily.map((point) => siteMetricValue(point, metric, currency));
-  if (values.length < 2) return null;
-  const max = Math.max(...values);
+  const max = values.length ? Math.max(...values) : 0;
   const span = max > 0 ? max : 1;
+  if (values.length < 2) return null;
   const points = values.map((value, index) =>
     `${((index / (values.length - 1)) * 100).toFixed(2)},${(30 - (value / span) * 26).toFixed(2)}`);
+  const ratio = (value: number) => 30 - (value / span) * 26;
+
+  function handleMove(event: React.PointerEvent<HTMLSpanElement>) {
+    const rect = wrapRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const progress = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    const index = Math.round(progress * (values.length - 1));
+    const left = rect.left + (index / (values.length - 1)) * rect.width;
+    const top = rect.top + (ratio(values[index]!) / 32) * rect.height;
+    setHover({ index, left: Math.min(Math.max(left, 64), window.innerWidth - 64), top });
+  }
+
+  const active = hover ? row.daily[hover.index] : null;
+  const activeValue = hover ? values[hover.index] : null;
+
   return (
-    <svg className={styles.modelTrend} viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-      <title>{row.daily.map((point) => `${point.date} ${formatMetric(siteMetricValue(point, metric, currency), metric, currency)}`).join("，")}</title>
-      <polygon points={`0,32 ${points.join(" ")} 100,32`} />
-      <polyline points={points.join(" ")} />
-    </svg>
+    <span
+      ref={wrapRef}
+      className={styles.modelTrendWrap}
+      onPointerMove={handleMove}
+      onPointerLeave={() => setHover(null)}
+    >
+      <svg className={styles.modelTrend} viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        <polygon points={`0,32 ${points.join(" ")} 100,32`} />
+        <polyline points={points.join(" ")} />
+      </svg>
+      {hover && active && activeValue !== null && (
+        <>
+          <span className={styles.modelTrendGuide} style={{ left: `${(hover.index / (values.length - 1)) * 100}%` }} />
+          <span
+            className={styles.modelTrendDot}
+            style={{ left: `${(hover.index / (values.length - 1)) * 100}%`, top: `${(ratio(activeValue) / 32) * 100}%` }}
+          />
+          {createPortal(
+            <span className={styles.modelTrendTip} style={{ left: hover.left, top: hover.top }} role="tooltip">
+              <span className={styles.modelTrendTipDate}>{active.date.slice(5)}</span>
+              <span className={styles.modelTrendTipValue}>{formatMetric(activeValue, metric, currency)}</span>
+            </span>,
+            document.body,
+          )}
+        </>
+      )}
+    </span>
   );
 }
 
@@ -147,9 +187,7 @@ export function SiteModelBoard() {
 
   const maxValue = rows.length ? siteMetricValue(rows[0]!, activeMetric, activeCurrency) : 0;
   const totalValue = rows.reduce((sum, row) => sum + siteMetricValue(row, activeMetric, activeCurrency), 0);
-  const showPodium = maxValue > 0;
-  const podiumRows = showPodium ? rows.slice(0, 3) : [];
-  const listRows = showPodium ? rows.slice(3) : rows;
+  const listRows = rows;
 
   return (
     <section className={styles.modelBoard} aria-label="本站模型调用榜">
@@ -220,28 +258,6 @@ export function SiteModelBoard() {
         </p>
       ) : (
         <>
-          {showPodium && (
-            <div className={styles.modelPodium}>
-              {podiumRows.map((row, index) => {
-                const value = siteMetricValue(row, activeMetric, activeCurrency);
-                return (
-                  <article className={styles.modelPodiumCard} key={row.key}>
-                    <span className={styles.modelPodiumRank} aria-hidden="true">{index + 1}</span>
-                    <h3>{row.model}</h3>
-                    <strong>{formatMetric(value, activeMetric, activeCurrency)}</strong>
-                    <div className={styles.modelPodiumMeta}>
-                      <span>{row.userCount} 人在用</span>
-                      <DeltaBadge current={value} previous={siteMetricPrevious(row, activeMetric, activeCurrency)} />
-                    </div>
-                    <div className={styles.modelPodiumBar}>
-                      <span style={{ width: `${maxValue > 0 ? Math.max(2, (value / maxValue) * 100) : 0}%` }} />
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-
           <div className={styles.modelList}>
             <div className={styles.modelListHead} aria-hidden="true">
               <span>#</span>
@@ -254,7 +270,7 @@ export function SiteModelBoard() {
             </div>
             <ol className={styles.modelRows} role="list">
               {listRows.map((row, index) => {
-                const rank = podiumRows.length + index + 1;
+                const rank = index + 1;
                 const value = siteMetricValue(row, activeMetric, activeCurrency);
                 const open = expanded === row.key;
                 return (
