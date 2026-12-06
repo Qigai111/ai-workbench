@@ -186,7 +186,7 @@
 
 .aiBox {
   border: 1px solid var(--accent-line);
-  background: linear-gradient(180deg, #f5fbf8 0%, #ffffff 100%);
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--panel) 100%);
   border-radius: var(--radius-md);
   padding: 16px 18px;
   display: grid;
@@ -486,7 +486,7 @@
 
 /* Refactored Advisor Hub + Modal Wizard */
 .advisorHero {
-  background: linear-gradient(135deg, #f3faf6 0%, #ffffff 62%, #f5f8f6 100%);
+  background: linear-gradient(135deg, var(--accent-soft) 0%, var(--panel) 62%, var(--panel-soft) 100%);
   border: 1px solid var(--accent-line);
   border-radius: var(--radius-lg);
   box-shadow: var(--card-shadow);

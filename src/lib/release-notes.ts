@@ -8,6 +8,15 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 12,
+    version: "0.1.11",
+    publishedAt: "2026-12-06T13:07:00+08:00",
+    title: "修复深色模式下 AI 选型卡片与多处组件对比度问题",
+    changes: [
+      { title: "全面适配系统深色模式", description: "修复「AI 发现」选型点评卡片、选型页横幅、每日冠军宣言弹窗、操作提示条与图表网格线在深色系统主题下出现浅底浅字或过亮的问题，统一改用自适应深浅色主题变量。" },
+    ],
+  },
+  {
     id: 11,
     version: "0.1.10",
     publishedAt: "2026-12-06T13:02:00+08:00",

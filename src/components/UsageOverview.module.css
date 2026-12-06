@@ -57,7 +57,7 @@
 .chart { --height: clamp(112px, 10.5vw, 158px); display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; margin-top: 14px; }
 .axis { display: flex; flex-direction: column; justify-content: space-between; height: var(--height); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .plot { display: grid; position: relative; overflow: clip; }
-.plot::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--height); border-block: 1px solid var(--line); background: linear-gradient(to top, transparent var(--zero), var(--line) var(--zero), transparent calc(var(--zero) + 1px)), repeating-linear-gradient(to bottom, transparent 0 calc(33.333% - 1px), #eef2ec calc(33.333% - 1px) 33.333%); pointer-events: none; }
+.plot::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--height); border-block: 1px solid var(--line); background: linear-gradient(to top, transparent var(--zero), var(--line) var(--zero), transparent calc(var(--zero) + 1px)), repeating-linear-gradient(to bottom, transparent 0 calc(33.333% - 1px), var(--line) calc(33.333% - 1px) 33.333%); pointer-events: none; }
 .plot button { padding: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); border: 0; background: transparent; color: var(--muted); transition: background-color 0.12s ease; }
 .plot button:is(:hover, [aria-pressed="true"]) { background: var(--accent-soft); }
 .plot button:focus-visible { outline-offset: -2px; }

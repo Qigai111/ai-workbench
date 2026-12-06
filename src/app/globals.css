@@ -60,7 +60,7 @@ code {
   color: var(--forest);
 }
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
-.skip-link { position: fixed; inset: 8px auto auto 8px; z-index: 40; padding: 10px 16px; background: var(--forest); color: white; border-radius: var(--radius-sm); transform: translateY(-150%); }
+.skip-link { position: fixed; inset: 8px auto auto 8px; z-index: 40; padding: 10px 16px; background: #143b30; color: #f4faf6; border-radius: var(--radius-sm); transform: translateY(-150%); }
 .skip-link:focus { transform: translateY(0); }
 .main:focus { outline: none; }
 
@@ -349,7 +349,7 @@ html:has(.modal[open]) { overflow: hidden; }
 .notice { padding: 13px 16px; border: 1px solid var(--line); background: var(--panel-soft); color: var(--muted); border-radius: var(--radius-md); font-size: 14.5px; line-height: 1.58; }
 .notice[role="alert"] { color: var(--red); background: var(--red-soft); border-color: var(--red-line); }
 .notice[role="status"] { overflow-wrap: anywhere; }
-.toast { position: fixed; right: 20px; bottom: 20px; z-index: 30; max-width: calc(100% - 40px); overflow-wrap: anywhere; background: var(--forest); color: #ffffff; border: 1px solid rgb(255 255 255 / 12%); padding: 13px 18px; border-radius: var(--radius-md); font-size: 14.5px; font-weight: 500; box-shadow: var(--shadow); }
+.toast { position: fixed; right: 20px; bottom: 20px; z-index: 30; max-width: calc(100% - 40px); overflow-wrap: anywhere; background: #143b30; color: #f4faf6; border: 1px solid var(--accent-line); padding: 13px 18px; border-radius: var(--radius-md); font-size: 14.5px; font-weight: 500; box-shadow: var(--shadow); }
 .loading { color: var(--muted); padding: 60px 20px; text-align: center; font-size: 15px; }
 
 .analytics-controls, .analytics-control-group, .analytics-context, .analytics-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -373,7 +373,7 @@ select.analytics-input { max-width: min(100%, 280px); }
 .analytics-chart { container-type: inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; min-width: 0; --plot-height: 172px; }
 .analytics-axis { display: flex; flex-direction: column; justify-content: space-between; height: var(--plot-height); text-align: right; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .analytics-plot { position: relative; display: grid; grid-template-columns: repeat(var(--day-count), minmax(0, 1fr)); overflow: clip; }
-.analytics-plot::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--plot-height); border-block: 1px solid var(--line); background: linear-gradient(to top, transparent var(--zero), var(--line) var(--zero), transparent calc(var(--zero) + 1px)), repeating-linear-gradient(to bottom, transparent 0 calc(33.333% - 1px), #eef2ec calc(33.333% - 1px) 33.333%); pointer-events: none; }
+.analytics-plot::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--plot-height); border-block: 1px solid var(--line); background: linear-gradient(to top, transparent var(--zero), var(--line) var(--zero), transparent calc(var(--zero) + 1px)), repeating-linear-gradient(to bottom, transparent 0 calc(33.333% - 1px), var(--line) calc(33.333% - 1px) 33.333%); pointer-events: none; }
 .analytics-day { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--plot-height) 30px; justify-items: center; min-width: 0; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); transition: background-color 0.12s ease; }
 .analytics-day:hover, .analytics-day[aria-pressed="true"] { background: var(--accent-soft); color: var(--cyan); }
 .analytics-day:focus-visible { outline-offset: -2px; z-index: 1; }
@@ -397,7 +397,7 @@ select.analytics-input { max-width: min(100%, 280px); }
 .shell-identity small { max-width: min(16vw, 180px); overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .shell-switch { min-height: 40px; }
 
-.login-page { min-height: 100svh; display: grid; place-items: center; padding: 24px var(--gutter); background: radial-gradient(ellipse at 12% 16%, #e4ede4, transparent 58%), var(--bg); }
+.login-page { min-height: 100svh; display: grid; place-items: center; padding: 24px var(--gutter); background: radial-gradient(ellipse at 12% 16%, var(--accent-soft), transparent 58%), var(--bg); }
 .login-card { width: min(100%, 860px); display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr); overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); }
 .login-identity { position: relative; isolation: isolate; overflow: hidden; padding: clamp(28px, 4vw, 44px); background: linear-gradient(155deg, #0f2f2b, #1d5747); color: #ffffff; }
 .login-identity .brand-mark {
