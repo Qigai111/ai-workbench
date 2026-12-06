@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
-import { Modal } from "@/components/Modal";
 import type { AntigravityCursorController } from "@/lib/antigravity-cursor";
 import {
   ANTIGRAVITY_FEELS,
@@ -120,8 +119,10 @@ export function AntigravityCursorMount() {
   return null;
 }
 
-export function AntigravityCursorControl() {
-  const [open, setOpen] = useState(false);
+/**
+ * 个人设置页（/settings）中的「光标交互」配置面板。
+ */
+export function AntigravityCursorSettingsSection() {
   const [prefs, setPrefs] = useState<AntigravityCursorPreferences>(DEFAULT_CURSOR_PREFS);
 
   useEffect(() => {
@@ -142,133 +143,125 @@ export function AntigravityCursorControl() {
   }
 
   return (
-    <>
-      <button
-        type="button"
-        className="shell-footer-link"
-        onClick={() => setOpen(true)}
-        title="配置 Antigravity 反重力鼠标交互（默认关闭，按需加载；Alt+G 开关 / Alt+M 切模式 / Alt+F 切手感）"
-      >
-        <Sparkles size={13} aria-hidden="true" />
-        <span>光标交互{prefs.enabled ? ` · ${MODE_LABELS[prefs.mode]}` : ""}</span>
-      </button>
+    <section className="panel" aria-labelledby="cursor-heading">
+      <div className="panel-header">
+        <div>
+          <h2 id="cursor-heading">光标交互</h2>
+          <p>Antigravity 反重力鼠标交互，默认关闭，开启后按需加载且仅作用于工作台。</p>
+        </div>
+        <Sparkles size={21} aria-hidden="true" />
+      </div>
 
-      {open && (
-        <Modal title="Antigravity 光标交互" onClose={() => setOpen(false)}>
-          <div className={styles.panel}>
-            <label className={styles.row}>
-              <span className={styles.labelGroup}>
-                <strong>启用反重力光标</strong>
-                <span>默认关闭，开启后按需加载引擎；Shadow DOM 隔离，静止 0% CPU 休眠</span>
-              </span>
-              <input
-                type="checkbox"
-                className={styles.toggle}
-                checked={prefs.enabled}
-                onChange={(e) => update({ enabled: e.target.checked })}
-              />
-            </label>
+      <div className={styles.panel}>
+        <label className={styles.row}>
+          <span className={styles.labelGroup}>
+            <strong>启用反重力光标</strong>
+            <span>仅保存在当前浏览器；Shadow DOM 隔离，静止 0% CPU 休眠，触控屏自动关闭</span>
+          </span>
+          <input
+            type="checkbox"
+            className={styles.toggle}
+            checked={prefs.enabled}
+            onChange={(e) => update({ enabled: e.target.checked })}
+          />
+        </label>
 
-            <div className={styles.section}>
-              <span className={styles.sectionTitle}>物理场模式</span>
-              <div className={styles.chips}>
-                {ANTIGRAVITY_MODES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`${styles.chip} ${prefs.mode === mode ? styles.chipActive : ""}`}
-                    onClick={() => update({ mode })}
-                  >
-                    {MODE_LABELS[mode]}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className={styles.section}>
-              <span className={styles.sectionTitle}>二阶弹簧手感</span>
-              <div className={styles.chips}>
-                {ANTIGRAVITY_FEELS.map((feel) => (
-                  <button
-                    key={feel}
-                    type="button"
-                    className={`${styles.chip} ${prefs.feel === feel ? styles.chipActive : ""}`}
-                    onClick={() => update({ feel })}
-                  >
-                    {FEEL_LABELS[feel]}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className={styles.section}>
-              <span className={styles.sectionTitle}>光环配色</span>
-              <div className={styles.chips}>
-                {CURSOR_COLOR_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`${styles.chip} ${prefs.color === preset.color ? styles.chipActive : ""}`}
-                    onClick={() => update({ color: preset.color, secondaryColor: preset.secondaryColor })}
-                  >
-                    <span className={styles.swatchDot} style={{ backgroundColor: preset.color }} />
-                    <span>{preset.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label className={styles.row}>
-              <span className={styles.labelGroup}>
-                <strong>隐藏系统默认指针</strong>
-                <span>关闭后保留系统箭头并与轨道环叠加显示</span>
-              </span>
-              <input
-                type="checkbox"
-                className={styles.toggle}
-                checked={prefs.hideNativeCursor}
-                onChange={(e) => update({ hideNativeCursor: e.target.checked })}
-              />
-            </label>
-
-            <label className={styles.row}>
-              <span className={styles.labelGroup}>
-                <strong>星尘尾迹与长按蓄力脉冲</strong>
-                <span>仅在空白区长按触发，框选文字与输入时自动抑制</span>
-              </span>
-              <input
-                type="checkbox"
-                className={styles.toggle}
-                checked={prefs.enableParticles && prefs.enableVortex}
-                onChange={(e) => update({ enableParticles: e.target.checked, enableVortex: e.target.checked })}
-              />
-            </label>
-
-            <div className={styles.shortcuts}>
-              <span>快捷键：</span>
-              <code>Alt + G</code>
-              <span>开关</span>
-              <code>Alt + M</code>
-              <span>切换物理场</span>
-              <code>Alt + F</code>
-              <span>切换手感</span>
-            </div>
-
-            <div className="form-actions">
+        <div className={styles.section}>
+          <span className={styles.sectionTitle}>物理场模式</span>
+          <div className={styles.chips}>
+            {ANTIGRAVITY_MODES.map((mode) => (
               <button
+                key={mode}
                 type="button"
-                className="button"
-                onClick={() => update(DEFAULT_CURSOR_PREFS)}
+                className={`${styles.chip} ${prefs.mode === mode ? styles.chipActive : ""}`}
+                onClick={() => update({ mode })}
               >
-                恢复默认（关闭）
+                {MODE_LABELS[mode]}
               </button>
-              <button type="button" className="button primary" onClick={() => setOpen(false)}>
-                完成
-              </button>
-            </div>
+            ))}
           </div>
-        </Modal>
-      )}
-    </>
+        </div>
+
+        <div className={styles.section}>
+          <span className={styles.sectionTitle}>二阶弹簧手感</span>
+          <div className={styles.chips}>
+            {ANTIGRAVITY_FEELS.map((feel) => (
+              <button
+                key={feel}
+                type="button"
+                className={`${styles.chip} ${prefs.feel === feel ? styles.chipActive : ""}`}
+                onClick={() => update({ feel })}
+              >
+                {FEEL_LABELS[feel]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className={styles.section}>
+          <span className={styles.sectionTitle}>光环配色</span>
+          <div className={styles.chips}>
+            {CURSOR_COLOR_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`${styles.chip} ${prefs.color === preset.color ? styles.chipActive : ""}`}
+                onClick={() => update({ color: preset.color, secondaryColor: preset.secondaryColor })}
+              >
+                <span className={styles.swatchDot} style={{ backgroundColor: preset.color }} />
+                <span>{preset.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <label className={styles.row}>
+          <span className={styles.labelGroup}>
+            <strong>隐藏系统默认指针</strong>
+            <span>关闭后保留系统箭头并与轨道环叠加显示</span>
+          </span>
+          <input
+            type="checkbox"
+            className={styles.toggle}
+            checked={prefs.hideNativeCursor}
+            onChange={(e) => update({ hideNativeCursor: e.target.checked })}
+          />
+        </label>
+
+        <label className={styles.row}>
+          <span className={styles.labelGroup}>
+            <strong>星尘尾迹与长按蓄力脉冲</strong>
+            <span>仅在空白区长按触发，框选文字与输入时自动抑制</span>
+          </span>
+          <input
+            type="checkbox"
+            className={styles.toggle}
+            checked={prefs.enableParticles && prefs.enableVortex}
+            onChange={(e) => update({ enableParticles: e.target.checked, enableVortex: e.target.checked })}
+          />
+        </label>
+
+        <div className={styles.shortcuts}>
+          <span>快捷键：</span>
+          <code>Alt + G</code>
+          <span>开关</span>
+          <code>Alt + M</code>
+          <span>切换物理场</span>
+          <code>Alt + F</code>
+          <span>切换手感</span>
+        </div>
+
+        <div className="form-actions">
+          <button
+            type="button"
+            className="button"
+            disabled={!prefs.enabled && prefs.mode === DEFAULT_CURSOR_PREFS.mode && prefs.feel === DEFAULT_CURSOR_PREFS.feel && prefs.color === DEFAULT_CURSOR_PREFS.color && prefs.hideNativeCursor === DEFAULT_CURSOR_PREFS.hideNativeCursor && prefs.enableParticles === DEFAULT_CURSOR_PREFS.enableParticles && prefs.enableVortex === DEFAULT_CURSOR_PREFS.enableVortex}
+            onClick={() => update(DEFAULT_CURSOR_PREFS)}
+          >
+            恢复默认（关闭）
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }

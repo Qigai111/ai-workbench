@@ -29,7 +29,7 @@
 
 ## 使用方式
 
-- **可视化面板**：登录工作台后，点击任意页面页脚的 **「光标交互」** 按钮，勾选「启用反重力光标」即可按需加载体验，可随时切换物理场、二阶弹簧手感、光环配色及是否隐藏系统默认指针，偏好自动保存在本机 `localStorage`。
+- **个人设置入口**：登录工作台后，进入 **个人设置（`/settings`）→「光标交互」** 卡片，勾选「启用反重力光标」即可按需加载体验，可随时切换物理场、二阶弹簧手感、光环配色及是否隐藏系统默认指针，偏好自动保存在本机 `localStorage`。
 - **全局快捷键（工作台内生效）**：
   - `Alt + G`：快速开启 / 暂停自定义光标
   - `Alt + M`：已开启时循环切换物理场模式（星轨失重 / 反重力场 / 引力透镜 / 纯净光标）
@@ -52,6 +52,7 @@
 - `src/lib/antigravity-cursor-prefs.ts`：轻量偏好模型、默认值（`enabled: false`）与持久化工具
 - `src/lib/antigravity-cursor.ts`：按需加载的零依赖 TypeScript 光标物理引擎（默认 `theme: "auto"`）
 - `src/lib/antigravity-cursor.test.ts`：默认关闭、二阶弹簧收敛、模式轮换与偏好清洗单元测试
-- `src/components/AntigravityCursor.tsx`：按需挂载组件（`AntigravityCursorMount`）与页脚配置弹窗（`AntigravityCursorControl`）
-- `src/components/AntigravityCursor.module.css`：配置弹窗样式模块
-- `src/components/AppShell.tsx`：在已登录工作台外壳挂载光标与页脚配置入口
+- `src/components/AntigravityCursor.tsx`：按需挂载组件（`AntigravityCursorMount`）与个人设置面板（`AntigravityCursorSettingsSection`）
+- `src/components/AntigravityCursor.module.css`：个人设置面板样式模块
+- `src/components/AppShell.tsx`：在已登录工作台外壳挂载光标实例（不增加页脚按钮）
+- `src/app/(workbench)/settings/page.tsx`：在个人设置页展示「光标交互」配置卡片
