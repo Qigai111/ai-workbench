@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   Ban,
   Check,
+  ClipboardList,
   Copy,
   KeyRound,
   Link2,
@@ -24,12 +25,14 @@ import {
 } from "lucide-react";
 import { useIsAdmin } from "@/components/AdminContext";
 import { AdminFeedbackSection } from "@/components/AdminFeedbackSection";
+import { AdminSurveySection } from "@/components/AdminSurveySection";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import type { NewsSource } from "@/db/news";
 import type { RadarSyncStatus } from "@/lib/ai-radar";
 import type { FeedbackCounts, FeedbackRecord } from "@/lib/feedback";
+import type { SurveyListResponse } from "@/lib/survey";
 import { SITE_AI_PRESETS, type SiteAiPreset } from "@/lib/site-ai-presets";
 import styles from "@/app/(workbench)/discover/discover.module.css";
 
@@ -413,6 +416,22 @@ export default function AdminConsolePage() {
     items: [],
     counts: { all: 0, open: 0, in_progress: 0, resolved: 0, dismissed: 0 },
   });
+  const surveyApi = useApi<SurveyListResponse>("/api/admin/survey", {
+    items: [],
+    summary: {
+      total: 0,
+      maintainCounts: { yes: 0, maybe: 0, no: 0 },
+      spendCounts: {
+        free_0: 0,
+        "1_30": 0,
+        "31_100": 0,
+        "101_200": 0,
+        "201_500": 0,
+        "500_plus": 0,
+      },
+      modelCounts: [],
+    },
+  });
   const siteAiApi = useApi<SiteAiAdminResponse | null>("/api/site-ai/config", null);
   const sourcesApi = useApi<{ sources: NewsSource[] }>("/api/news/sources", { sources: [] });
   const radarApi = useApi<{ syncStatuses: RadarSyncStatus[] }>("/api/discover/radar", { syncStatuses: [] });
@@ -741,6 +760,10 @@ export default function AdminConsolePage() {
             待处理反馈 ({feedbackApi.data.counts.open})
           </a>
         )}
+        <a href="#admin-survey" className="button">
+          <ClipboardList size={15} aria-hidden="true" />
+          调查问卷 ({surveyApi.data.summary.total})
+        </a>
         <button type="button" className="button" onClick={() => { setErr(""); setInviteOpen(true); }}>
           <Link2 size={15} aria-hidden="true" />
           生成邀请链接
@@ -971,6 +994,17 @@ export default function AdminConsolePage() {
         loading={feedbackApi.loading}
         error={feedbackApi.error}
         onRefresh={async () => { await feedbackApi.refresh(); }}
+        onBanner={setBanner}
+        onError={setErr}
+      />
+
+      {/* Section 2.5: Mobile AI Usage Survey */}
+      <AdminSurveySection
+        items={surveyApi.data.items}
+        summary={surveyApi.data.summary}
+        loading={surveyApi.loading}
+        error={surveyApi.error}
+        onRefresh={async () => { await surveyApi.refresh(); }}
         onBanner={setBanner}
         onError={setErr}
       />
