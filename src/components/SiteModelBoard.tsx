@@ -46,17 +46,22 @@ function formatShare(value: number, total: number): string {
   return percent >= 10 ? `${percent.toFixed(0)}%` : `${percent.toFixed(1)}%`;
 }
 
-function Sparkline({ row, metric, currency }: { row: SiteModelRow; metric: SiteModelMetric; currency: string }) {
+function DailyTrend({ row, metric, currency }: {
+  row: SiteModelRow;
+  metric: SiteModelMetric;
+  currency: string;
+}) {
   const values = row.daily.map((point) => siteMetricValue(point, metric, currency));
   if (values.length < 2) return null;
   const max = Math.max(...values);
   const span = max > 0 ? max : 1;
-  const points = values
-    .map((value, index) => `${((index / (values.length - 1)) * 100).toFixed(2)},${(26 - (value / span) * 24).toFixed(2)}`)
-    .join(" ");
+  const points = values.map((value, index) =>
+    `${((index / (values.length - 1)) * 100).toFixed(2)},${(30 - (value / span) * 26).toFixed(2)}`);
   return (
-    <svg className={styles.modelSparkline} viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={points} />
+    <svg className={styles.modelTrend} viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <title>{row.daily.map((point) => `${point.date} ${formatMetric(siteMetricValue(point, metric, currency), metric, currency)}`).join("，")}</title>
+      <polygon points={`0,32 ${points.join(" ")} 100,32`} />
+      <polyline points={points.join(" ")} />
     </svg>
   );
 }
@@ -131,13 +136,17 @@ export function SiteModelBoard() {
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const filtered = needle ? data.rows.filter((row) => row.model.toLowerCase().includes(needle)) : data.rows;
+    let filtered = needle ? data.rows.filter((row) => row.model.toLowerCase().includes(needle)) : data.rows;
+    if (activeMetric === "actualCost") {
+      filtered = filtered.filter((row) => siteMetricValue(row, "actualCost", activeCurrency) > 0);
+    }
     return [...filtered].sort((a, b) =>
       siteMetricValue(b, activeMetric, activeCurrency) - siteMetricValue(a, activeMetric, activeCurrency)
       || a.model.localeCompare(b.model));
   }, [data.rows, query, activeMetric, activeCurrency]);
 
   const maxValue = rows.length ? siteMetricValue(rows[0]!, activeMetric, activeCurrency) : 0;
+  const totalValue = rows.reduce((sum, row) => sum + siteMetricValue(row, activeMetric, activeCurrency), 0);
   const showPodium = maxValue > 0;
   const podiumRows = showPodium ? rows.slice(0, 3) : [];
   const listRows = showPodium ? rows.slice(3) : rows;
@@ -193,12 +202,22 @@ export function SiteModelBoard() {
         </label>
       </div>
 
+      {activeMetric === "actualCost" && (
+        <p className="secondary-text" style={{ margin: 0 }}>
+          仅显示 {activeCurrency || "所选币种"}有实扣记录的模型；Gemini 等按美元计费的模型请切换币种查看。
+        </p>
+      )}
+
       {error && <p className="notice" role="alert" style={{ margin: 0 }}>{error}</p>}
 
       {loading && rows.length === 0 ? (
         <p className="empty">正在统计本站模型调用…</p>
       ) : rows.length === 0 ? (
-        <p className="empty">本周期暂无模型调用数据</p>
+        <p className="empty">
+          {activeMetric === "actualCost"
+            ? `本周期暂无 ${activeCurrency || "该币种"} 实扣记录，可切换币种或指标`
+            : "本周期暂无模型调用数据"}
+        </p>
       ) : (
         <>
           {showPodium && (
@@ -223,44 +242,56 @@ export function SiteModelBoard() {
             </div>
           )}
 
-          <ol className={styles.modelList} role="list" start={podiumRows.length + 1}>
-            {listRows.map((row, index) => {
-              const rank = podiumRows.length + index + 1;
-              const value = siteMetricValue(row, activeMetric, activeCurrency);
-              const open = expanded === row.key;
-              return (
-                <li className={styles.modelItem} key={row.key}>
-                  <button
-                    type="button"
-                    className={styles.modelRow}
-                    aria-expanded={open}
-                    aria-controls={`model-members-${rank}`}
-                    onClick={() => setExpanded(open ? null : row.key)}
-                  >
-                    <span className={styles.modelRank}>{rank}</span>
-                    <span className={styles.modelNameWrap}>
-                      <span className={styles.modelName}>{row.model}</span>
-                      <span className={styles.modelSub}>{row.userCount} 人在用</span>
-                    </span>
-                    <Sparkline row={row} metric={activeMetric} currency={activeCurrency} />
-                    <DeltaBadge current={value} previous={siteMetricPrevious(row, activeMetric, activeCurrency)} />
-                    <span className={styles.modelValueWrap}>
-                      <span className={styles.modelValue}>{formatMetric(value, activeMetric, activeCurrency)}</span>
-                      <span className={styles.modelBar}>
-                        <span style={{ width: `${maxValue > 0 ? Math.max(1, (value / maxValue) * 100) : 0}%` }} />
+          <div className={styles.modelList}>
+            <div className={styles.modelListHead} aria-hidden="true">
+              <span>#</span>
+              <span>模型</span>
+              <span>近 7 天</span>
+              <span>占比</span>
+              <span>环比</span>
+              <span>用量</span>
+              <span />
+            </div>
+            <ol className={styles.modelRows} role="list">
+              {listRows.map((row, index) => {
+                const rank = podiumRows.length + index + 1;
+                const value = siteMetricValue(row, activeMetric, activeCurrency);
+                const open = expanded === row.key;
+                return (
+                  <li className={styles.modelItem} key={row.key}>
+                    <button
+                      type="button"
+                      className={styles.modelRow}
+                      aria-expanded={open}
+                      aria-controls={`model-members-${rank}`}
+                      onClick={() => setExpanded(open ? null : row.key)}
+                    >
+                      <span className={styles.modelRank}>{rank}</span>
+                      <span className={styles.modelNameWrap}>
+                        <span className={styles.modelName}>{row.model}</span>
+                        <span className={styles.modelSub}>{row.userCount} 人在用</span>
                       </span>
-                    </span>
-                    <ChevronDown size={16} className={`${styles.modelChevron}${open ? ` ${styles.modelChevronOpen}` : ""}`} aria-hidden="true" />
-                  </button>
-                  {open && (
-                    <div id={`model-members-${rank}`}>
-                      <MemberList row={row} report={data} metric={activeMetric} currency={activeCurrency} />
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+                      <DailyTrend row={row} metric={activeMetric} currency={activeCurrency} />
+                      <span className={styles.modelShare}>{formatShare(value, totalValue)}</span>
+                      <DeltaBadge current={value} previous={siteMetricPrevious(row, activeMetric, activeCurrency)} />
+                      <span className={styles.modelValueWrap}>
+                        <span className={styles.modelValue}>{formatMetric(value, activeMetric, activeCurrency)}</span>
+                        <span className={styles.modelBar}>
+                          <span style={{ width: `${maxValue > 0 ? Math.max(1, (value / maxValue) * 100) : 0}%` }} />
+                        </span>
+                      </span>
+                      <ChevronDown size={16} className={`${styles.modelChevron}${open ? ` ${styles.modelChevronOpen}` : ""}`} aria-hidden="true" />
+                    </button>
+                    {open && (
+                      <div id={`model-members-${rank}`}>
+                        <MemberList row={row} report={data} metric={activeMetric} currency={activeCurrency} />
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
         </>
       )}
 
