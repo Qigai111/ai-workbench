@@ -93,7 +93,7 @@ export function LibraryPage() {
     <div className="library-list">
       {matches.map((entry) => {
         const sharePath = entry.publishedAt && librarySharePath(entry.id);
-        return <article key={entry.id} className="library-entry" aria-label={entry.title}>
+        return <article key={entry.id} className="library-entry" aria-label={entry.title} data-ag-spotlight="">
         <div className="entry-overview">
         <h2>{sharePath ? <a className="entry-title" href={sharePath} title="打开团队分享">{entry.title}</a> : entry.title}</h2>
         <EntryByline entry={entry} mine={scope === "mine"} compact />

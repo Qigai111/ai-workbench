@@ -458,7 +458,7 @@ export function NewsAndChannels() {
                       const expanded = Boolean(expandedEntries[entryKey]);
                       const hasExtra = entry.paragraphs.length > 0 || entry.links.length > 1;
                       return (
-                        <article key={entryKey} className={styles.digestEntry}>
+                        <article key={entryKey} className={styles.digestEntry} data-ag-spotlight="">
                           <div className={styles.digestEntryHead}>
                             <div style={{ display: "grid", gap: 6, minWidth: 0, flex: "1 1 260px" }}>
                               <div className={styles.metaRow}>
@@ -543,7 +543,7 @@ export function NewsAndChannels() {
                   const displayTitle = item.titleZh || item.title;
                   const summary = item.aiSummary || item.rawExcerpt;
                   return (
-                    <article key={item.id} className={styles.newsRow}>
+                    <article key={item.id} className={styles.newsRow} data-ag-spotlight="">
                       <div className={styles.newsHead}>
                         <div>
                           <div className={styles.metaRow} style={{ marginBottom: 6 }}>
@@ -622,7 +622,7 @@ export function NewsAndChannels() {
                 const sharePath = entry.publishedAt && librarySharePath(entry.id);
                 const tags = entry.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean);
                 return (
-                  <article key={entry.id} className={styles.itemCard}>
+                  <article key={entry.id} className={styles.itemCard} data-ag-spotlight="">
                     <div>
                       <h3 className={styles.itemTitle}>
                         {sharePath ? <Link href={sharePath}>{entry.title}</Link> : entry.title}

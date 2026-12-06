@@ -165,7 +165,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
       </div>
     </div>
 
-    <div className="finance-card">
+    <div className="finance-card" data-ag-spotlight="">
       <div className="finance-card-head">
         <div className="finance-toolbar">
           {!home && hasForeign ? (

@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Sparkles } from "lucide-react";
-import { Modal } from "@/components/Modal";
+import { useToast } from "@/components/ToastProvider";
 import type { AntigravityCursorController } from "@/lib/antigravity-cursor";
 import {
   ANTIGRAVITY_FEELS,
   ANTIGRAVITY_MODES,
+  ANTIGRAVITY_STYLES,
   CURSOR_COLOR_PRESETS,
   CURSOR_PREFS_EVENT,
+  CURSOR_PREFS_STORAGE_KEY,
   DEFAULT_CURSOR_PREFS,
   loadCursorPreferences,
   nextFeel,
@@ -17,6 +20,7 @@ import {
   type AntigravityCursorFeel,
   type AntigravityCursorMode,
   type AntigravityCursorPreferences,
+  type AntigravityCursorStyle,
 } from "@/lib/antigravity-cursor-prefs";
 import styles from "@/components/AntigravityCursor.module.css";
 
@@ -33,31 +37,81 @@ const FEEL_LABELS: Record<AntigravityCursorFeel, string> = {
   float: "深空漫游",
 };
 
+const STYLE_LABELS: Record<AntigravityCursorStyle, string> = {
+  orbital: "星环轨道",
+  reticle: "精密准星",
+  dot: "极简光点",
+};
+
+const PULSE_EVENT = "ai-workbench:ag-cursor-pulse";
+
+function SwitchToggle({
+  checked,
+  label,
+  onToggle,
+}: {
+  checked: boolean;
+  label: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className={`${styles.switch} ${checked ? styles.switchOn : ""}`}
+      onClick={onToggle}
+    >
+      <span className={styles.switchThumb} />
+    </button>
+  );
+}
+
 /**
  * 仅挂载在已登录工作台外壳（AppShell）中：
  * 默认关闭时不动态导入引擎模块、不创建 Shadow DOM、不注册指针监听；
  * 仅在用户主动开启时通过 import() 按需加载，关闭或卸载时立即销毁。
  */
 export function AntigravityCursorMount() {
+  const pathname = usePathname();
+  const toast = useToast();
+  const toastRef = useRef(toast);
+  const controllerRef = useRef<AntigravityCursorController | null>(null);
+
+  useEffect(() => {
+    toastRef.current = toast;
+  }, [toast]);
+
+  // 路由切换时立刻清理旧页面残留悬停与磁吸态
+  useEffect(() => {
+    controllerRef.current?.onRouteChange();
+  }, [pathname]);
+
   useEffect(() => {
     let disposed = false;
     let loading = false;
-    let controller: AntigravityCursorController | null = null;
     let latestPrefs = loadCursorPreferences();
+    let lastPointer: { x: number; y: number } | null = null;
+
+    const recordPointer = (event: PointerEvent) => {
+      if (event.pointerType === "touch" || event.pointerType === "pen") return;
+      lastPointer = { x: event.clientX, y: event.clientY };
+    };
 
     async function syncEngine(prefs: AntigravityCursorPreferences) {
       latestPrefs = prefs;
 
       if (!prefs.enabled) {
-        if (controller) {
-          controller.destroy();
-          controller = null;
+        if (controllerRef.current) {
+          controllerRef.current.destroy();
+          controllerRef.current = null;
         }
         return;
       }
 
-      if (controller) {
-        controller.applyPreferences(prefs);
+      if (controllerRef.current) {
+        controllerRef.current.applyPreferences(prefs);
         return;
       }
 
@@ -66,12 +120,13 @@ export function AntigravityCursorMount() {
       try {
         const mod = await import("@/lib/antigravity-cursor");
         if (disposed || !latestPrefs.enabled) return;
-        controller = new mod.AntigravityCursorController({
+        controllerRef.current = new mod.AntigravityCursorController({
           ...latestPrefs,
           theme: "auto",
           autoDetectElements: true,
           magneticPull: true,
           tiltCards: true,
+          initialPosition: lastPointer,
         });
       } finally {
         loading = false;
@@ -87,6 +142,11 @@ export function AntigravityCursorMount() {
       }
     };
 
+    const onPulseRequest = (event: Event) => {
+      const detail = (event as CustomEvent<{ x?: number; y?: number; power?: number; harmonic?: boolean }>).detail;
+      controllerRef.current?.pulse(detail?.x, detail?.y, detail?.power ?? 1.35, detail?.harmonic ?? true);
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.altKey) return;
       const key = event.key.toLowerCase();
@@ -95,24 +155,42 @@ export function AntigravityCursorMount() {
       // 未开启时仅允许 Alt+G 快捷开启，避免误触 Alt+M / Alt+F
       if (!current.enabled && key !== "g") return;
       event.preventDefault();
-      const updated: AntigravityCursorPreferences =
-        key === "g"
-          ? { ...current, enabled: !current.enabled }
-          : key === "m"
-            ? { ...current, mode: nextMode(current.mode) }
-            : { ...current, feel: nextFeel(current.feel) };
-      saveCursorPreferences(updated);
+      if (key === "g") {
+        const nextEnabled = !current.enabled;
+        saveCursorPreferences({ ...current, enabled: nextEnabled });
+        toastRef.current.info(nextEnabled ? "已开启反重力光标" : "已关闭反重力光标");
+      } else if (key === "m") {
+        const mode = nextMode(current.mode);
+        saveCursorPreferences({ ...current, mode });
+        toastRef.current.info(`光标物理场：${MODE_LABELS[mode]}`);
+      } else {
+        const feel = nextFeel(current.feel);
+        saveCursorPreferences({ ...current, feel });
+        toastRef.current.info(`光标手感：${FEEL_LABELS[feel]}`);
+      }
     };
 
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === CURSOR_PREFS_STORAGE_KEY) {
+        void syncEngine(loadCursorPreferences());
+      }
+    };
+
+    window.addEventListener("pointerdown", recordPointer, { passive: true, capture: true });
     window.addEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
+    window.addEventListener(PULSE_EVENT, onPulseRequest);
+    window.addEventListener("storage", onStorage);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       disposed = true;
+      window.removeEventListener("pointerdown", recordPointer, true);
       window.removeEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
+      window.removeEventListener(PULSE_EVENT, onPulseRequest);
+      window.removeEventListener("storage", onStorage);
       window.removeEventListener("keydown", onKeyDown);
-      if (controller) {
-        controller.destroy();
-        controller = null;
+      if (controllerRef.current) {
+        controllerRef.current.destroy();
+        controllerRef.current = null;
       }
     };
   }, []);
@@ -120,8 +198,10 @@ export function AntigravityCursorMount() {
   return null;
 }
 
-export function AntigravityCursorControl() {
-  const [open, setOpen] = useState(false);
+/**
+ * 个人设置页（/settings）中的「光标交互」配置面板。
+ */
+export function AntigravityCursorSettingsSection() {
   const [prefs, setPrefs] = useState<AntigravityCursorPreferences>(DEFAULT_CURSOR_PREFS);
 
   useEffect(() => {
@@ -130,9 +210,16 @@ export function AntigravityCursorControl() {
       const detail = (event as CustomEvent<AntigravityCursorPreferences>).detail;
       if (detail) setPrefs(detail);
     };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === CURSOR_PREFS_STORAGE_KEY) sync();
+    };
     sync();
     window.addEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
-    return () => window.removeEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   function update(patch: Partial<AntigravityCursorPreferences>) {
@@ -141,134 +228,235 @@ export function AntigravityCursorControl() {
     saveCursorPreferences(next);
   }
 
+  const isDefault =
+    prefs.enabled === DEFAULT_CURSOR_PREFS.enabled &&
+    prefs.mode === DEFAULT_CURSOR_PREFS.mode &&
+    prefs.feel === DEFAULT_CURSOR_PREFS.feel &&
+    prefs.style === DEFAULT_CURSOR_PREFS.style &&
+    prefs.color === DEFAULT_CURSOR_PREFS.color &&
+    prefs.ringSize === DEFAULT_CURSOR_PREFS.ringSize &&
+    prefs.intensity === DEFAULT_CURSOR_PREFS.intensity &&
+    prefs.hideNativeCursor === DEFAULT_CURSOR_PREFS.hideNativeCursor &&
+    prefs.enableParticles === DEFAULT_CURSOR_PREFS.enableParticles &&
+    prefs.enableVortex === DEFAULT_CURSOR_PREFS.enableVortex;
+
   return (
-    <>
-      <button
-        type="button"
-        className="shell-footer-link"
-        onClick={() => setOpen(true)}
-        title="配置 Antigravity 反重力鼠标交互（默认关闭，按需加载；Alt+G 开关 / Alt+M 切模式 / Alt+F 切手感）"
-      >
-        <Sparkles size={13} aria-hidden="true" />
-        <span>光标交互{prefs.enabled ? ` · ${MODE_LABELS[prefs.mode]}` : ""}</span>
-      </button>
+    <section className="panel" aria-labelledby="cursor-heading">
+      <div className="panel-header">
+        <div>
+          <h2 id="cursor-heading">光标交互</h2>
+          <p>Antigravity 反重力鼠标交互，默认关闭，开启后按需加载且仅作用于工作台。</p>
+        </div>
+        <Sparkles size={21} aria-hidden="true" />
+      </div>
 
-      {open && (
-        <Modal title="Antigravity 光标交互" onClose={() => setOpen(false)}>
-          <div className={styles.panel}>
-            <label className={styles.row}>
-              <span className={styles.labelGroup}>
-                <strong>启用反重力光标</strong>
-                <span>默认关闭，开启后按需加载引擎；Shadow DOM 隔离，静止 0% CPU 休眠</span>
+      <div className={styles.panel}>
+        <div className={styles.row}>
+          <span className={styles.labelGroup}>
+            <strong>启用反重力光标</strong>
+            <span>仅保存在当前浏览器；Shadow DOM 隔离，静止 0% CPU 休眠，触控屏与弹窗内自动退让</span>
+          </span>
+          <SwitchToggle
+            checked={prefs.enabled}
+            label="启用反重力光标"
+            onToggle={() => update({ enabled: !prefs.enabled })}
+          />
+        </div>
+
+        <div className={`${styles.configBody} ${prefs.enabled ? "" : styles.configBodyMuted}`}>
+          <div className={styles.section}>
+            <span className={styles.sectionTitle}>光标外观</span>
+            <div className={styles.chips}>
+              {ANTIGRAVITY_STYLES.map((style) => (
+                <button
+                  key={style}
+                  type="button"
+                  className={`${styles.chip} ${prefs.style === style ? styles.chipActive : ""}`}
+                  onClick={() => update({ style })}
+                >
+                  {STYLE_LABELS[style]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={styles.section}>
+            <span className={styles.sectionTitle}>物理场模式</span>
+            <div className={styles.chips}>
+              {ANTIGRAVITY_MODES.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`${styles.chip} ${prefs.mode === mode ? styles.chipActive : ""}`}
+                  onClick={() => update({ mode })}
+                >
+                  {MODE_LABELS[mode]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={styles.section}>
+            <span className={styles.sectionTitle}>二阶弹簧手感</span>
+            <div className={styles.chips}>
+              {ANTIGRAVITY_FEELS.map((feel) => (
+                <button
+                  key={feel}
+                  type="button"
+                  className={`${styles.chip} ${prefs.feel === feel ? styles.chipActive : ""}`}
+                  onClick={() => update({ feel })}
+                >
+                  {FEEL_LABELS[feel]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={styles.section}>
+            <span className={styles.sectionTitle}>光环配色</span>
+            <div className={styles.chips}>
+              {CURSOR_COLOR_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`${styles.chip} ${prefs.color === preset.color ? styles.chipActive : ""}`}
+                  onClick={() => update({ color: preset.color, secondaryColor: preset.secondaryColor })}
+                >
+                  <span className={styles.swatchDot} style={{ backgroundColor: preset.color }} />
+                  <span>{preset.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={styles.sliderGrid}>
+            <label className={styles.sliderField}>
+              <span className={styles.sliderHead}>
+                <span>光环尺寸</span>
+                <strong>{prefs.ringSize}px</strong>
               </span>
               <input
-                type="checkbox"
-                className={styles.toggle}
-                checked={prefs.enabled}
-                onChange={(e) => update({ enabled: e.target.checked })}
+                type="range"
+                className={styles.range}
+                min={22}
+                max={46}
+                step={2}
+                value={prefs.ringSize}
+                onChange={(e) => update({ ringSize: Number(e.target.value) })}
               />
             </label>
-
-            <div className={styles.section}>
-              <span className={styles.sectionTitle}>物理场模式</span>
-              <div className={styles.chips}>
-                {ANTIGRAVITY_MODES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`${styles.chip} ${prefs.mode === mode ? styles.chipActive : ""}`}
-                    onClick={() => update({ mode })}
-                  >
-                    {MODE_LABELS[mode]}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className={styles.section}>
-              <span className={styles.sectionTitle}>二阶弹簧手感</span>
-              <div className={styles.chips}>
-                {ANTIGRAVITY_FEELS.map((feel) => (
-                  <button
-                    key={feel}
-                    type="button"
-                    className={`${styles.chip} ${prefs.feel === feel ? styles.chipActive : ""}`}
-                    onClick={() => update({ feel })}
-                  >
-                    {FEEL_LABELS[feel]}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className={styles.section}>
-              <span className={styles.sectionTitle}>光环配色</span>
-              <div className={styles.chips}>
-                {CURSOR_COLOR_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`${styles.chip} ${prefs.color === preset.color ? styles.chipActive : ""}`}
-                    onClick={() => update({ color: preset.color, secondaryColor: preset.secondaryColor })}
-                  >
-                    <span className={styles.swatchDot} style={{ backgroundColor: preset.color }} />
-                    <span>{preset.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label className={styles.row}>
-              <span className={styles.labelGroup}>
-                <strong>隐藏系统默认指针</strong>
-                <span>关闭后保留系统箭头并与轨道环叠加显示</span>
+            <label className={styles.sliderField}>
+              <span className={styles.sliderHead}>
+                <span>动效强度</span>
+                <strong>{Math.round(prefs.intensity * 100)}%</strong>
               </span>
               <input
-                type="checkbox"
-                className={styles.toggle}
-                checked={prefs.hideNativeCursor}
-                onChange={(e) => update({ hideNativeCursor: e.target.checked })}
+                type="range"
+                className={styles.range}
+                min={0.4}
+                max={1.4}
+                step={0.1}
+                value={prefs.intensity}
+                onChange={(e) => update({ intensity: Number(e.target.value) })}
               />
             </label>
+          </div>
 
-            <label className={styles.row}>
-              <span className={styles.labelGroup}>
-                <strong>星尘尾迹与长按蓄力脉冲</strong>
-                <span>仅在空白区长按触发，框选文字与输入时自动抑制</span>
+          <div className={styles.row}>
+            <span className={styles.labelGroup}>
+              <strong>隐藏系统默认指针</strong>
+              <span>关闭后保留系统箭头并与轨道环叠加显示</span>
+            </span>
+            <SwitchToggle
+              checked={prefs.hideNativeCursor}
+              label="隐藏系统默认指针"
+              onToggle={() => update({ hideNativeCursor: !prefs.hideNativeCursor })}
+            />
+          </div>
+
+          <div className={styles.row}>
+            <span className={styles.labelGroup}>
+              <strong>星尘尾迹与长按蓄力脉冲</strong>
+              <span>仅在空白区长按触发，框选文字与输入时自动抑制</span>
+            </span>
+            <SwitchToggle
+              checked={prefs.enableParticles && prefs.enableVortex}
+              label="星尘尾迹与长按蓄力脉冲"
+              onToggle={() => {
+                const next = !(prefs.enableParticles && prefs.enableVortex);
+                update({ enableParticles: next, enableVortex: next });
+              }}
+            />
+          </div>
+
+          <div className={styles.playground} data-ag-spotlight="">
+            <div className={styles.playgroundHead}>
+              <strong>即时手感试玩</strong>
+              <span>
+                {prefs.enabled
+                  ? `${MODE_LABELS[prefs.mode]} · ${FEEL_LABELS[prefs.feel]}`
+                  : "开启上方开关后可在此试手感"}
               </span>
-              <input
-                type="checkbox"
-                className={styles.toggle}
-                checked={prefs.enableParticles && prefs.enableVortex}
-                onChange={(e) => update({ enableParticles: e.target.checked, enableVortex: e.target.checked })}
-              />
-            </label>
-
-            <div className={styles.shortcuts}>
-              <span>快捷键：</span>
-              <code>Alt + G</code>
-              <span>开关</span>
-              <code>Alt + M</code>
-              <span>切换物理场</span>
-              <code>Alt + F</code>
-              <span>切换手感</span>
             </div>
-
-            <div className="form-actions">
+            <div className={styles.playgroundRow}>
               <button
                 type="button"
-                className="button"
-                onClick={() => update(DEFAULT_CURSOR_PREFS)}
+                className="button small primary"
+                data-ag-magnetic="0.24"
+                data-ag-label="PULSE"
+                onClick={(event) => {
+                  if (!prefs.enabled) {
+                    update({ enabled: true });
+                    return;
+                  }
+                  window.dispatchEvent(
+                    new CustomEvent(PULSE_EVENT, {
+                      detail: { x: event.clientX, y: event.clientY, power: 1.4, harmonic: true },
+                    }),
+                  );
+                }}
               >
-                恢复默认（关闭）
+                {prefs.enabled ? "点击释放双层脉冲" : "一键开启并体验"}
               </button>
-              <button type="button" className="button primary" onClick={() => setOpen(false)}>
-                完成
+              <span className={styles.sampleText} data-ag-cursor="text">
+                划过这段文字感受激光游标
+              </span>
+              <a
+                href="https://github.com/glong888/ai-workbench"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="button small"
+              >
+                外链微标示例
+              </a>
+              <button type="button" className="button small" disabled>
+                禁用态示例
               </button>
             </div>
           </div>
-        </Modal>
-      )}
-    </>
+        </div>
+
+        <div className={styles.shortcuts}>
+          <span>快捷键：</span>
+          <code>Alt + G</code>
+          <span>开关</span>
+          <code>Alt + M</code>
+          <span>切换物理场</span>
+          <code>Alt + F</code>
+          <span>切换手感</span>
+        </div>
+
+        <div className="form-actions">
+          <button
+            type="button"
+            className="button"
+            disabled={isDefault}
+            onClick={() => update(DEFAULT_CURSOR_PREFS)}
+          >
+            恢复默认（关闭）
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }

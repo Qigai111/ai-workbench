@@ -104,10 +104,10 @@ export function ResourceCard({ account, onRefresh, refreshing = false, balanceOn
   const sampledAt = hasSnapshot ? snapshotUsage?.sampledAt : usage?.updatedAt;
   const weeklyReset = weeklyResetNow === undefined ? undefined : { now: weeklyResetNow, sampledAt: status === "error" || syncStatus === "stale" ? null : sampledAt ?? null };
   const tier = isCodex ? codex?.snapshot?.tier : isGlm ? glm?.snapshot?.tier : usage?.planTier;
-  return <article id={`account-${account.id}`} className={`resource-card${balanceOnly && isSub2Api ? " resource-wallet-compact" : ""}`} aria-label={account.name}>
+  return <article id={`account-${account.id}`} className={`resource-card${balanceOnly && isSub2Api ? " resource-wallet-compact" : ""}`} aria-label={account.name} data-ag-spotlight="">
     <div className="resource-top">
       <div><h3 className="resource-name">{account.name}</h3><div className="resource-sub">{adapterLabels[account.adapter]}{tier ? ` · ${tier}` : ""}</div></div>
-      {account.adapter !== "manual" && <button type="button" className="icon-button" onClick={() => onRefresh(account)} title={refreshing ? "正在刷新" : "刷新用量"} aria-label={`刷新 ${account.name} 用量`} disabled={refreshing} aria-busy={refreshing}>{refreshing ? <LoaderCircle size={15} className="sync-spinner" /> : <RefreshCw size={15} />}</button>}
+      {account.adapter !== "manual" && <button type="button" className="icon-button" data-ag-label="刷新" onClick={() => onRefresh(account)} title={refreshing ? "正在刷新" : "刷新用量"} aria-label={`刷新 ${account.name} 用量`} disabled={refreshing} aria-busy={refreshing}>{refreshing ? <LoaderCircle size={15} className="sync-spinner" /> : <RefreshCw size={15} />}</button>}
     </div>
     {isSub2Api ? <Sub2ApiUsage usage={sub2apiUsage} balanceOnly={balanceOnly} /> : isGlm ? <GlmWindows snapshot={glm?.snapshot} weeklyReset={weeklyReset} /> : isCodex ? <CodexWindows snapshot={codex?.snapshot} weeklyReset={weeklyReset} /> : isPlanWindow ? (
       <div className="resource-windows">

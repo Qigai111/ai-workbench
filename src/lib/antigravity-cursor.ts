@@ -19,6 +19,7 @@ import {
 export {
   ANTIGRAVITY_FEELS,
   ANTIGRAVITY_MODES,
+  ANTIGRAVITY_STYLES,
   CURSOR_COLOR_PRESETS,
   CURSOR_PREFS_EVENT,
   CURSOR_PREFS_STORAGE_KEY,
@@ -31,6 +32,7 @@ export {
   type AntigravityCursorFeel,
   type AntigravityCursorMode,
   type AntigravityCursorPreferences,
+  type AntigravityCursorStyle,
   type AntigravityCursorTheme,
 } from "@/lib/antigravity-cursor-prefs";
 
@@ -62,6 +64,7 @@ export interface AntigravityCursorOptions extends Partial<AntigravityCursorPrefe
   coreSize?: number;
   zIndex?: number;
   respectReducedMotion?: boolean;
+  initialPosition?: { x: number; y: number } | null;
   onTelemetry?: ((info: AntigravityCursorTelemetry) => void) | null;
 }
 
@@ -86,6 +89,7 @@ interface ResolvedOptions extends AntigravityCursorPreferences {
   coreSize: number;
   zIndex: number;
   respectReducedMotion: boolean;
+  initialPosition: { x: number; y: number } | null;
   onTelemetry: ((info: AntigravityCursorTelemetry) => void) | null;
 }
 
@@ -100,8 +104,12 @@ const DEFAULT_OPTIONS: ResolvedOptions = {
   coreSize: 6,
   zIndex: 2147483647,
   respectReducedMotion: true,
+  initialPosition: null,
   onTelemetry: null,
 };
+
+const HIDE_NATIVE_CLASS = "ag-cursor-hide-native";
+const ENABLED_CLASS = "ag-cursor-enabled";
 
 const DISABLED_SELECTOR = ':disabled, [aria-disabled="true"], [data-ag-cursor="disabled"]';
 const INTERACTIVE_SELECTOR = [
@@ -123,8 +131,8 @@ const INTERACTIVE_SELECTOR = [
 
 const TEXT_INPUT_SELECTOR =
   'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, [contenteditable="true"], [contenteditable=""]';
-const TEXT_CONTENT_SELECTOR =
-  'p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, code, span, strong, em, [data-ag-cursor="text"]';
+// 仅对真实正文段落、代码块与显式标记触发激光游标，避免在看板指标/表格 <span> 上高频闪烁
+const TEXT_CONTENT_SELECTOR = 'p, blockquote, pre, code, [data-ag-cursor="text"]';
 
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -324,7 +332,11 @@ export class AntigravityCursorController {
     peakFlashed: false,
     scrollKick: 0,
     snapBounce: 0,
+    travelAngle: 0,
   };
+
+  private lastRingState = "default";
+  private snapLeaveAt = 0;
 
   private core = { x: 0, y: 0, scale: 1, opacity: 0 };
   private ring: {
@@ -341,7 +353,8 @@ export class AntigravityCursorController {
 
   private hover: HoverState | null = null;
   private magneticMap = new Map<HTMLElement, MagneticEntry>();
-  private activeTiltEl: HTMLElement | null = null;
+  private activeSurfaceEl: HTMLElement | null = null;
+  private activeSurfaceTilt = false;
 
   private fieldDots: FieldNode[] = [];
   private shockwaves: Shockwave[] = [];
@@ -371,19 +384,23 @@ export class AntigravityCursorController {
     this.height = window.innerHeight;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    this.pointer.x = this.pointer.prevX = this.core.x = this.width * 0.5;
-    this.pointer.y = this.pointer.prevY = this.core.y = this.height * 0.5;
+    const initX = this.options.initialPosition?.x ?? this.width * 0.5;
+    const initY = this.options.initialPosition?.y ?? this.height * 0.5;
+    this.pointer.x = this.pointer.prevX = this.core.x = initX;
+    this.pointer.y = this.pointer.prevY = this.core.y = initY;
+    this.pointer.inside = Boolean(this.options.initialPosition);
+    this.core.opacity = this.pointer.inside ? 1 : 0;
 
     this.ring = {
-      x: createSpring(this.pointer.x),
-      y: createSpring(this.pointer.y),
+      x: createSpring(initX),
+      y: createSpring(initY),
       w: createSpring(this.options.ringSize),
       h: createSpring(this.options.ringSize),
       radius: createSpring(this.options.ringSize * 0.5),
       rotation: 0,
       scaleX: 1,
       scaleY: 1,
-      opacity: 0,
+      opacity: this.pointer.inside ? 1 : 0,
     };
 
     if ((this.options.respectReducedMotion && prefersReducedMotion()) || !isFinePointerDevice()) {
@@ -392,7 +409,10 @@ export class AntigravityCursorController {
 
     this.mount();
     this.attachEvents();
-    this.applyNativeCursorStyle(this.enabled && this.options.hideNativeCursor);
+    this.syncNativeCursorVisibility();
+    if (this.enabled && this.pointer.inside) {
+      this.wake();
+    }
   }
 
   private resolveIsLight(): boolean {
@@ -404,6 +424,39 @@ export class AntigravityCursorController {
   private mount(): void {
     this.hostStyle = document.createElement("style");
     this.hostStyle.setAttribute("data-ag-cursor-host-style", "");
+    this.hostStyle.textContent = `
+      html.${HIDE_NATIVE_CLASS},
+      html.${HIDE_NATIVE_CLASS} body,
+      html.${HIDE_NATIVE_CLASS} a,
+      html.${HIDE_NATIVE_CLASS} button,
+      html.${HIDE_NATIVE_CLASS} input,
+      html.${HIDE_NATIVE_CLASS} textarea,
+      html.${HIDE_NATIVE_CLASS} select,
+      html.${HIDE_NATIVE_CLASS} [role="button"],
+      html.${HIDE_NATIVE_CLASS} [draggable="true"],
+      html.${HIDE_NATIVE_CLASS} [data-ag-cursor],
+      html.${HIDE_NATIVE_CLASS} [data-ag-magnetic],
+      html.${HIDE_NATIVE_CLASS} [data-ag-tilt],
+      html.${HIDE_NATIVE_CLASS} [data-ag-zoom] {
+        cursor: none !important;
+      }
+      html.${HIDE_NATIVE_CLASS} [data-ag-cursor="native"],
+      html.${HIDE_NATIVE_CLASS} [data-ag-cursor="native"] *,
+      html.${HIDE_NATIVE_CLASS} dialog:modal,
+      html.${HIDE_NATIVE_CLASS} dialog:modal *,
+      html.${HIDE_NATIVE_CLASS} iframe {
+        cursor: auto !important;
+      }
+      html.${HIDE_NATIVE_CLASS} dialog:modal a,
+      html.${HIDE_NATIVE_CLASS} dialog:modal button,
+      html.${HIDE_NATIVE_CLASS} dialog:modal [role="button"] {
+        cursor: pointer !important;
+      }
+      html.${HIDE_NATIVE_CLASS} dialog:modal input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]),
+      html.${HIDE_NATIVE_CLASS} dialog:modal textarea {
+        cursor: text !important;
+      }
+    `;
     document.head.appendChild(this.hostStyle);
 
     this.host = document.createElement("div");
@@ -417,7 +470,7 @@ export class AntigravityCursorController {
       pointerEvents: "none",
       zIndex: String(this.options.zIndex),
       overflow: "hidden",
-      contain: "strict",
+      contain: "layout style",
     });
 
     this.shadow = this.host.attachShadow({ mode: "open" });
@@ -431,10 +484,10 @@ export class AntigravityCursorController {
           position: fixed;
           top: 0;
           left: 0;
-          border: 1.5px solid var(--ag-primary);
+          border: 1.25px solid color-mix(in srgb, var(--ag-primary) 80%, transparent);
           box-shadow:
-            0 0 14px color-mix(in srgb, var(--ag-primary) 24%, transparent),
-            inset 0 0 8px color-mix(in srgb, var(--ag-primary) 6%, transparent);
+            0 0 10px color-mix(in srgb, var(--ag-primary) 18%, transparent),
+            inset 0 0 6px color-mix(in srgb, var(--ag-primary) 5%, transparent);
           will-change: transform, width, height, border-radius, opacity;
           opacity: 0;
           transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
@@ -445,11 +498,12 @@ export class AntigravityCursorController {
           box-shadow: 0 0 10px color-mix(in srgb, var(--ag-primary) 55%, transparent);
         }
         .ag-ring[data-state="snap"] {
-          border-color: color-mix(in srgb, var(--ag-primary) 88%, #ffffff);
+          border-width: 1.5px;
+          border-color: color-mix(in srgb, var(--ag-primary) 92%, #ffffff);
           background: color-mix(in srgb, var(--ag-primary) 5%, transparent);
           box-shadow:
-            0 0 18px color-mix(in srgb, var(--ag-primary) 24%, transparent),
-            inset 0 0 10px color-mix(in srgb, var(--ag-primary) 7%, transparent);
+            0 0 16px color-mix(in srgb, var(--ag-primary) 22%, transparent),
+            inset 0 0 8px color-mix(in srgb, var(--ag-primary) 6%, transparent);
         }
         .ag-ring[data-state="drag"],
         .ag-ring[data-state="dragging"] {
@@ -468,13 +522,37 @@ export class AntigravityCursorController {
           background: rgba(148, 163, 184, 0.08);
           box-shadow: none;
         }
+        .ag-ring[data-state="default"][data-style="dot"] {
+          border-width: 0;
+          background: color-mix(in srgb, var(--ag-primary) 18%, transparent);
+          box-shadow: 0 0 12px color-mix(in srgb, var(--ag-primary) 28%, transparent);
+        }
+        /* 精密准星风格的四向微刻度线（仅自由巡航态显现） */
+        .ag-ticks {
+          position: absolute;
+          inset: -4px;
+          opacity: 0;
+          transition: opacity 0.18s ease;
+        }
+        .ag-ring[data-state="default"][data-style="reticle"] .ag-ticks {
+          opacity: 0.85;
+        }
+        .ag-tick {
+          position: absolute;
+          background: var(--ag-primary);
+          border-radius: 1px;
+        }
+        .ag-tick.n { top: 0; left: 50%; width: 1.5px; height: 5px; transform: translateX(-50%); }
+        .ag-tick.s { bottom: 0; left: 50%; width: 1.5px; height: 5px; transform: translateX(-50%); }
+        .ag-tick.w { left: 0; top: 50%; width: 5px; height: 1.5px; transform: translateY(-50%); }
+        .ag-tick.e { right: 0; top: 50%; width: 5px; height: 1.5px; transform: translateY(-50%); }
         .ag-corners {
           position: absolute;
           inset: -4px;
           opacity: 0;
           transition: opacity 0.2s ease, inset 0.22s ease;
         }
-        .ag-ring[data-state="snap"] .ag-corners,
+        .ag-ring[data-state="snap"][data-brackets="true"] .ag-corners,
         .ag-ring[data-state="card"] .ag-corners {
           opacity: 0.92;
           inset: -3px;
@@ -600,6 +678,12 @@ export class AntigravityCursorController {
       <div class="ag-layer">
         <canvas class="ag-canvas"></canvas>
         <div class="ag-ring">
+          <div class="ag-ticks">
+            <span class="ag-tick n"></span>
+            <span class="ag-tick s"></span>
+            <span class="ag-tick w"></span>
+            <span class="ag-tick e"></span>
+          </div>
           <div class="ag-corners">
             <span class="ag-corner tl"></span>
             <span class="ag-corner tr"></span>
@@ -651,6 +735,8 @@ export class AntigravityCursorController {
     const cs = this.options.coreSize;
     this.layerEl.style.setProperty("--ag-primary", this.options.color);
     this.layerEl.style.setProperty("--ag-secondary", this.options.secondaryColor);
+    document.documentElement.style.setProperty("--ag-accent", this.options.color);
+    document.documentElement.style.setProperty("--ag-intensity", String(this.options.intensity));
     this.coreEl.style.width = `${cs}px`;
     this.coreEl.style.height = `${cs}px`;
     this.coreEl.style.marginLeft = `${-cs * 0.5}px`;
@@ -658,21 +744,25 @@ export class AntigravityCursorController {
     this.coreEl.dataset.light = String(this.isLight);
   }
 
-  private applyNativeCursorStyle(hide: boolean): void {
-    if (!this.hostStyle) return;
-    if (hide && this.enabled) {
-      this.hostStyle.textContent = `
-        html, body, a, button, input, textarea, select, [role="button"], [draggable="true"],
-        [data-ag-cursor], [data-ag-magnetic], [data-ag-tilt], [data-ag-zoom] {
-          cursor: none !important;
-        }
-        [data-ag-cursor="native"], [data-ag-cursor="native"] *, iframe {
-          cursor: auto !important;
-        }
-      `;
-    } else {
-      this.hostStyle.textContent = "";
+  private hasTopLayerModal(): boolean {
+    try {
+      return Boolean(document.querySelector("dialog:modal"));
+    } catch {
+      return Boolean(document.querySelector("dialog[open]"));
     }
+  }
+
+  private syncNativeCursorVisibility(): void {
+    const isActive = !this.destroyed && this.enabled;
+    document.documentElement.classList.toggle(ENABLED_CLASS, isActive);
+    const shouldHide =
+      isActive &&
+      this.options.hideNativeCursor &&
+      this.pointer.inside &&
+      !document.hidden &&
+      !this.hasTopLayerModal() &&
+      this.hover?.type !== "hide";
+    document.documentElement.classList.toggle(HIDE_NATIVE_CLASS, shouldHide);
   }
 
   private resizeCanvas(): void {
@@ -702,12 +792,17 @@ export class AntigravityCursorController {
 
   private attachEvents(): void {
     window.addEventListener("pointermove", this.onPointerMove, { passive: true });
+    window.addEventListener("mousemove", this.onMouseMoveFallback, { passive: true });
     window.addEventListener("pointerdown", this.onPointerDown, { passive: true });
     window.addEventListener("pointerup", this.onPointerUp, { passive: true });
     window.addEventListener("pointercancel", this.onPointerUp, { passive: true });
     document.addEventListener("pointerleave", this.onPointerLeave, { passive: true });
     document.addEventListener("pointerenter", this.onPointerEnter, { passive: true });
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
     window.addEventListener("blur", this.onPointerLeave, { passive: true });
+    window.addEventListener("pagehide", this.onPointerLeave, { passive: true });
+    window.addEventListener("pageshow", this.onPageShow, { passive: true });
+    window.addEventListener("close", this.onDialogClose, true);
     window.addEventListener("scroll", this.onScroll, { passive: true, capture: true });
     window.addEventListener("resize", this.onResize, { passive: true });
 
@@ -719,12 +814,17 @@ export class AntigravityCursorController {
 
   private detachEvents(): void {
     window.removeEventListener("pointermove", this.onPointerMove);
+    window.removeEventListener("mousemove", this.onMouseMoveFallback);
     window.removeEventListener("pointerdown", this.onPointerDown);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
     document.removeEventListener("pointerleave", this.onPointerLeave);
     document.removeEventListener("pointerenter", this.onPointerEnter);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
     window.removeEventListener("blur", this.onPointerLeave);
+    window.removeEventListener("pagehide", this.onPointerLeave);
+    window.removeEventListener("pageshow", this.onPageShow);
+    window.removeEventListener("close", this.onDialogClose, true);
     window.removeEventListener("scroll", this.onScroll, true);
     window.removeEventListener("resize", this.onResize);
     this.mql?.removeEventListener?.("change", this.onColorSchemeChange);
@@ -767,14 +867,58 @@ export class AntigravityCursorController {
     if (!this.enabled) return;
     if (this.hover?.type === "snap") {
       this.hover = null;
+      this.snapLeaveAt = 0;
     }
-    this.resetActiveTilt();
+    this.resetActiveSurface();
     this.pointer.scrollKick = clamp(this.pointer.scrollKick + 0.55, 0, 1);
     this.wake();
   };
 
+  private onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.onPointerLeave();
+    } else {
+      this.syncNativeCursorVisibility();
+    }
+  };
+
+  private onPageShow = (): void => {
+    this.resizeCanvas();
+    this.buildAmbientField();
+    if (this.options.theme === "auto") {
+      this.isLight = this.resolveIsLight();
+      this.syncVisualVars();
+    }
+    this.syncNativeCursorVisibility();
+    this.wake();
+  };
+
+  private onDialogClose = (): void => {
+    // 弹窗关闭后在下一微任务重新评估 Top Layer 与系统指针状态
+    queueMicrotask(() => {
+      if (this.destroyed) return;
+      if (this.hover && !this.hover.el.isConnected) {
+        this.hover = null;
+      }
+      this.syncNativeCursorVisibility();
+      this.wake();
+    });
+  };
+
+  public onRouteChange(): void {
+    this.hover = null;
+    this.snapLeaveAt = 0;
+    this.pointer.down = false;
+    this.pointer.charge = 0;
+    this.pointer.allowVortex = false;
+    this.releaseAllMagnetic();
+    this.resetActiveSurface();
+    this.syncNativeCursorVisibility();
+    this.wake();
+  }
+
   private onPointerEnter = (e: PointerEvent): void => {
-    if (!this.enabled || e.pointerType !== "mouse") return;
+    if (!this.enabled || e.pointerType === "touch" || e.pointerType === "pen") return;
     this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
     this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
     this.ring.x.v = e.clientX;
@@ -782,6 +926,7 @@ export class AntigravityCursorController {
     this.ring.x.vel = 0;
     this.ring.y.vel = 0;
     this.pointer.inside = true;
+    this.syncNativeCursorVisibility();
     this.wake();
   };
 
@@ -790,8 +935,10 @@ export class AntigravityCursorController {
     this.pointer.down = false;
     this.pointer.charge = 0;
     this.hover = null;
+    this.snapLeaveAt = 0;
     this.releaseAllMagnetic();
-    this.resetActiveTilt();
+    this.resetActiveSurface();
+    this.syncNativeCursorVisibility();
     this.wake();
   };
 
@@ -799,12 +946,19 @@ export class AntigravityCursorController {
     if (!(rawTarget instanceof Element)) return null;
     if (rawTarget === document.documentElement || rawTarget === document.body) return null;
 
+    // 原生 showModal() 弹窗位于浏览器 Top Layer（高于任何 z-index），自动退让给系统原生指针
+    const modalDialog = rawTarget.closest("dialog[open]") as HTMLElement | null;
+    if (modalDialog) {
+      return { type: "hide", el: modalDialog, label: "" };
+    }
+
     const disabledEl = rawTarget.closest(DISABLED_SELECTOR) as HTMLElement | null;
     if (disabledEl) {
       return { type: "disabled", el: disabledEl, label: disabledEl.getAttribute("data-ag-label") ?? "" };
     }
 
-    const explicit = rawTarget.closest("[data-ag-cursor], [data-ag-magnetic], [data-ag-tilt], [data-ag-zoom]") as HTMLElement | null;
+    // 1. 优先识别显式控件指令（但不让外层卡片截断内部按钮/链接的精准吸附）
+    const explicit = rawTarget.closest("[data-ag-cursor], [data-ag-magnetic], [data-ag-zoom]") as HTMLElement | null;
     if (explicit) {
       const modeAttr = explicit.getAttribute("data-ag-cursor");
       const label = explicit.getAttribute("data-ag-label") ?? "";
@@ -813,7 +967,7 @@ export class AntigravityCursorController {
       if (modeAttr === "zoom" || explicit.hasAttribute("data-ag-zoom")) return { type: "zoom", el: explicit, label };
       if (modeAttr === "drag") return { type: "drag", el: explicit, label };
       if (modeAttr === "text") return { type: "text", el: explicit, label, beamH: measureTextBeamHeight(explicit) };
-      if (explicit.hasAttribute("data-ag-tilt") || modeAttr === "card") return { type: "card", el: explicit, label };
+      if (modeAttr === "card") return { type: "card", el: explicit, label };
       if (explicit.hasAttribute("data-ag-magnetic") || modeAttr === "magnetic") {
         return { type: "snap", el: explicit, label, magnetic: true, external: isExt };
       }
@@ -834,7 +988,7 @@ export class AntigravityCursorController {
     }
 
     const interactive = rawTarget.closest(INTERACTIVE_SELECTOR) as HTMLElement | null;
-    if (interactive) {
+    if (interactive && !interactive.hasAttribute("data-ag-tilt")) {
       if (interactive.matches('input[type="range"]')) {
         return { type: "drag", el: interactive, label: "" };
       }
@@ -853,6 +1007,12 @@ export class AntigravityCursorController {
       return { type: "pointer", el: interactive, label, external: isExt };
     }
 
+    // 悬停在 3D 展示卡片空白区（非内部按钮/文字）时，展示卡片微角标与专属标签
+    const tiltCard = rawTarget.closest("[data-ag-tilt]") as HTMLElement | null;
+    if (tiltCard) {
+      return { type: "card", el: tiltCard, label: tiltCard.getAttribute("data-ag-label") ?? "" };
+    }
+
     const textHost = rawTarget.closest(TEXT_CONTENT_SELECTOR);
     if (textHost && isPointOverActualText(clientX, clientY, textHost)) {
       return { type: "text", el: rawTarget as HTMLElement, label: "", beamH: measureTextBeamHeight(rawTarget) };
@@ -861,12 +1021,46 @@ export class AntigravityCursorController {
     return null;
   }
 
-  private resetActiveTilt(): void {
-    if (this.activeTiltEl) {
-      this.activeTiltEl.style.transform = "";
-      this.activeTiltEl.style.setProperty("--ag-spot-opacity", "0");
-      this.activeTiltEl = null;
+  private resetActiveSurface(): void {
+    if (this.activeSurfaceEl) {
+      if (this.activeSurfaceTilt) {
+        this.activeSurfaceEl.style.transform = "";
+      }
+      this.activeSurfaceEl.style.setProperty("--ag-spot-opacity", "0");
+      this.activeSurfaceEl = null;
+      this.activeSurfaceTilt = false;
     }
+  }
+
+  private updateActiveSurface(rawTarget: EventTarget | null, clientX: number, clientY: number): void {
+    const surface =
+      rawTarget instanceof Element
+        ? (rawTarget.closest("[data-ag-tilt], [data-ag-spotlight]") as HTMLElement | null)
+        : null;
+
+    if (this.activeSurfaceEl && this.activeSurfaceEl !== surface) {
+      this.resetActiveSurface();
+    }
+
+    if (!surface) return;
+
+    const r = surface.getBoundingClientRect();
+    const lx = clientX - r.left;
+    const ly = clientY - r.top;
+    surface.style.setProperty("--ag-mx", `${lx.toFixed(1)}px`);
+    surface.style.setProperty("--ag-my", `${ly.toFixed(1)}px`);
+    surface.style.setProperty("--ag-spot-opacity", "1");
+
+    const wantsTilt = this.options.tiltCards && surface.hasAttribute("data-ag-tilt");
+    if (wantsTilt) {
+      const nx = lx / Math.max(1, r.width) - 0.5;
+      const ny = ly / Math.max(1, r.height) - 0.5;
+      const maxDeg = parseFloat(surface.getAttribute("data-ag-tilt-max") ?? "") || 8;
+      surface.style.transform = `perspective(800px) rotateX(${(-ny * maxDeg).toFixed(2)}deg) rotateY(${(nx * maxDeg).toFixed(2)}deg) translateY(-3px)`;
+    }
+
+    this.activeSurfaceEl = surface;
+    this.activeSurfaceTilt = wantsTilt;
   }
 
   private releaseAllMagnetic(): void {
@@ -876,13 +1070,29 @@ export class AntigravityCursorController {
     }
   }
 
+  private onMouseMoveFallback = (e: MouseEvent): void => {
+    if (!this.enabled || this.pointer.inside) return;
+    this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
+    this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
+    this.ring.x.v = e.clientX;
+    this.ring.y.v = e.clientY;
+    this.ring.x.vel = 0;
+    this.ring.y.vel = 0;
+    this.pointer.inside = true;
+    this.hover = this.inspectTarget(e.target, e.clientX, e.clientY);
+    this.syncNativeCursorVisibility();
+    this.wake();
+  };
+
   private onPointerMove = (e: PointerEvent): void => {
-    if (!this.enabled || e.pointerType !== "mouse") return;
+    if (!this.enabled || e.pointerType === "touch" || e.pointerType === "pen") return;
     if (!this.pointer.inside) {
       this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
       this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
       this.ring.x.v = e.clientX;
       this.ring.y.v = e.clientY;
+      this.ring.x.vel = 0;
+      this.ring.y.vel = 0;
       this.pointer.inside = true;
     }
     this.pointer.x = e.clientX;
@@ -901,31 +1111,26 @@ export class AntigravityCursorController {
     const nextEl = nextHover?.el ?? null;
 
     if (prevEl !== nextEl) {
-      if (this.activeTiltEl && this.activeTiltEl !== nextEl) {
-        this.resetActiveTilt();
-      }
       if (prevEl && this.magneticMap.has(prevEl)) {
         const st = this.magneticMap.get(prevEl)!;
         st.tx = 0;
         st.ty = 0;
       }
     }
-    this.hover = nextHover;
 
-    if (this.options.tiltCards && nextHover?.type === "card") {
-      const el = nextHover.el;
-      const r = el.getBoundingClientRect();
-      const lx = e.clientX - r.left;
-      const ly = e.clientY - r.top;
-      const nx = lx / Math.max(1, r.width) - 0.5;
-      const ny = ly / Math.max(1, r.height) - 0.5;
-      const maxDeg = parseFloat(el.getAttribute("data-ag-tilt-max") ?? "") || 10;
-      el.style.setProperty("--ag-mx", `${lx.toFixed(1)}px`);
-      el.style.setProperty("--ag-my", `${ly.toFixed(1)}px`);
-      el.style.setProperty("--ag-spot-opacity", "1");
-      el.style.transform = `perspective(720px) rotateX(${(-ny * maxDeg).toFixed(2)}deg) rotateY(${(nx * maxDeg).toFixed(2)}deg) translateY(-4px)`;
-      this.activeTiltEl = el;
+    // 独立更新卡片聚光灯 / 3D 微倾角，不阻塞卡片内部按钮的精准吸附
+    this.updateActiveSurface(e.target, e.clientX, e.clientY);
+
+    // 离开按钮进入微小空隙时保留 40ms 缓冲，使横向划过一排按钮/标签时无缝滑移不闪圆
+    if (nextHover === null && this.hover?.type === "snap" && this.hover.el.isConnected) {
+      if (this.snapLeaveAt === 0) {
+        this.snapLeaveAt = performance.now();
+      }
+    } else {
+      this.snapLeaveAt = 0;
+      this.hover = nextHover;
     }
+    this.syncNativeCursorVisibility();
 
     if (this.options.magneticPull && nextHover?.magnetic) {
       const el = nextHover.el;
@@ -946,7 +1151,16 @@ export class AntigravityCursorController {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (!this.enabled || e.pointerType !== "mouse" || e.button !== 0) return;
+    if (!this.enabled || e.pointerType === "touch" || e.pointerType === "pen" || e.button !== 0) return;
+    if (!this.pointer.inside) {
+      this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
+      this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
+      this.ring.x.v = e.clientX;
+      this.ring.y.v = e.clientY;
+      this.pointer.inside = true;
+      this.hover = this.inspectTarget(e.target, e.clientX, e.clientY);
+      this.syncNativeCursorVisibility();
+    }
     this.pointer.x = e.clientX;
     this.pointer.y = e.clientY;
     this.pointer.down = true;
@@ -971,7 +1185,10 @@ export class AntigravityCursorController {
       this.options.enableVortex && this.options.mode !== "minimal" && !blockedForVortex,
     );
 
-    if (this.hover?.type !== "disabled") {
+    if (this.hover?.type === "snap") {
+      // 按钮/链接采用紧凑清脆微涟漪，避免大波纹干扰表单与工具栏
+      this.pulse(e.clientX, e.clientY, 0.28, false);
+    } else if (this.hover?.type !== "disabled" && this.hover?.type !== "text" && this.hover?.type !== "hide") {
       this.pulse(e.clientX, e.clientY, 0.72, false);
     }
     this.wake();
@@ -1126,11 +1343,22 @@ export class AntigravityCursorController {
       }
     }
 
-    const hiddenByTarget = this.hover?.type === "hide";
-    const showCursor = this.enabled && ptr.inside && !hiddenByTarget;
+    // 路由切换、弹窗关闭或 40ms 缝隙防抖超时后释放旧悬停态
+    if (this.hover && (!this.hover.el.isConnected || (this.snapLeaveAt > 0 && now - this.snapLeaveAt > 40))) {
+      this.hover = null;
+      this.snapLeaveAt = 0;
+      this.syncNativeCursorVisibility();
+    }
 
-    core.x += (ptr.x - core.x) * 0.62 * dt;
-    core.y += (ptr.y - core.y) * 0.62 * dt;
+    const hiddenByTarget = this.hover?.type === "hide" || this.hasTopLayerModal();
+    const showCursor = this.enabled && ptr.inside && !document.hidden && !hiddenByTarget;
+    if (hiddenByTarget) {
+      this.syncNativeCursorVisibility();
+    }
+
+    // 1:1 零延迟锁死真实指针坐标，保证高速点击小控件毫无迟滞
+    core.x = ptr.x;
+    core.y = ptr.y;
 
     let targetX = ptr.x;
     let targetY = ptr.y;
@@ -1141,9 +1369,10 @@ export class AntigravityCursorController {
     let targetSX = 1;
     let targetSY = 1;
     let targetCoreOpacity = showCursor ? 1 : 0;
-    let targetRingOpacity = showCursor ? 1 : 0;
+    const targetRingOpacity = showCursor ? 1 : 0;
     let ringState = "default";
     let isExternal = false;
+    let showBrackets = false;
 
     if (ptr.charge > 0.06) {
       ringState = "vortex";
@@ -1165,12 +1394,19 @@ export class AntigravityCursorController {
       const cs = getComputedStyle(this.hover.el);
       const br = parseFloat(cs.borderTopLeftRadius) || 10;
       const bouncePad = ptr.snapBounce * 4;
-      targetX = rect.left + rect.width * 0.5;
-      targetY = rect.top + rect.height * 0.5;
-      targetW = rect.width + 8 + bouncePad;
-      targetH = rect.height + 8 + bouncePad;
-      targetR = Math.min(br + 4, Math.min(targetW, targetH) * 0.5);
-      targetCoreOpacity = showCursor ? 0.55 : 0;
+      const isCompactControl = rect.width < 36 || rect.height < 26;
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      // 液态微倾偏置：贴合框朝光标轻度倾斜（不挪动真实按钮，保证点击精准）
+      const leanX = isCompactControl ? 0 : clamp((ptr.x - cx) * 0.12, -8, 8);
+      const leanY = isCompactControl ? 0 : clamp((ptr.y - cy) * 0.14, -5, 5);
+      showBrackets = !isCompactControl;
+      targetX = cx + leanX;
+      targetY = cy + leanY;
+      targetW = rect.width + (isCompactControl ? 10 : 8) + bouncePad;
+      targetH = rect.height + (isCompactControl ? 10 : 8) + bouncePad;
+      targetR = isCompactControl ? Math.max(targetW, targetH) * 0.5 : Math.min(br + 4, Math.min(targetW, targetH) * 0.5);
+      targetCoreOpacity = showCursor ? 0.85 : 0;
     } else if (this.hover?.type === "text") {
       ringState = "text";
       targetW = 2.5;
@@ -1203,21 +1439,34 @@ export class AntigravityCursorController {
       targetH = this.options.ringSize * 1.36;
       targetR = targetW * 0.5;
     } else {
-      const stretch = clamp(ptr.speed * feel.stretchGain, 0, 0.44);
+      if (this.options.style === "dot") {
+        targetW = Math.round(this.options.ringSize * 0.48);
+        targetH = targetW;
+        targetR = targetW * 0.5;
+      }
+      const stretch = clamp(ptr.speed * feel.stretchGain, 0, 0.42);
       targetSX = 1 + stretch;
       targetSY = 1 / Math.sqrt(targetSX);
       if (ptr.speed > 0.8) {
-        targetRot = Math.atan2(ptr.vy, ptr.vx) * (180 / Math.PI);
+        ptr.travelAngle = Math.atan2(ptr.vy, ptr.vx) * (180 / Math.PI);
       }
+      // 减速停止时保持当前运动轴角平滑舒展为正圆，不再突兀旋回 0°
+      targetRot = ptr.travelAngle;
     }
+
+    // 进入非拉伸几何态（贴合按钮/卡片/禁用/取景）瞬间归零旋转角，避免方框斜着旋转变形
+    if (ringState !== this.lastRingState && ringState !== "default" && ringState !== "text" && ringState !== "vortex") {
+      ring.rotation = 0;
+      targetRot = 0;
+    }
+    this.lastRingState = ringState;
 
     if (ptr.down && ptr.charge <= 0.06 && ringState !== "snap" && ringState !== "dragging") {
       targetSX *= 0.86;
       targetSY *= 0.86;
     }
 
-    targetRingOpacity *= 1 - ptr.scrollKick * 0.45;
-
+    // 滚动时保持光标清晰可见，不再突兀淡出
     const posStiff = ringState === "snap" ? Math.min(0.42, feel.posStiff * 1.35) : feel.posStiff;
     stepSpring(ring.x, targetX, posStiff, feel.posDamp, dt);
     stepSpring(ring.y, targetY, posStiff, feel.posDamp, dt);
@@ -1241,7 +1490,9 @@ export class AntigravityCursorController {
     const safeR = Math.max(0, ring.radius.v);
 
     this.ringEl.dataset.state = ringState;
+    this.ringEl.dataset.style = this.options.style;
     this.ringEl.dataset.external = String(isExternal);
+    this.ringEl.dataset.brackets = String(showBrackets);
     this.ringEl.style.opacity = ring.opacity.toFixed(3);
     this.ringEl.style.width = `${safeW.toFixed(1)}px`;
     this.ringEl.style.height = `${safeH.toFixed(1)}px`;
@@ -1285,7 +1536,7 @@ export class AntigravityCursorController {
       const auraR = 82 + ptr.charge * 72;
       const grad = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, auraR);
       ctx.save();
-      ctx.globalAlpha = this.isLight ? 0.065 + ptr.charge * 0.09 : 0.11 + ptr.charge * 0.13;
+      ctx.globalAlpha = clamp((this.isLight ? 0.065 + ptr.charge * 0.09 : 0.11 + ptr.charge * 0.13) * this.options.intensity, 0, 0.35);
       grad.addColorStop(0, this.options.color);
       grad.addColorStop(1, "transparent");
       ctx.fillStyle = grad;
@@ -1305,7 +1556,7 @@ export class AntigravityCursorController {
       }
       ctx.save();
       ctx.strokeStyle = sw.secondary ? this.options.secondaryColor : this.options.color;
-      ctx.globalAlpha = sw.alpha * (this.isLight ? 0.45 : 0.68);
+      ctx.globalAlpha = clamp(sw.alpha * (this.isLight ? 0.45 : 0.68) * this.options.intensity, 0, 0.92);
       ctx.lineWidth = sw.secondary ? 1.1 : 1.4 + sw.power * 0.5;
       ctx.beginPath();
       ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
@@ -1419,7 +1670,7 @@ export class AntigravityCursorController {
           continue;
         }
         ctx.fillStyle = p.secondary ? this.options.secondaryColor : this.options.color;
-        ctx.globalAlpha = p.life * (this.isLight ? 0.58 : 0.84);
+        ctx.globalAlpha = clamp(p.life * (this.isLight ? 0.58 : 0.84) * this.options.intensity, 0, 0.95);
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
         ctx.fill();
@@ -1443,6 +1694,7 @@ export class AntigravityCursorController {
       ptr.charge < 0.01 &&
       ptr.scrollKick < 0.01 &&
       ptr.snapBounce < 0.01 &&
+      this.snapLeaveAt === 0 &&
       springSettled &&
       Math.abs(ring.scaleX - targetSX) < 0.005 &&
       Math.abs(ring.opacity - targetRingOpacity) < 0.01 &&
@@ -1472,9 +1724,12 @@ export class AntigravityCursorController {
     const modeChanged = this.options.mode !== prefs.mode;
     this.options.mode = prefs.mode;
     this.options.feel = prefs.feel;
+    this.options.style = prefs.style;
     this.feel = FEEL_PRESETS[prefs.feel] ?? FEEL_PRESETS.silk;
     this.options.color = prefs.color;
     this.options.secondaryColor = prefs.secondaryColor;
+    this.options.ringSize = prefs.ringSize;
+    this.options.intensity = prefs.intensity;
     this.options.hideNativeCursor = prefs.hideNativeCursor;
     this.options.enableParticles = prefs.enableParticles;
     this.options.enableVortex = prefs.enableVortex;
@@ -1488,10 +1743,10 @@ export class AntigravityCursorController {
   public setEnabled(flag: boolean): void {
     const canEnable = (!this.options.respectReducedMotion || !prefersReducedMotion()) && isFinePointerDevice();
     this.enabled = Boolean(flag) && canEnable;
-    this.applyNativeCursorStyle(this.enabled && this.options.hideNativeCursor);
+    this.syncNativeCursorVisibility();
     if (!this.enabled) {
       this.releaseAllMagnetic();
-      this.resetActiveTilt();
+      this.resetActiveSurface();
       this.ringEl.style.opacity = "0";
       this.coreEl.style.opacity = "0";
       this.badgeEl.style.opacity = "0";
@@ -1506,10 +1761,13 @@ export class AntigravityCursorController {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    document.documentElement.classList.remove(HIDE_NATIVE_CLASS, ENABLED_CLASS);
+    document.documentElement.style.removeProperty("--ag-accent");
+    document.documentElement.style.removeProperty("--ag-intensity");
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.detachEvents();
     this.releaseAllMagnetic();
-    this.resetActiveTilt();
+    this.resetActiveSurface();
     this.host.remove();
     this.hostStyle.remove();
   }

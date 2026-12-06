@@ -1,6 +1,6 @@
 # Antigravity 反重力鼠标交互
 
-本分支为 **AI Workbench（爱之家）** 集成了零依赖、Shadow DOM 隔离的「Antigravity 反重力」网页鼠标交互系统。该功能**默认关闭、按需懒加载**，仅在已登录的工作台内提供（不挂载到登录页、问卷页、邀请页与公开分享页），并默认采用 `theme: "auto"` 自动适配页面背景与系统明暗配色。
+本分支为 **AI Workbench（爱之家）** 集成了零依赖、Shadow DOM 隔离的「Antigravity 反重力」网页鼠标交互系统。该功能**默认关闭、按需懒加载**，仅在已登录的工作台与团队分享阅读页（`AppShell` 内）生效，不挂载到登录页（`/login`）、受邀注册页（`/invite/*`）与问卷页（`/survey`），并默认采用 `theme: "auto"` 自动适配页面背景与系统明暗配色。
 
 ## 核心交互与特性
 
@@ -23,13 +23,13 @@
    - **SVG 蓄力弧与双层谐波脉冲**：在空白处长按展开 SVG 充能弧，松手释放主副双层冲击波；输入框、按钮或框选复制文字时自动抑制，绝不误触。
 4. **性能、作用域与无障碍保护**
    - **默认关闭 & 按需加载**：偏好与类型拆分为轻量模块 `antigravity-cursor-prefs.ts`；未开启时不动态导入引擎、不创建 Shadow DOM、不挂指针监听；关闭时彻底销毁实例；
-   - **仅工作台内生效**：挂载在 `AppShell` 中，彻底避开 `/login`、`/survey`、`/invite/*`、`/share/*` 等独立页面；
+   - **仅工作台内生效**：挂载在 `AppShell` 中，覆盖全部 18 个工作台页面与 `/share/[id]` 团队分享阅读页，彻底避开 `/login`、`/invite/*`、`/survey` 等认证与独立问卷页面；
    - **静止 0% CPU 休眠**：开启状态下指针和弹簧收敛后自动暂停渲染循环，移动瞬间唤醒；
    - **自动退化**：触控屏或开启系统 `prefers-reduced-motion` 时自动关闭。
 
 ## 使用方式
 
-- **可视化面板**：登录工作台后，点击任意页面页脚的 **「光标交互」** 按钮，勾选「启用反重力光标」即可按需加载体验，可随时切换物理场、二阶弹簧手感、光环配色及是否隐藏系统默认指针，偏好自动保存在本机 `localStorage`。
+- **个人设置入口**：登录工作台后，进入 **个人设置（`/settings`）→「光标交互」** 卡片，勾选「启用反重力光标」即可按需加载体验，可随时切换物理场、二阶弹簧手感、光环配色及是否隐藏系统默认指针，偏好自动保存在本机 `localStorage`。
 - **全局快捷键（工作台内生效）**：
   - `Alt + G`：快速开启 / 暂停自定义光标
   - `Alt + M`：已开启时循环切换物理场模式（星轨失重 / 反重力场 / 引力透镜 / 纯净光标）
@@ -41,10 +41,11 @@
 
 | 属性 | 说明 |
 | --- | --- |
-| `data-ag-magnetic="0.24"` | 开启磁吸微位移（数值控制吸附幅度，默认 `0.24`） |
-| `data-ag-tilt` | 为卡片开启微重力 3D 倾角，并实时写入 `--ag-mx` / `--ag-my` / `--ag-spot-opacity` 聚光灯变量 |
+| `data-ag-spotlight` | 为业务卡片开启柔和径向表面聚光灯（不倾斜、不遮挡内部按钮吸附，已接入首页总览、趋势、排行、额度/钱包卡与 AI 发现新闻卡） |
+| `data-ag-magnetic="0.24"` | 开启磁吸微位移（数值控制吸附幅度，默认 `0.24`，已接入顶栏品牌与核心快捷按钮） |
+| `data-ag-tilt` | 为展示型卡片开启微重力 3D 倾角与聚光灯（支持 `data-ag-tilt-max` 限制最大倾角，已接入团队领奖台 TOP-1/2/3） |
 | `data-ag-zoom` | 悬停展开光学取景准星镜 |
-| `data-ag-label="查看"` | 悬停时在光标旁浮出微胶囊标签 |
+| `data-ag-label="查看"` | 悬停时在光标旁浮出微胶囊标签（已接入额度刷新按钮与领奖台名次标） |
 | `data-ag-cursor="text \| drag \| zoom \| pointer \| disabled \| native \| hide"` | 强制指定语义态，或局部恢复系统默认指针（`native` / `hide`） |
 
 ## 涉及文件
@@ -52,6 +53,7 @@
 - `src/lib/antigravity-cursor-prefs.ts`：轻量偏好模型、默认值（`enabled: false`）与持久化工具
 - `src/lib/antigravity-cursor.ts`：按需加载的零依赖 TypeScript 光标物理引擎（默认 `theme: "auto"`）
 - `src/lib/antigravity-cursor.test.ts`：默认关闭、二阶弹簧收敛、模式轮换与偏好清洗单元测试
-- `src/components/AntigravityCursor.tsx`：按需挂载组件（`AntigravityCursorMount`）与页脚配置弹窗（`AntigravityCursorControl`）
-- `src/components/AntigravityCursor.module.css`：配置弹窗样式模块
-- `src/components/AppShell.tsx`：在已登录工作台外壳挂载光标与页脚配置入口
+- `src/components/AntigravityCursor.tsx`：按需挂载组件（`AntigravityCursorMount`）与个人设置面板（`AntigravityCursorSettingsSection`）
+- `src/components/AntigravityCursor.module.css`：个人设置面板样式模块
+- `src/components/AppShell.tsx`：在已登录工作台外壳挂载光标实例（不增加页脚按钮）
+- `src/app/(workbench)/settings/page.tsx`：在个人设置页展示「光标交互」配置卡片

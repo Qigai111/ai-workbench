@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AdminProvider } from "@/components/AdminContext";
-import { AntigravityCursorControl, AntigravityCursorMount } from "@/components/AntigravityCursor";
+import { AntigravityCursorMount } from "@/components/AntigravityCursor";
 import { FeedbackModal } from "@/components/FeedbackModal";
 import { ReleaseNotice } from "@/components/ReleaseNotice";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -52,7 +52,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
           <a className="skip-link" href="#workspace-content">跳到主要内容</a>
           <header className="shell-header">
             <div className="shell-inner">
-              <Link className="brand-link" href="/"><WorkbenchBrand /></Link>
+              <Link className="brand-link" href="/" data-ag-magnetic="0.16"><WorkbenchBrand /></Link>
               <nav className="nav" aria-label="主导航">{primaryWorkspaces.map((key) => {
                 const { href, label } = workspaces[key];
                 const Icon = icons[key];
@@ -66,6 +66,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
                   target="_blank"
                   rel="noopener noreferrer"
                   className="button small shell-github-btn"
+                  data-ag-magnetic="0.14"
                   title={`GitHub 源码仓库（${PROJECT_GITHUB_REPO}）· 欢迎一起维护与提交 PR`}
                   aria-label={`GitHub 源码仓库 ${PROJECT_GITHUB_REPO}`}
                 >
@@ -75,6 +76,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
                 <button
                   type="button"
                   className="button small shell-feedback-btn"
+                  data-ag-magnetic="0.14"
                   onClick={() => setFeedbackOpen(true)}
                   title="反馈体验问题或功能建议"
                   aria-label="意见反馈"
@@ -109,7 +111,6 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
                 <span>团队开源共建 · 欢迎一起维护源码、提 Issue 或提交 PR</span>
               </div>
               <div className="shell-footer-links">
-                <AntigravityCursorControl />
                 <ReleaseNotice />
                 <a
                   href={PROJECT_GITHUB_URL}
