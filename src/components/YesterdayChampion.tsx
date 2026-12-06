@@ -26,7 +26,7 @@ export function YesterdayChampion() {
   const { name, quote } = status.yesterdayChampion;
 
   return (
-    <div className={styles.container}>
+    <div className={styles.container} data-ag-tilt="" data-ag-tilt-max="4" data-ag-label="冠军">
       <div className={styles.header}>
         <span className={styles.icon}>🏆</span>
         <h3 className={styles.title}>昨日冠军</h3>

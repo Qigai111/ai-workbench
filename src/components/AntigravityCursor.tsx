@@ -209,6 +209,8 @@ export function AntigravityCursorSettingsSection() {
     prefs.mode === DEFAULT_CURSOR_PREFS.mode &&
     prefs.feel === DEFAULT_CURSOR_PREFS.feel &&
     prefs.color === DEFAULT_CURSOR_PREFS.color &&
+    prefs.ringSize === DEFAULT_CURSOR_PREFS.ringSize &&
+    prefs.intensity === DEFAULT_CURSOR_PREFS.intensity &&
     prefs.hideNativeCursor === DEFAULT_CURSOR_PREFS.hideNativeCursor &&
     prefs.enableParticles === DEFAULT_CURSOR_PREFS.enableParticles &&
     prefs.enableVortex === DEFAULT_CURSOR_PREFS.enableVortex;
@@ -284,6 +286,39 @@ export function AntigravityCursorSettingsSection() {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className={styles.sliderGrid}>
+            <label className={styles.sliderField}>
+              <span className={styles.sliderHead}>
+                <span>光环尺寸</span>
+                <strong>{prefs.ringSize}px</strong>
+              </span>
+              <input
+                type="range"
+                className={styles.range}
+                min={22}
+                max={46}
+                step={2}
+                value={prefs.ringSize}
+                onChange={(e) => update({ ringSize: Number(e.target.value) })}
+              />
+            </label>
+            <label className={styles.sliderField}>
+              <span className={styles.sliderHead}>
+                <span>动效强度</span>
+                <strong>{Math.round(prefs.intensity * 100)}%</strong>
+              </span>
+              <input
+                type="range"
+                className={styles.range}
+                min={0.4}
+                max={1.4}
+                step={0.1}
+                value={prefs.intensity}
+                onChange={(e) => update({ intensity: Number(e.target.value) })}
+              />
+            </label>
           </div>
 
           <div className={styles.row}>

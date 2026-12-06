@@ -704,6 +704,7 @@ export class AntigravityCursorController {
     this.layerEl.style.setProperty("--ag-primary", this.options.color);
     this.layerEl.style.setProperty("--ag-secondary", this.options.secondaryColor);
     document.documentElement.style.setProperty("--ag-accent", this.options.color);
+    document.documentElement.style.setProperty("--ag-intensity", String(this.options.intensity));
     this.coreEl.style.width = `${cs}px`;
     this.coreEl.style.height = `${cs}px`;
     this.coreEl.style.marginLeft = `${-cs * 0.5}px`;
@@ -1497,7 +1498,7 @@ export class AntigravityCursorController {
       const auraR = 82 + ptr.charge * 72;
       const grad = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, auraR);
       ctx.save();
-      ctx.globalAlpha = this.isLight ? 0.065 + ptr.charge * 0.09 : 0.11 + ptr.charge * 0.13;
+      ctx.globalAlpha = clamp((this.isLight ? 0.065 + ptr.charge * 0.09 : 0.11 + ptr.charge * 0.13) * this.options.intensity, 0, 0.35);
       grad.addColorStop(0, this.options.color);
       grad.addColorStop(1, "transparent");
       ctx.fillStyle = grad;
@@ -1517,7 +1518,7 @@ export class AntigravityCursorController {
       }
       ctx.save();
       ctx.strokeStyle = sw.secondary ? this.options.secondaryColor : this.options.color;
-      ctx.globalAlpha = sw.alpha * (this.isLight ? 0.45 : 0.68);
+      ctx.globalAlpha = clamp(sw.alpha * (this.isLight ? 0.45 : 0.68) * this.options.intensity, 0, 0.92);
       ctx.lineWidth = sw.secondary ? 1.1 : 1.4 + sw.power * 0.5;
       ctx.beginPath();
       ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
@@ -1631,7 +1632,7 @@ export class AntigravityCursorController {
           continue;
         }
         ctx.fillStyle = p.secondary ? this.options.secondaryColor : this.options.color;
-        ctx.globalAlpha = p.life * (this.isLight ? 0.58 : 0.84);
+        ctx.globalAlpha = clamp(p.life * (this.isLight ? 0.58 : 0.84) * this.options.intensity, 0, 0.95);
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
         ctx.fill();
@@ -1688,6 +1689,8 @@ export class AntigravityCursorController {
     this.feel = FEEL_PRESETS[prefs.feel] ?? FEEL_PRESETS.silk;
     this.options.color = prefs.color;
     this.options.secondaryColor = prefs.secondaryColor;
+    this.options.ringSize = prefs.ringSize;
+    this.options.intensity = prefs.intensity;
     this.options.hideNativeCursor = prefs.hideNativeCursor;
     this.options.enableParticles = prefs.enableParticles;
     this.options.enableVortex = prefs.enableVortex;
@@ -1721,6 +1724,7 @@ export class AntigravityCursorController {
     this.destroyed = true;
     document.documentElement.classList.remove(HIDE_NATIVE_CLASS, ENABLED_CLASS);
     document.documentElement.style.removeProperty("--ag-accent");
+    document.documentElement.style.removeProperty("--ag-intensity");
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.detachEvents();
     this.releaseAllMagnetic();

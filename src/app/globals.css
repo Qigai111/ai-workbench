@@ -1174,7 +1174,7 @@ html.ag-cursor-enabled [data-ag-tilt]::after {
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  opacity: var(--ag-spot-opacity, 0);
+  opacity: calc(var(--ag-spot-opacity, 0) * var(--ag-intensity, 1));
   transition: opacity 0.24s ease;
   background: radial-gradient(
     240px circle at var(--ag-mx, 50%) var(--ag-my, 50%),

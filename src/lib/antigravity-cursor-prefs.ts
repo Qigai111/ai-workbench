@@ -13,6 +13,8 @@ export interface AntigravityCursorPreferences {
   feel: AntigravityCursorFeel;
   color: string;
   secondaryColor: string;
+  ringSize: number;
+  intensity: number;
   hideNativeCursor: boolean;
   enableParticles: boolean;
   enableVortex: boolean;
@@ -47,6 +49,8 @@ export const DEFAULT_CURSOR_PREFS: AntigravityCursorPreferences = {
   feel: "silk",
   color: "#16685d",
   secondaryColor: "#2d7d70",
+  ringSize: 32,
+  intensity: 1,
   hideNativeCursor: true,
   enableParticles: true,
   enableVortex: true,
@@ -74,6 +78,12 @@ function isSafeColor(v: unknown): v is string {
   return typeof v === "string" && /^#[0-9a-fA-F]{3,8}$/.test(v.trim());
 }
 
+function sanitizeNumber(v: unknown, min: number, max: number, fallback: number, step?: number): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+  const clamped = v < min ? min : v > max ? max : v;
+  return step ? Math.round(clamped / step) * step : Math.round(clamped);
+}
+
 export function sanitizeCursorPreferences(raw: unknown): AntigravityCursorPreferences {
   if (!raw || typeof raw !== "object") {
     return { ...DEFAULT_CURSOR_PREFS };
@@ -85,6 +95,8 @@ export function sanitizeCursorPreferences(raw: unknown): AntigravityCursorPrefer
     feel: isValidFeel(obj.feel) ? obj.feel : DEFAULT_CURSOR_PREFS.feel,
     color: isSafeColor(obj.color) ? obj.color.trim() : DEFAULT_CURSOR_PREFS.color,
     secondaryColor: isSafeColor(obj.secondaryColor) ? obj.secondaryColor.trim() : DEFAULT_CURSOR_PREFS.secondaryColor,
+    ringSize: sanitizeNumber(obj.ringSize, 22, 46, DEFAULT_CURSOR_PREFS.ringSize),
+    intensity: Number(sanitizeNumber(obj.intensity, 0.4, 1.4, DEFAULT_CURSOR_PREFS.intensity, 0.1).toFixed(1)),
     hideNativeCursor:
       typeof obj.hideNativeCursor === "boolean" ? obj.hideNativeCursor : DEFAULT_CURSOR_PREFS.hideNativeCursor,
     enableParticles:

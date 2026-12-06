@@ -187,7 +187,7 @@ export function SkillCatalog() {
             const sharePath = entry.publishedAt && librarySharePath(entry.id);
             const tags = entry.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean);
             return (
-              <article key={entry.id} className={styles.itemCard} aria-label={entry.title}>
+              <article key={entry.id} className={styles.itemCard} aria-label={entry.title} data-ag-spotlight="">
                 <div>
                   <h3 className={styles.itemTitle}>
                     {sharePath ? <a href={sharePath}>{entry.title}</a> : entry.title}
@@ -219,6 +219,7 @@ export function SkillCatalog() {
                       <button
                         type="button"
                         className="button small"
+                        data-ag-label="演示"
                         onClick={() => setDemoEntry(entry)}
                       >
                         <Play size={13} aria-hidden="true" />
@@ -243,7 +244,7 @@ export function SkillCatalog() {
 
                 <div className={styles.cardFooter}>
                   <div className={styles.actionRow}>
-                    <a className="button small primary" href={`/api/library/${entry.id}/download`}>
+                    <a className="button small primary" href={`/api/library/${entry.id}/download`} data-ag-magnetic="0.18" data-ag-label="下载">
                       <Download size={14} aria-hidden="true" />
                       下载 ZIP
                     </a>
