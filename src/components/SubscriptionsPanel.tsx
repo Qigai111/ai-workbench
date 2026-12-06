@@ -198,7 +198,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
         {" · "}
         {payments.length ? `已登记实付 ${[...paidByCurrency].map(([currency, amount]) => formatMoneyDisplay(minorToCost(amount), currency)).join(" · ")}` : "未登记付款"}
       </>;
-      return <article className="subscription-row" key={item.id} aria-label={item.name}>
+      return <article className="subscription-row" key={item.id} aria-label={item.name} data-ag-spotlight="">
         <div className="subscription-line">
           <h3>{item.name}</h3>
           <strong>

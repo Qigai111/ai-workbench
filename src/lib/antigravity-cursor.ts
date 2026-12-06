@@ -19,6 +19,7 @@ import {
 export {
   ANTIGRAVITY_FEELS,
   ANTIGRAVITY_MODES,
+  ANTIGRAVITY_STYLES,
   CURSOR_COLOR_PRESETS,
   CURSOR_PREFS_EVENT,
   CURSOR_PREFS_STORAGE_KEY,
@@ -31,6 +32,7 @@ export {
   type AntigravityCursorFeel,
   type AntigravityCursorMode,
   type AntigravityCursorPreferences,
+  type AntigravityCursorStyle,
   type AntigravityCursorTheme,
 } from "@/lib/antigravity-cursor-prefs";
 
@@ -520,6 +522,30 @@ export class AntigravityCursorController {
           background: rgba(148, 163, 184, 0.08);
           box-shadow: none;
         }
+        .ag-ring[data-state="default"][data-style="dot"] {
+          border-width: 0;
+          background: color-mix(in srgb, var(--ag-primary) 18%, transparent);
+          box-shadow: 0 0 12px color-mix(in srgb, var(--ag-primary) 28%, transparent);
+        }
+        /* 精密准星风格的四向微刻度线（仅自由巡航态显现） */
+        .ag-ticks {
+          position: absolute;
+          inset: -4px;
+          opacity: 0;
+          transition: opacity 0.18s ease;
+        }
+        .ag-ring[data-state="default"][data-style="reticle"] .ag-ticks {
+          opacity: 0.85;
+        }
+        .ag-tick {
+          position: absolute;
+          background: var(--ag-primary);
+          border-radius: 1px;
+        }
+        .ag-tick.n { top: 0; left: 50%; width: 1.5px; height: 5px; transform: translateX(-50%); }
+        .ag-tick.s { bottom: 0; left: 50%; width: 1.5px; height: 5px; transform: translateX(-50%); }
+        .ag-tick.w { left: 0; top: 50%; width: 5px; height: 1.5px; transform: translateY(-50%); }
+        .ag-tick.e { right: 0; top: 50%; width: 5px; height: 1.5px; transform: translateY(-50%); }
         .ag-corners {
           position: absolute;
           inset: -4px;
@@ -652,6 +678,12 @@ export class AntigravityCursorController {
       <div class="ag-layer">
         <canvas class="ag-canvas"></canvas>
         <div class="ag-ring">
+          <div class="ag-ticks">
+            <span class="ag-tick n"></span>
+            <span class="ag-tick s"></span>
+            <span class="ag-tick w"></span>
+            <span class="ag-tick e"></span>
+          </div>
           <div class="ag-corners">
             <span class="ag-corner tl"></span>
             <span class="ag-corner tr"></span>
@@ -1407,6 +1439,11 @@ export class AntigravityCursorController {
       targetH = this.options.ringSize * 1.36;
       targetR = targetW * 0.5;
     } else {
+      if (this.options.style === "dot") {
+        targetW = Math.round(this.options.ringSize * 0.48);
+        targetH = targetW;
+        targetR = targetW * 0.5;
+      }
       const stretch = clamp(ptr.speed * feel.stretchGain, 0, 0.42);
       targetSX = 1 + stretch;
       targetSY = 1 / Math.sqrt(targetSX);
@@ -1453,6 +1490,7 @@ export class AntigravityCursorController {
     const safeR = Math.max(0, ring.radius.v);
 
     this.ringEl.dataset.state = ringState;
+    this.ringEl.dataset.style = this.options.style;
     this.ringEl.dataset.external = String(isExternal);
     this.ringEl.dataset.brackets = String(showBrackets);
     this.ringEl.style.opacity = ring.opacity.toFixed(3);
@@ -1686,6 +1724,7 @@ export class AntigravityCursorController {
     const modeChanged = this.options.mode !== prefs.mode;
     this.options.mode = prefs.mode;
     this.options.feel = prefs.feel;
+    this.options.style = prefs.style;
     this.feel = FEEL_PRESETS[prefs.feel] ?? FEEL_PRESETS.silk;
     this.options.color = prefs.color;
     this.options.secondaryColor = prefs.secondaryColor;

@@ -5,12 +5,14 @@
 
 export type AntigravityCursorMode = "orbit" | "repel" | "attract" | "minimal";
 export type AntigravityCursorFeel = "silk" | "crisp" | "float";
+export type AntigravityCursorStyle = "orbital" | "reticle" | "dot";
 export type AntigravityCursorTheme = "auto" | "light" | "dark";
 
 export interface AntigravityCursorPreferences {
   enabled: boolean;
   mode: AntigravityCursorMode;
   feel: AntigravityCursorFeel;
+  style: AntigravityCursorStyle;
   color: string;
   secondaryColor: string;
   ringSize: number;
@@ -33,6 +35,12 @@ export const ANTIGRAVITY_FEELS: readonly AntigravityCursorFeel[] = [
   "float",
 ] as const;
 
+export const ANTIGRAVITY_STYLES: readonly AntigravityCursorStyle[] = [
+  "orbital",
+  "reticle",
+  "dot",
+] as const;
+
 export const CURSOR_COLOR_PRESETS = [
   { id: "jade", label: "苍翠（工作台默认）", color: "#16685d", secondaryColor: "#2d7d70" },
   { id: "nebula", label: "星云紫蓝", color: "#6366f1", secondaryColor: "#38bdf8" },
@@ -47,6 +55,7 @@ export const DEFAULT_CURSOR_PREFS: AntigravityCursorPreferences = {
   enabled: false,
   mode: "orbit",
   feel: "silk",
+  style: "orbital",
   color: "#16685d",
   secondaryColor: "#2d7d70",
   ringSize: 32,
@@ -74,6 +83,10 @@ function isValidFeel(v: unknown): v is AntigravityCursorFeel {
   return typeof v === "string" && (ANTIGRAVITY_FEELS as readonly string[]).includes(v);
 }
 
+function isValidStyle(v: unknown): v is AntigravityCursorStyle {
+  return typeof v === "string" && (ANTIGRAVITY_STYLES as readonly string[]).includes(v);
+}
+
 function isSafeColor(v: unknown): v is string {
   return typeof v === "string" && /^#[0-9a-fA-F]{3,8}$/.test(v.trim());
 }
@@ -93,6 +106,7 @@ export function sanitizeCursorPreferences(raw: unknown): AntigravityCursorPrefer
     enabled: typeof obj.enabled === "boolean" ? obj.enabled : DEFAULT_CURSOR_PREFS.enabled,
     mode: isValidMode(obj.mode) ? obj.mode : DEFAULT_CURSOR_PREFS.mode,
     feel: isValidFeel(obj.feel) ? obj.feel : DEFAULT_CURSOR_PREFS.feel,
+    style: isValidStyle(obj.style) ? obj.style : DEFAULT_CURSOR_PREFS.style,
     color: isSafeColor(obj.color) ? obj.color.trim() : DEFAULT_CURSOR_PREFS.color,
     secondaryColor: isSafeColor(obj.secondaryColor) ? obj.secondaryColor.trim() : DEFAULT_CURSOR_PREFS.secondaryColor,
     ringSize: sanitizeNumber(obj.ringSize, 22, 46, DEFAULT_CURSOR_PREFS.ringSize),

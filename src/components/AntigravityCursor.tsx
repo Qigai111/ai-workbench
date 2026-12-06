@@ -8,8 +8,10 @@ import type { AntigravityCursorController } from "@/lib/antigravity-cursor";
 import {
   ANTIGRAVITY_FEELS,
   ANTIGRAVITY_MODES,
+  ANTIGRAVITY_STYLES,
   CURSOR_COLOR_PRESETS,
   CURSOR_PREFS_EVENT,
+  CURSOR_PREFS_STORAGE_KEY,
   DEFAULT_CURSOR_PREFS,
   loadCursorPreferences,
   nextFeel,
@@ -18,6 +20,7 @@ import {
   type AntigravityCursorFeel,
   type AntigravityCursorMode,
   type AntigravityCursorPreferences,
+  type AntigravityCursorStyle,
 } from "@/lib/antigravity-cursor-prefs";
 import styles from "@/components/AntigravityCursor.module.css";
 
@@ -32,6 +35,12 @@ const FEEL_LABELS: Record<AntigravityCursorFeel, string> = {
   silk: "丝滑失重",
   crisp: "利落精密",
   float: "深空漫游",
+};
+
+const STYLE_LABELS: Record<AntigravityCursorStyle, string> = {
+  orbital: "星环轨道",
+  reticle: "精密准星",
+  dot: "极简光点",
 };
 
 const PULSE_EVENT = "ai-workbench:ag-cursor-pulse";
@@ -161,15 +170,23 @@ export function AntigravityCursorMount() {
       }
     };
 
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === CURSOR_PREFS_STORAGE_KEY) {
+        void syncEngine(loadCursorPreferences());
+      }
+    };
+
     window.addEventListener("pointerdown", recordPointer, { passive: true, capture: true });
     window.addEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
     window.addEventListener(PULSE_EVENT, onPulseRequest);
+    window.addEventListener("storage", onStorage);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       disposed = true;
       window.removeEventListener("pointerdown", recordPointer, true);
       window.removeEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
       window.removeEventListener(PULSE_EVENT, onPulseRequest);
+      window.removeEventListener("storage", onStorage);
       window.removeEventListener("keydown", onKeyDown);
       if (controllerRef.current) {
         controllerRef.current.destroy();
@@ -193,9 +210,16 @@ export function AntigravityCursorSettingsSection() {
       const detail = (event as CustomEvent<AntigravityCursorPreferences>).detail;
       if (detail) setPrefs(detail);
     };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === CURSOR_PREFS_STORAGE_KEY) sync();
+    };
     sync();
     window.addEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
-    return () => window.removeEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   function update(patch: Partial<AntigravityCursorPreferences>) {
@@ -208,6 +232,7 @@ export function AntigravityCursorSettingsSection() {
     prefs.enabled === DEFAULT_CURSOR_PREFS.enabled &&
     prefs.mode === DEFAULT_CURSOR_PREFS.mode &&
     prefs.feel === DEFAULT_CURSOR_PREFS.feel &&
+    prefs.style === DEFAULT_CURSOR_PREFS.style &&
     prefs.color === DEFAULT_CURSOR_PREFS.color &&
     prefs.ringSize === DEFAULT_CURSOR_PREFS.ringSize &&
     prefs.intensity === DEFAULT_CURSOR_PREFS.intensity &&
@@ -239,6 +264,22 @@ export function AntigravityCursorSettingsSection() {
         </div>
 
         <div className={`${styles.configBody} ${prefs.enabled ? "" : styles.configBodyMuted}`}>
+          <div className={styles.section}>
+            <span className={styles.sectionTitle}>光标外观</span>
+            <div className={styles.chips}>
+              {ANTIGRAVITY_STYLES.map((style) => (
+                <button
+                  key={style}
+                  type="button"
+                  className={`${styles.chip} ${prefs.style === style ? styles.chipActive : ""}`}
+                  onClick={() => update({ style })}
+                >
+                  {STYLE_LABELS[style]}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className={styles.section}>
             <span className={styles.sectionTitle}>物理场模式</span>
             <div className={styles.chips}>
