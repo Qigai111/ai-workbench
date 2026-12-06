@@ -961,6 +961,7 @@ select:focus {
 /* 深色模式支持 */
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
     --bg: #0f1419;
     --panel: #1a1f24;
     --panel-soft: #151a1f;
