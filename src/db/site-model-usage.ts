@@ -1,0 +1,162 @@
+import { getDb, hasWorkspaceDb } from "@/db/client";
+import { getIdentityDb, getUserProfile, listWorkspaceUsers } from "@/db/identity";
+import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
+import {
+  aggregateSiteModelUsage,
+  siteModelRanges,
+  type SiteModelBoardUser,
+  type SiteModelUsageRecord,
+  type SiteModelUsageReport,
+} from "@/lib/site-model-usage";
+import { inWorkspace } from "@/lib/workspace";
+import type { UsagePeriod } from "@/lib/usage-analytics";
+
+export type { SiteModelUsageReport } from "@/lib/site-model-usage";
+
+interface RelayRow {
+  model: string;
+  usage_date: string;
+  currency: string | null;
+  requests: number | null;
+  tokens: number | null;
+  actual_cost: number | null;
+}
+
+interface CodexRow {
+  user_id: number;
+  model: string;
+  usage_date: string;
+  requests: number | null;
+  tokens: number | null;
+}
+
+interface GeminiRow {
+  user_id: number;
+  model: string;
+  day_str: string;
+  requests: number | null;
+  tokens: number | null;
+  cost_usd: number | null;
+}
+
+function readRelayRecords(start: string, end: string) {
+  const records: SiteModelUsageRecord[] = [];
+  let partialModelDays = 0;
+  for (const { id } of listWorkspaceUsers()) {
+    inWorkspace(id, () => {
+      if (!hasWorkspaceDb()) return;
+      const db = getDb();
+      const rows = db.prepare(`
+        SELECT model, usage_date, currency,
+          SUM(requests) AS requests,
+          SUM(total_tokens) AS tokens,
+          SUM(actual_cost) AS actual_cost
+        FROM usage_daily_model
+        WHERE usage_date BETWEEN ? AND ?
+        GROUP BY model, usage_date, currency
+      `).all(start, end) as unknown as RelayRow[];
+      for (const row of rows) {
+        records.push({
+          model: String(row.model),
+          userId: id,
+          date: String(row.usage_date),
+          requests: row.requests === null ? null : Number(row.requests),
+          tokens: row.tokens === null ? null : Number(row.tokens),
+          source: "sub2api",
+          costCurrency: row.currency,
+          costAmount: row.actual_cost === null ? null : Number(row.actual_cost),
+        });
+      }
+      const gap = db.prepare(`
+        SELECT COUNT(*) AS count FROM usage_daily_sub2api
+        WHERE usage_date BETWEEN ? AND ?
+          AND models_sampled_at IS NULL
+          AND (requests > 0 OR total_tokens > 0)
+      `).get(start, end) as { count: number } | undefined;
+      partialModelDays += Number(gap?.count ?? 0);
+    });
+  }
+  return { records, partialModelDays };
+}
+
+function readCodexRecords(start: string, end: string) {
+  const rows = getIdentityDb().prepare(`
+    SELECT user_id, model, usage_date,
+      SUM(requests) AS requests,
+      SUM(total_tokens) AS tokens
+    FROM codex_usage_daily
+    WHERE usage_date BETWEEN ? AND ?
+    GROUP BY user_id, model, usage_date
+  `).all(start, end) as unknown as CodexRow[];
+  return rows.map((row): SiteModelUsageRecord => ({
+    model: String(row.model),
+    userId: Number(row.user_id),
+    date: String(row.usage_date),
+    requests: row.requests === null ? null : Number(row.requests),
+    tokens: row.tokens === null ? null : Number(row.tokens),
+    source: "codex",
+  }));
+}
+
+function readGeminiRecords(start: string, end: string) {
+  const startMs = Date.parse(`${start}T00:00:00+08:00`);
+  const endMs = Date.parse(`${end}T00:00:00+08:00`) + 86_400_000;
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return [];
+  const rows = getIdentityDb().prepare(`
+    SELECT user_id, model, day_str,
+      SUM(requests) AS requests,
+      SUM(tokens) AS tokens,
+      SUM(cost_usd) AS cost_usd
+    FROM (
+      SELECT b.user_id, b.model,
+        date(b.bucket_start_ms / 1000, 'unixepoch', '+8 hours') AS day_str,
+        MAX(b.requests) AS requests,
+        MAX(b.input_tokens + b.cache_read_tokens + b.output_tokens) AS tokens,
+        MAX(b.cost_usd) AS cost_usd
+      FROM shared_quota_buckets b
+      JOIN shared_quota_pools p ON p.id = b.pool_id
+      WHERE p.archived_at IS NULL
+        AND b.model_pool = 'gemini'
+        AND b.bucket_start_ms >= ?
+        AND b.bucket_start_ms < ?
+      GROUP BY b.user_id, b.device_id, b.bucket_start_ms, b.model
+    )
+    GROUP BY user_id, model, day_str
+  `).all(startMs, endMs) as unknown as GeminiRow[];
+  return rows.map((row): SiteModelUsageRecord => ({
+    model: String(row.model),
+    userId: Number(row.user_id),
+    date: String(row.day_str),
+    requests: row.requests === null ? null : Number(row.requests),
+    tokens: row.tokens === null ? null : Number(row.tokens),
+    source: "gemini",
+    costCurrency: "USD",
+    costAmount: row.cost_usd === null ? null : Math.round(Number(row.cost_usd) * SUB2API_MONEY_SCALE),
+  }));
+}
+
+export function readSiteModelUsage(period: UsagePeriod, date: string, today: string): SiteModelUsageReport {
+  const ranges = siteModelRanges(period, date, today);
+  const { records: relayRecords, partialModelDays } = readRelayRecords(ranges.previousStart, ranges.end);
+  const records = [
+    ...relayRecords,
+    ...readCodexRecords(ranges.previousStart, ranges.end),
+    ...readGeminiRecords(ranges.previousStart, ranges.end),
+  ];
+  const rows = aggregateSiteModelUsage(records, { start: ranges.start, dates: ranges.dates });
+
+  const aliases = new Map(listWorkspaceUsers().map(({ id, teamAlias }) => [id, teamAlias]));
+  const referenced = new Set<number>();
+  for (const row of rows) for (const member of row.members) referenced.add(member.userId);
+  const users = [...referenced].sort((a, b) => a - b).map((id): SiteModelBoardUser => {
+    const profile = getUserProfile(id);
+    return {
+      id,
+      label: aliases.get(id)?.trim() || `成员 ${String(id).padStart(2, "0")}`,
+      avatarData: profile.avatarData,
+      currentQuote: profile.currentQuote,
+    };
+  });
+
+  return { period, ...ranges, rows, users, partialModelDays };
+}

@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
+  Activity,
   ArrowUpRight,
   Coins,
   RefreshCw,
@@ -11,6 +12,7 @@ import {
   Trophy,
 } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
+import { SiteModelBoard } from "@/components/SiteModelBoard";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import {
   CHINESE_VENDORS,
@@ -28,7 +30,7 @@ import {
 } from "@/lib/ai-radar";
 import styles from "@/app/(workbench)/discover/discover.module.css";
 
-type MainTab = "leaderboard" | "releases" | "pricing";
+type MainTab = "leaderboard" | "releases" | "pricing" | "usage";
 type OriginFilter = "all" | "cn" | "open" | "closed";
 
 interface RadarResponse {
@@ -105,7 +107,9 @@ export function AiRadarBoard() {
       ? "releases"
       : params.get("tab") === "pricing"
         ? "pricing"
-        : "leaderboard";
+        : params.get("tab") === "usage"
+          ? "usage"
+          : "leaderboard";
 
   const radarApi = useApi<RadarResponse>("/api/discover/radar", {
     leaderboards: { text: [], code: [], vision: [] },
@@ -320,23 +324,33 @@ export function AiRadarBoard() {
             <Coins size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} aria-hidden="true" />
             订阅比价 ({prices.length})
           </button>
+          <button
+            type="button"
+            aria-pressed={tab === "usage"}
+            onClick={() => setTab("usage")}
+          >
+            <Activity size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} aria-hidden="true" />
+            本站调用
+          </button>
         </div>
 
-        <label className="library-search" style={{ maxWidth: 320, marginLeft: "auto" }}>
-          <Search size={15} aria-hidden="true" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={
-              tab === "leaderboard"
-                ? "搜索模型或厂商（如 Claude / Gemini / DeepSeek）"
-                : tab === "releases"
-                  ? "搜索新上线模型名称或厂商"
-                  : "搜索 AI 订阅（如 ChatGPT / Cursor / 智谱）"
-            }
-          />
-        </label>
+        {tab !== "usage" && (
+          <label className="library-search" style={{ maxWidth: 320, marginLeft: "auto" }}>
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={
+                tab === "leaderboard"
+                  ? "搜索模型或厂商（如 Claude / Gemini / DeepSeek）"
+                  : tab === "releases"
+                    ? "搜索新上线模型名称或厂商"
+                    : "搜索 AI 订阅（如 ChatGPT / Cursor / 智谱）"
+              }
+            />
+          </label>
+        )}
       </div>
 
       {/* TAB 1: AI Leaderboard */}
@@ -715,19 +729,23 @@ export function AiRadarBoard() {
         </section>
       )}
 
+      {tab === "usage" && <SiteModelBoard />}
+
       {/* Transparent Sync Health Strip */}
-      <section className={styles.leadBar} aria-label="榜单与比价数据源同步状态">
-        <div className={styles.metaRow} style={{ gap: "8px 16px" }}>
-          <strong style={{ fontSize: 13.5, color: "var(--text)" }}>自动同步状态（每 4 小时）：</strong>
-          {syncStatuses.map((st) => (
-            <span key={st.sourceKey} className="secondary-text" style={{ fontSize: 13 }}>
-              {st.sourceLabel}：
-              {st.lastOkAt ? `已更新 ${formatDateTime(st.lastOkAt)}（${st.itemCount} 条）` : "待同步"}
-              {st.lastError ? ` · 提示：${st.lastError}` : ""}
-            </span>
-          ))}
-        </div>
-      </section>
+      {tab !== "usage" && (
+        <section className={styles.leadBar} aria-label="榜单与比价数据源同步状态">
+          <div className={styles.metaRow} style={{ gap: "8px 16px" }}>
+            <strong style={{ fontSize: 13.5, color: "var(--text)" }}>自动同步状态（每 4 小时）：</strong>
+            {syncStatuses.map((st) => (
+              <span key={st.sourceKey} className="secondary-text" style={{ fontSize: 13 }}>
+                {st.sourceLabel}：
+                {st.lastOkAt ? `已更新 ${formatDateTime(st.lastOkAt)}（${st.itemCount} 条）` : "待同步"}
+                {st.lastError ? ` · 提示：${st.lastError}` : ""}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
