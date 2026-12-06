@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 10,
+    version: "0.1.9",
+    publishedAt: "2026-12-06T12:41:00+08:00",
+    title: "Codex 本机同步体验修复与账户额度页补全",
+    changes: [
+      { title: "账户额度页直接展示 Codex 5 小时与周额度", description: "「账户与用量 → 账户额度」页现已直接显示本机同步的个人 Codex 5 小时与周剩余额度进度条，并隐藏无意义的 0/未知积分显示。" },
+      { title: "修复 Windows 同步脚本兼容与用量统计精度", description: "PowerShell 配置与升级命令自动识别系统真实下载目录及 D/E 盘 Download(s)（支持重复下载的 (1) 文件与拖入路径兜底）；修复 PowerShell 5.1 计划任务注册报错，以及续聊/分叉会话首条事件导致单日 Tokens 重复累加的问题。" },
+    ],
+  },
+  {
     id: 9,
     version: "0.1.8",
     publishedAt: "2026-12-06T11:25:00+08:00",
