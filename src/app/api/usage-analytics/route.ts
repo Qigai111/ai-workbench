@@ -1,6 +1,6 @@
 import { readUserCodexAnalyticsDays, readUserCodexAnalyticsMeta } from "@/db/codex-usage";
 import { readUserGeminiAnalyticsDays, readUserGeminiAnalyticsMeta } from "@/db/shared-quota";
-import { listAnalyticsAccounts, readAnalyticsDays } from "@/db/usage-analytics";
+import { isGlmAnalyticsAccount, listAnalyticsAccounts, readAnalyticsDays, readGlmAnalyticsDays } from "@/db/usage-analytics";
 import { withWorkspace } from "@/lib/auth";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, CODEX_ANALYTICS_ACCOUNT_ID, GEMINI_ANALYTICS_ACCOUNT_ID, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
@@ -54,6 +54,8 @@ export const GET = withWorkspace((request) => {
       ? readUserGeminiAnalyticsDays(userId, start, end, { includeEquivalentUsd: true })
       : accountId === CODEX_ANALYTICS_ACCOUNT_ID
         ? readUserCodexAnalyticsDays(userId, start, end)
-        : readAnalyticsDays(accountId, start, end);
+        : isGlmAnalyticsAccount(accountId)
+          ? readGlmAnalyticsDays(accountId, start, end)
+          : readAnalyticsDays(accountId, start, end);
   return Response.json({ accounts, accountId, today, start, end, days }, { headers: { "Cache-Control": "no-store" } });
 });

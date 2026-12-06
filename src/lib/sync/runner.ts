@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { getAccount, getCredential, beginSyncRun, finishSyncRun, acquireSyncLock, releaseSyncLock, upsertDailyUsage, addUsageSample, dailyUsageBaseline, updateCapabilities, markDailyUsageStatus, saveSub2ApiUsage, markSub2ApiUsageError, saveGlmCodingUsage, markGlmCodingUsageError, saveCodexUsage, markCodexUsageError } from "@/db/repositories";
+import { hasGlmUsageHistory, saveGlmUsageDays } from "@/db/usage-analytics";
 import { readCodexUsage } from "@/lib/adapters/codex";
+import { fetchGlmCodingModelUsage } from "@/lib/adapters/glmcoding";
 import { getAdapter } from "@/lib/adapters/registry";
 import { sanitizeAdapterError } from "@/lib/adapters/newapi";
 import { todayInTimezone, nowIso } from "@/lib/time";
 import { syncUsageAnalytics } from "@/lib/sync/usage-analytics";
+import { ANALYTICS_TIMEZONE, shiftUsageDate } from "@/lib/usage-analytics";
 
 export interface SyncOutcome {
   status: "ok" | "partial" | "error" | "busy";
@@ -42,6 +45,15 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
       const status = fiveHour && weekly && mcp ? "ok" : "partial";
       saveGlmCodingUsage(accountId, result.glmCoding, status, sampledAt);
       updateCapabilities(accountId, result.capabilities, null, sampledAt);
+      // Best-effort sync of GLM daily token/request totals; never breaks quota sync on upstream changes.
+      try {
+        const analyticsToday = todayInTimezone(ANALYTICS_TIMEZONE);
+        const start = shiftUsageDate(analyticsToday, hasGlmUsageHistory(accountId) ? -6 : -29);
+        const usageDays = await fetchGlmCodingModelUsage(secret, start, analyticsToday);
+        if (usageDays?.length) saveGlmUsageDays(accountId, usageDays, sampledAt);
+      } catch {
+        // Quota snapshot already saved; ignore optional model-usage sync errors.
+      }
       finishSyncRun(runId, status, null, result.capabilities);
       return { status, message: status === "ok" ? "GLM 套餐额度已同步" : "GLM 套餐已同步，部分额度未返回" };
     }

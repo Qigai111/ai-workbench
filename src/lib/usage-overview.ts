@@ -1,17 +1,72 @@
 import { groupCosts, shiftUsageDate, sumReported, usageDates, usagePeriods, usageRange, type AnalyticsDay, type UsagePeriod } from "@/lib/usage-analytics";
 import { previousCalendarMonth, summarizeCoverage, type OverviewAccount } from "@/lib/usage-coverage";
 
-export interface RankedAmount { key: string; name: string; amount: number }
+export interface RankedAmount {
+  key: string;
+  name: string;
+  amount: number;
+  requests?: number;
+  tokens?: number;
+  sourceKind?: "relay" | "gemini" | "codex" | "glm";
+}
+
+export interface OverviewGlmAccount {
+  id: number;
+  name: string;
+  days: AnalyticsDay[];
+}
+
+const TOP_RANK_LIMIT = 5;
 const rankByAmount = (a: RankedAmount, b: RankedAmount) => b.amount - a.amount || a.name.localeCompare(b.name) || a.key.localeCompare(b.key);
 
-function rankModelUsage(rows: AnalyticsDay["models"], metric: "requests" | "tokens") {
-  const totals = new Map<string, RankedAmount>();
+function rankModelUsage(rows: AnalyticsDay["models"], metric: "requests" | "tokens"): RankedAmount[] {
+  const totals = new Map<string, { amount: number; requests: number; tokens: number; hasRequests: boolean; hasTokens: boolean }>();
   for (const row of rows) {
     const amount = row[metric];
     if (amount === null) continue;
-    totals.set(row.model, { key: row.model, name: row.model, amount: (totals.get(row.model)?.amount ?? 0) + amount });
+    const entry = totals.get(row.model) ?? { amount: 0, requests: 0, tokens: 0, hasRequests: false, hasTokens: false };
+    entry.amount += amount;
+    if (row.requests !== null) {
+      entry.requests += row.requests;
+      entry.hasRequests = true;
+    }
+    if (row.tokens !== null) {
+      entry.tokens += row.tokens;
+      entry.hasTokens = true;
+    }
+    totals.set(row.model, entry);
   }
-  return [...totals.values()].sort(rankByAmount).slice(0, 3);
+  return [...totals.entries()]
+    .map(([model, entry]): RankedAmount => ({
+      key: model,
+      name: model,
+      amount: entry.amount,
+      ...(entry.hasRequests ? { requests: entry.requests } : {}),
+      ...(entry.hasTokens ? { tokens: entry.tokens } : {}),
+    }))
+    .sort(rankByAmount)
+    .slice(0, TOP_RANK_LIMIT);
+}
+
+function rankAccountUsage(
+  entries: { key: string; name: string; sourceKind: RankedAmount["sourceKind"]; requests: number | null; tokens: number | null }[],
+  metric: "requests" | "tokens",
+): RankedAmount[] {
+  return entries
+    .filter((entry) => {
+      const value = entry[metric];
+      return value !== null && value > 0;
+    })
+    .map((entry): RankedAmount => ({
+      key: entry.key,
+      name: entry.name,
+      amount: entry[metric]!,
+      sourceKind: entry.sourceKind,
+      ...(entry.requests !== null ? { requests: entry.requests } : {}),
+      ...(entry.tokens !== null ? { tokens: entry.tokens } : {}),
+    }))
+    .sort(rankByAmount)
+    .slice(0, TOP_RANK_LIMIT);
 }
 
 function rankCosts(rows: { key: string; name: string; currency: string | null; actualCost: number | null }[]) {
@@ -22,8 +77,9 @@ function rankCosts(rows: { key: string; name: string; currency: string | null; a
     groups.set(currency, group);
     group.set(key, { key, name, amount: (group.get(key)?.amount ?? 0) + actualCost });
   }
-  return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([currency, group]) => ({ currency,
-    rows: [...group.values()].sort(rankByAmount).slice(0, 3),
+  return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([currency, group]) => ({
+    currency,
+    rows: [...group.values()].sort(rankByAmount).slice(0, TOP_RANK_LIMIT),
   }));
 }
 
@@ -34,17 +90,28 @@ export function summarizeUsage(
   accounts: OverviewAccount[],
   geminiDays: OverviewGeminiDay[] = [],
   codexDays: AnalyticsDay[] = [],
+  glmAccounts: OverviewGlmAccount[] = [],
 ) {
   const byDate = new Map<string, AnalyticsDay[]>();
-  for (const account of accounts) for (const day of account.days) {
-    const rows = byDate.get(day.date) ?? [];
-    rows.push(day);
-    byDate.set(day.date, rows);
+  for (const account of accounts) {
+    for (const day of account.days) {
+      const rows = byDate.get(day.date) ?? [];
+      rows.push(day);
+      byDate.set(day.date, rows);
+    }
   }
   const geminiByDate = new Map<string, OverviewGeminiDay>();
   for (const day of geminiDays) geminiByDate.set(day.date, day);
   const codexByDate = new Map<string, AnalyticsDay>();
   for (const day of codexDays) codexByDate.set(day.date, day);
+  const glmByDate = new Map<string, AnalyticsDay[]>();
+  for (const account of glmAccounts) {
+    for (const day of account.days) {
+      const rows = glmByDate.get(day.date) ?? [];
+      rows.push(day);
+      glmByDate.set(day.date, rows);
+    }
+  }
 
   const periods = (Object.keys(usagePeriods) as UsagePeriod[]).map((period) => {
     const { start, end } = usageRange(period, today, today);
@@ -65,39 +132,136 @@ export function summarizeUsage(
       ? { requests: cdxRequests, tokens: cdxTokens }
       : null;
 
+    const glmDays = dates.flatMap((date) => glmByDate.get(date) ?? []);
+    const glmRequests = glmDays.reduce((sum, d) => sum + (d.requests ?? 0), 0);
+    const glmTokens = glmDays.reduce((sum, d) => sum + (d.tokens ?? 0), 0);
+    const glm = glmDays.length > 0 && (glmRequests > 0 || glmTokens > 0)
+      ? { requests: glmRequests, tokens: glmTokens }
+      : null;
+
     const accountCosts = accounts.flatMap(({ id, name, days: history }) => history
       .filter((day) => day.date >= start && day.date <= end)
       .map(({ currency, actualCost }) => ({ key: String(id), name, currency, actualCost })));
+
+    const sourceEntries: { key: string; name: string; sourceKind: RankedAmount["sourceKind"]; requests: number | null; tokens: number | null }[] = [
+      ...accounts.map(({ id, name, days: history }) => {
+        const periodDays = history.filter((day) => day.date >= start && day.date <= end);
+        return {
+          key: `relay:${id}`,
+          name,
+          sourceKind: "relay" as const,
+          requests: sumReported(periodDays.map((day) => day.requests)).value,
+          tokens: sumReported(periodDays.map((day) => day.tokens)).value,
+        };
+      }),
+      ...(gemini
+        ? [{
+            key: "gemini",
+            name: "Gemini（Antigravity 同步）",
+            sourceKind: "gemini" as const,
+            requests: gemini.requests,
+            tokens: gemini.tokens,
+          }]
+        : []),
+      ...(codex
+        ? [{
+            key: "codex",
+            name: "Codex（本机同步）",
+            sourceKind: "codex" as const,
+            requests: codex.requests,
+            tokens: codex.tokens,
+          }]
+        : []),
+      ...glmAccounts.map(({ id, name, days: history }) => {
+        const periodDays = history.filter((day) => day.date >= start && day.date <= end);
+        return {
+          key: `glm:${id}`,
+          name: `${name}（GLM 套餐）`,
+          sourceKind: "glm" as const,
+          requests: sumReported(periodDays.map((day) => day.requests)).value,
+          tokens: sumReported(periodDays.map((day) => day.tokens)).value,
+        };
+      }),
+    ];
+
     const checkedDays = days.filter((day) => day.modelsCurrent);
     const modelRows = [
       ...checkedDays.flatMap((day) => day.models),
       ...gemDays.flatMap((day) => day.models),
       ...cdxDays.flatMap((day) => day.models),
+      ...glmDays.flatMap((day) => day.models),
     ];
     const modelCosts = checkedDays.flatMap((day) => day.models.filter(({ currency }) => currency === day.currency)
       .map(({ model, currency, actualCost }) => ({ key: model, name: model, currency, actualCost })));
+
     const chartDates = period === "day" ? usageDates(shiftUsageDate(today, -6), today) : dates;
-    const trend = chartDates.map((date) => ({ date, costs: groupCosts(byDate.get(date) ?? []) }));
+    const trend = chartDates.map((date) => {
+      const relayDayRows = byDate.get(date) ?? [];
+      const gemDay = geminiByDate.get(date);
+      const cdxDay = codexByDate.get(date);
+      const glmDayRows = glmByDate.get(date) ?? [];
+      const allDayRows = [
+        ...relayDayRows,
+        ...(gemDay ? [gemDay] : []),
+        ...(cdxDay ? [cdxDay] : []),
+        ...glmDayRows,
+      ];
+      return {
+        date,
+        costs: groupCosts(relayDayRows),
+        requests: sumReported(allDayRows.map((d) => d.requests)).value,
+        tokens: sumReported(allDayRows.map((d) => d.tokens)).value,
+      };
+    });
+
     const coverage = summarizeCoverage(accounts, start, end);
     const apiRequests = sumReported(days.map((day) => day.requests)).value;
     const apiTokens = sumReported(days.map((day) => day.tokens)).value;
-    const requests = apiRequests === null && !gemini && !codex
+    const requests = apiRequests === null && !gemini && !codex && !glm
       ? null
-      : (apiRequests ?? 0) + (gemini?.requests ?? 0) + (codex?.requests ?? 0);
-    const tokens = apiTokens === null && !gemini && !codex
+      : (apiRequests ?? 0) + (gemini?.requests ?? 0) + (codex?.requests ?? 0) + (glm?.requests ?? 0);
+    const tokens = apiTokens === null && !gemini && !codex && !glm
       ? null
-      : (apiTokens ?? 0) + (gemini?.tokens ?? 0) + (codex?.tokens ?? 0);
+      : (apiTokens ?? 0) + (gemini?.tokens ?? 0) + (codex?.tokens ?? 0) + (glm?.tokens ?? 0);
+
+    const activeSources: string[] = [];
+    if ((apiRequests ?? 0) > 0 || (apiTokens ?? 0) > 0 || groupCosts(days).length > 0) activeSources.push("Sub2API");
+    if (gemini) activeSources.push("Gemini");
+    if (codex) activeSources.push("Codex");
+    if (glm) activeSources.push("GLM");
+
     return {
-      period, start, end, costs: groupCosts(days), requests, tokens, gemini, codex,
-      trend, accounts: rankCosts(accountCosts), models: rankCosts(modelCosts),
-      modelUsage: { requests: rankModelUsage(modelRows, "requests"), tokens: rankModelUsage(modelRows, "tokens") }, coverage,
+      period,
+      start,
+      end,
+      costs: groupCosts(days),
+      requests,
+      tokens,
+      gemini,
+      codex,
+      glm,
+      activeSources,
+      trend,
+      accounts: rankCosts(accountCosts),
+      accountUsage: {
+        requests: rankAccountUsage(sourceEntries, "requests"),
+        tokens: rankAccountUsage(sourceEntries, "tokens"),
+      },
+      models: rankCosts(modelCosts),
+      modelUsage: {
+        requests: rankModelUsage(modelRows, "requests"),
+        tokens: rankModelUsage(modelRows, "tokens"),
+      },
+      coverage,
     };
   });
+
   const previousMonth = previousCalendarMonth(today);
   return {
     accountCount: accounts.length,
     hasGemini: geminiDays.length > 0,
     hasCodex: codexDays.length > 0,
+    hasGlm: glmAccounts.some((a) => a.days.length > 0),
     periods,
     previousMonth: { ...previousMonth, coverage: summarizeCoverage(accounts, previousMonth.start, previousMonth.end) },
   };

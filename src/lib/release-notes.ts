@@ -8,6 +8,17 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 9,
+    version: "0.1.8",
+    publishedAt: "2026-12-06T11:25:00+08:00",
+    title: "首页总览与排行口径统一、GLM 额度置顶展示",
+    changes: [
+      { title: "首页总览、趋势与排行口径全面统一", description: "个人总览、每日趋势、账户排行与模型排行统一默认按全来源 Tokens 汇总（涵盖中转站、Gemini、Codex 与 GLM），排行扩展至前 5 名并支持一键切换 Tokens / 请求数 / API 实扣。" },
+      { title: "额度与余额清晰分组，GLM 额度一眼可见", description: "右侧卡片分为「套餐额度」与「中转站余额」两组：GLM Coding Plan、Gemini 与 Codex 统一进度条样式并置顶展示，同站点共享同一钱包余额的多个 Sub2API Key 自动合并去重。" },
+      { title: "支持同步智谱 GLM 日用量", description: "同步 GLM Coding Plan 额度时自动尝试拉取日请求数与 Tokens，入库后并入个人总览、趋势图、用量明细与团队榜。" },
+    ],
+  },
+  {
     id: 8,
     version: "0.1.7",
     publishedAt: "2026-12-06T11:00:00+08:00",

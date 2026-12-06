@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchJsonExternal } from "@/lib/adapters/http";
-import { GlmCodingAdapter, parseGlmCodingQuota } from "@/lib/adapters/glmcoding";
+import { GlmCodingAdapter, parseGlmCodingModelUsage, parseGlmCodingQuota } from "@/lib/adapters/glmcoding";
 
 vi.mock("@/lib/adapters/http", { spy: true });
 const fetchMock = vi.mocked(fetchJsonExternal);
@@ -44,5 +44,31 @@ describe("BigModel Coding Plan quota", () => {
     const { capabilities } = await new GlmCodingAdapter().probe({ baseUrl: null }, "fixture-key");
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith("https://open.bigmodel.cn/api/monitor/usage/quota/limit", { headers: { Authorization: "fixture-key" }, cache: "no-store" });
     expect(capabilities).toMatchObject({ fiveHour: true, weekly: true, mcp: true, todayUsage: false });
+  });
+
+  it("aggregates hourly GLM model-usage series into daily rows and degrades safely on invalid payloads", () => {
+    const parsed = parseGlmCodingModelUsage({
+      code: 200,
+      success: true,
+      data: {
+        x_time: ["2026-12-05 10:00", "2026-12-05 11:00", "2026-12-06 09:00", "2026-12-04 00:00"],
+        modelCallCount: [5, 7, 3, 0],
+        tokensUsage: [100_000, 250_000, 50_000, 0],
+      },
+    }, "2026-12-04", "2026-12-06");
+    expect(parsed).toEqual([
+      { date: "2026-12-05", requests: 12, tokens: 350_000 },
+      { date: "2026-12-06", requests: 3, tokens: 50_000 },
+    ]);
+
+    expect(parseGlmCodingModelUsage({
+      code: 200,
+      success: true,
+      data: { totalUsage: { totalModelCallCount: 9, totalTokensUsage: 88_000 } },
+    }, "2026-12-06", "2026-12-06")).toEqual([
+      { date: "2026-12-06", requests: 9, tokens: 88_000 },
+    ]);
+
+    expect(parseGlmCodingModelUsage({ code: 500, success: false }, "2026-12-05", "2026-12-06")).toBeNull();
   });
 });

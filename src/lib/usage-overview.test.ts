@@ -76,3 +76,69 @@ it("counts missing days after an earliest backfill outside the loaded interval",
   expect(result).toMatchObject({ tracked: 2, gaps: [{ issues: { missingDay: ["2026-05-01", "2026-05-02"] } }] });
   expect(result.gaps[0].issues.beforeTracking).toBeUndefined();
 });
+
+it("unifies Sub2API, Gemini, Codex and GLM into top-5 account/model rankings and daily trends", () => {
+  const mkDay = (date: string, model: string, requests: number, tokens: number, currency: string | null = null, actualCost: number | null = null): AnalyticsDay => ({
+    date,
+    requests,
+    tokens,
+    actualCost,
+    currency,
+    sampledAt: "",
+    modelsCurrent: true,
+    modelsCheckedOn: date,
+    models: [{
+      model,
+      requests,
+      tokens,
+      actualCost,
+      currency,
+      inputTokens: null,
+      outputTokens: null,
+      cacheCreationTokens: null,
+      cacheReadTokens: null,
+    }],
+  });
+
+  const report = summarizeUsage(
+    "2026-12-06",
+    [{ id: 1, name: "gpt-stable", createdDate: "2026-11-01", days: [mkDay("2026-12-05", "gpt-6.2-sol", 376, 86_000_000, "USD", 536_355_792)] }],
+    [
+      { ...mkDay("2026-12-05", "Gemini 4 Neon", 1_000, 350_000_000), equivalentCostUsd: 120 },
+      { ...mkDay("2026-12-06", "Gemini 4 Hydrogen", 200, 60_000_000), equivalentCostUsd: 10 },
+    ],
+    [mkDay("2026-12-06", "gpt-5.4", 50, 20_000_000)],
+    [{ id: 3, name: "glm", days: [mkDay("2026-12-05", "GLM Coding Plan", 80, 15_000_000)] }],
+  );
+
+  const month = report.periods.find((p) => p.period === "month")!;
+  expect(report.hasGemini).toBe(true);
+  expect(report.hasCodex).toBe(true);
+  expect(report.hasGlm).toBe(true);
+  expect(month.tokens).toBe(531_000_000);
+  expect(month.requests).toBe(1_706);
+  expect(month.activeSources).toEqual(["Sub2API", "Gemini", "Codex", "GLM"]);
+  expect(month.accountUsage.tokens.map(({ name, amount }) => [name, amount])).toEqual([
+    ["Gemini（Antigravity 同步）", 410_000_000],
+    ["gpt-stable", 86_000_000],
+    ["Codex（本机同步）", 20_000_000],
+    ["glm（GLM 套餐）", 15_000_000],
+  ]);
+  expect(month.modelUsage.tokens.map(({ name, amount, requests }) => [name, amount, requests])).toEqual([
+    ["Gemini 4 Neon", 350_000_000, 1_000],
+    ["gpt-6.2-sol", 86_000_000, 376],
+    ["Gemini 4 Hydrogen", 60_000_000, 200],
+    ["gpt-5.4", 20_000_000, 50],
+    ["GLM Coding Plan", 15_000_000, 80],
+  ]);
+  expect(month.trend.find((d) => d.date === "2026-12-05")).toMatchObject({
+    tokens: 451_000_000,
+    requests: 1_456,
+    costs: [["USD", 536_355_792]],
+  });
+  expect(month.trend.find((d) => d.date === "2026-12-06")).toMatchObject({
+    tokens: 80_000_000,
+    requests: 250,
+    costs: [],
+  });
+});

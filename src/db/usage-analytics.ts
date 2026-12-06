@@ -89,12 +89,122 @@ export function saveUsageModels(accountId: number, date: string, day: UsageDay |
 
 export function listAnalyticsAccounts(): AnalyticsAccount[] {
   return getDb().prepare(`
-    SELECT a.id, a.name, a.archived_at, a.adapter, (SELECT MIN(usage_date) FROM usage_daily_sub2api WHERE account_id = a.id) AS first_date
-    FROM accounts a WHERE (a.adapter = 'sub2api' AND a.archived_at IS NULL)
-      OR EXISTS (SELECT 1 FROM usage_daily_sub2api WHERE account_id = a.id)
-    ORDER BY a.archived_at IS NOT NULL OR a.adapter != 'sub2api', a.id
-  `).all().map((row) => ({ id: Number(row.id), name: String(row.name), archived: row.archived_at !== null,
-    canRefresh: row.archived_at === null && row.adapter === "sub2api", firstDate: row.first_date as string | null }));
+    SELECT a.id, a.name, a.archived_at, a.adapter,
+      CASE
+        WHEN a.adapter = 'glmcoding' THEN (SELECT MIN(usage_date) FROM usage_daily_glm WHERE account_id = a.id)
+        ELSE (SELECT MIN(usage_date) FROM usage_daily_sub2api WHERE account_id = a.id)
+      END AS first_date
+    FROM accounts a
+    WHERE (a.adapter = 'sub2api' AND a.archived_at IS NULL)
+       OR EXISTS (SELECT 1 FROM usage_daily_sub2api WHERE account_id = a.id)
+       OR EXISTS (SELECT 1 FROM usage_daily_glm WHERE account_id = a.id)
+    ORDER BY a.archived_at IS NOT NULL OR a.adapter NOT IN ('sub2api', 'glmcoding'), a.id
+  `).all().map((row) => ({
+    id: Number(row.id),
+    name: String(row.name),
+    archived: row.archived_at !== null,
+    canRefresh: row.archived_at === null && (row.adapter === "sub2api" || row.adapter === "glmcoding"),
+    firstDate: row.first_date as string | null,
+  }));
+}
+
+export function hasGlmUsageHistory(accountId: number): boolean {
+  return Boolean(getDb().prepare("SELECT 1 FROM usage_daily_glm WHERE account_id = ? LIMIT 1").get(accountId));
+}
+
+export function saveGlmUsageDays(accountId: number, days: { date: string; requests: number | null; tokens: number | null }[], sampledAt: string): void {
+  if (!days.length) return;
+  transaction(() => {
+    const upsert = getDb().prepare(`
+      INSERT INTO usage_daily_glm(account_id, usage_date, requests, total_tokens, sampled_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(account_id, usage_date) DO UPDATE SET
+        requests = CASE
+          WHEN excluded.requests IS NULL THEN usage_daily_glm.requests
+          WHEN usage_daily_glm.requests IS NULL THEN excluded.requests
+          ELSE MAX(usage_daily_glm.requests, excluded.requests)
+        END,
+        total_tokens = CASE
+          WHEN excluded.total_tokens IS NULL THEN usage_daily_glm.total_tokens
+          WHEN usage_daily_glm.total_tokens IS NULL THEN excluded.total_tokens
+          ELSE MAX(usage_daily_glm.total_tokens, excluded.total_tokens)
+        END,
+        sampled_at = excluded.sampled_at
+    `);
+    for (const day of days) upsert.run(accountId, day.date, day.requests, day.tokens, sampledAt);
+  });
+}
+
+export function readGlmAnalyticsDays(accountId: number, start: string, end: string): AnalyticsDay[] {
+  const rows = getDb().prepare(`
+    SELECT usage_date, requests, total_tokens, sampled_at
+    FROM usage_daily_glm
+    WHERE account_id = ? AND usage_date BETWEEN ? AND ?
+    ORDER BY usage_date
+  `).all(accountId, start, end);
+  return rows.map((row) => {
+    const date = String(row.usage_date);
+    const requests = row.requests == null ? null : Number(row.requests);
+    const tokens = row.total_tokens == null ? null : Number(row.total_tokens);
+    const sampledAt = String(row.sampled_at);
+    const hasActivity = (requests ?? 0) > 0 || (tokens ?? 0) > 0;
+    return {
+      date,
+      requests,
+      tokens,
+      actualCost: null,
+      currency: null,
+      sampledAt,
+      modelsCurrent: true,
+      modelsCheckedOn: date,
+      models: hasActivity
+        ? [{
+            model: "GLM Coding Plan",
+            requests,
+            tokens,
+            actualCost: null,
+            currency: null,
+            inputTokens: null,
+            outputTokens: null,
+            cacheCreationTokens: null,
+            cacheReadTokens: null,
+          }]
+        : [],
+    };
+  });
+}
+
+export function listOverviewGlmAccounts(start: string, end: string): { id: number; name: string; days: AnalyticsDay[] }[] {
+  const accounts = getDb().prepare(`
+    SELECT a.id, a.name
+    FROM accounts a
+    WHERE EXISTS (SELECT 1 FROM usage_daily_glm g WHERE g.account_id = a.id AND g.usage_date BETWEEN ? AND ?)
+    ORDER BY a.archived_at IS NOT NULL, a.id
+  `).all(start, end);
+  return accounts.map((row) => {
+    const id = Number(row.id);
+    return { id, name: String(row.name), days: readGlmAnalyticsDays(id, start, end) };
+  });
+}
+
+export function readGlmTeamUsageDays(start: string, end: string) {
+  return getDb().prepare(`
+    SELECT account_id, usage_date, requests, total_tokens
+    FROM usage_daily_glm
+    WHERE usage_date BETWEEN ? AND ?
+  `).all(start, end);
+}
+
+export function isGlmAnalyticsAccount(accountId: number): boolean {
+  const row = getDb().prepare(`
+    SELECT adapter FROM accounts WHERE id = ?
+  `).get(accountId);
+  if (!row) return false;
+  if (String(row.adapter) === "glmcoding") return true;
+  return Boolean(
+    getDb().prepare("SELECT 1 FROM usage_daily_glm WHERE account_id = ? LIMIT 1").get(accountId)
+      && !getDb().prepare("SELECT 1 FROM usage_daily_sub2api WHERE account_id = ? LIMIT 1").get(accountId),
+  );
 }
 
 export function listOverviewUsageAccounts(start: string, end: string): { id: number; name: string; adapter: string; createdAt: string; archivedAt: string | null; firstDate: string | null }[] {

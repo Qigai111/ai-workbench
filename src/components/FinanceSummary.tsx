@@ -168,7 +168,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
     <div className="finance-card">
       <div className="finance-card-head">
         <div className="finance-toolbar">
-          {hasForeign ? (
+          {!home && hasForeign ? (
             <div className="ledger-controls" role="group" aria-label="汇总币种视角">
               <button type="button" aria-pressed={isUnifiedCny} onClick={() => setView(CNY_TOTAL_VIEW)}>
                 折合人民币（¥）
@@ -180,9 +180,9 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
               ))}
             </div>
           ) : (
-            <h3>人民币（CNY ¥）</h3>
+            <h3>{home && hasForeign ? `折合人民币（参考汇率 1 USD ≈ ¥${usdRate}）` : "人民币（CNY ¥）"}</h3>
           )}
-          {hasForeign && isUnifiedCny && (
+          {!home && hasForeign && isUnifiedCny && (
             editingRate ? (
               <label className="finance-fx-edit">
                 <span>1 USD =</span>
@@ -231,10 +231,12 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
               <dt>{isPartial ? "已记录花费" : "本月花费"}</dt>
               <dd>{displayCost === null ? formatMoneyDisplay(0, displayCurrency) : formatMoneyDisplay(displayCost, displayCurrency)}</dd>
             </div>
-            <div>
-              <dt>已登记实付</dt>
-              <dd>{displayCash === null ? "未记账" : formatMoneyDisplay(displayCash, displayCurrency)}</dd>
-            </div>
+            {!home && (
+              <div>
+                <dt>已登记实付</dt>
+                <dd>{displayCash === null ? "未记账" : formatMoneyDisplay(displayCash, displayCurrency)}</dd>
+              </div>
+            )}
             <div>
               <dt>本月预算</dt>
               <dd>
@@ -296,8 +298,8 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
       )}
     </div>
 
-    {isPartial && <p className="finance-note">部分费用存在缺口（已按当前记录估算进度），可在下方「使用成本明细」查看缺失日期。</p>}
-    {bill.rows.some((row) => row.untracked) && <p className="finance-note">汇总不含未同步实际扣款的账户，详情见「使用成本明细」。</p>}
+    {!home && isPartial && <p className="finance-note">部分费用存在缺口（已按当前记录估算进度），可在下方「使用成本明细」查看缺失日期。</p>}
+    {!home && bill.rows.some((row) => row.untracked) && <p className="finance-note">汇总不含未同步实际扣款的账户，详情见「使用成本明细」。</p>}
     {children}
   </section>;
 }

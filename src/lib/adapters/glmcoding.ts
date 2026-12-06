@@ -2,10 +2,26 @@ import { z } from "zod";
 import { fetchJsonExternal } from "@/lib/adapters/http";
 import { emptyCapabilities, type Adapter, type AdapterResult } from "@/lib/adapters/types";
 import type { Account, GlmCodingSnapshot, GlmQuotaWindow } from "@/lib/types";
+import { isCalendarDate } from "@/lib/validation";
 
 const QUOTA_PATH = "/api/monitor/usage/quota/limit";
+const MODEL_USAGE_PATH = "/api/monitor/usage/model-usage";
 const DEFAULT_URL = `https://open.bigmodel.cn${QUOTA_PATH}`;
+const DEFAULT_MODEL_USAGE_URL = `https://open.bigmodel.cn${MODEL_USAGE_PATH}`;
 const wrapper = z.object({ code: z.literal(200), success: z.literal(true), data: z.object({ level: z.unknown().optional(), limits: z.array(z.unknown()) }) });
+const modelUsageWrapper = z.object({
+  code: z.literal(200),
+  success: z.literal(true),
+  data: z.object({
+    x_time: z.array(z.unknown()).optional(),
+    modelCallCount: z.array(z.unknown()).optional(),
+    tokensUsage: z.array(z.unknown()).optional(),
+    totalUsage: z.object({
+      totalModelCallCount: z.unknown().optional(),
+      totalTokensUsage: z.unknown().optional(),
+    }).optional(),
+  }),
+});
 const limitRow = z.object({
   type: z.string(),
   unit: z.number(),
@@ -18,6 +34,81 @@ const limitRow = z.object({
 });
 const count = z.number().int().nonnegative();
 const percent = z.number().min(0).max(100);
+
+export interface GlmDailyUsageRow {
+  date: string;
+  requests: number | null;
+  tokens: number | null;
+}
+
+function nonNegativeInt(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    const rounded = Math.round(value);
+    return Number.isSafeInteger(rounded) ? rounded : null;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  }
+  return null;
+}
+
+function resolveCalendarDate(raw: unknown, startDate: string, endDate: string): string | null {
+  if (typeof raw !== "string") return null;
+  const text = raw.trim();
+  const full = text.slice(0, 10);
+  if (isCalendarDate(full)) return full;
+  const mmdd = text.match(/^(\d{2})-(\d{2})(?:\b|\s|$)/);
+  if (!mmdd) return null;
+  const candidateEnd = `${endDate.slice(0, 4)}-${mmdd[1]}-${mmdd[2]}`;
+  if (isCalendarDate(candidateEnd) && candidateEnd >= startDate && candidateEnd <= endDate) return candidateEnd;
+  const candidateStart = `${startDate.slice(0, 4)}-${mmdd[1]}-${mmdd[2]}`;
+  if (isCalendarDate(candidateStart) && candidateStart >= startDate && candidateStart <= endDate) return candidateStart;
+  return null;
+}
+
+export function parseGlmCodingModelUsage(payload: unknown, startDate: string, endDate: string): GlmDailyUsageRow[] | null {
+  const parsed = modelUsageWrapper.safeParse(payload);
+  if (!parsed.success) return null;
+  const { x_time: xTime, modelCallCount, tokensUsage, totalUsage } = parsed.data.data;
+  const byDate = new Map<string, { requests: number | null; tokens: number | null }>();
+  if (Array.isArray(xTime) && xTime.length > 0) {
+    for (let i = 0; i < xTime.length; i++) {
+      const date = resolveCalendarDate(xTime[i], startDate, endDate);
+      if (!date || date < startDate || date > endDate) continue;
+      const reqs = Array.isArray(modelCallCount) ? nonNegativeInt(modelCallCount[i]) : null;
+      const toks = Array.isArray(tokensUsage) ? nonNegativeInt(tokensUsage[i]) : null;
+      if (reqs === null && toks === null) continue;
+      const row = byDate.get(date) ?? { requests: null, tokens: null };
+      if (reqs !== null) row.requests = (row.requests ?? 0) + reqs;
+      if (toks !== null) row.tokens = (row.tokens ?? 0) + toks;
+      byDate.set(date, row);
+    }
+  }
+  if (byDate.size === 0 && startDate === endDate && totalUsage) {
+    const reqs = nonNegativeInt(totalUsage.totalModelCallCount);
+    const toks = nonNegativeInt(totalUsage.totalTokensUsage);
+    if (reqs !== null || toks !== null) byDate.set(startDate, { requests: reqs, tokens: toks });
+  }
+  return [...byDate.entries()]
+    .filter(([, row]) => (row.requests ?? 0) > 0 || (row.tokens ?? 0) > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, row]) => ({ date, requests: row.requests, tokens: row.tokens }));
+}
+
+export async function fetchGlmCodingModelUsage(secret: string, startDate: string, endDate: string): Promise<GlmDailyUsageRow[] | null> {
+  if (!/^[\x21-\x7e]+$/.test(secret)) return null;
+  const query = new URLSearchParams({
+    startTime: `${startDate} 00:00:00`,
+    endTime: `${endDate} 23:59:59`,
+  });
+  const response = await fetchJsonExternal(`${DEFAULT_MODEL_USAGE_URL}?${query}`, {
+    headers: { Authorization: secret },
+    cache: "no-store",
+  });
+  if (!response || response.status < 200 || response.status >= 300) return null;
+  return parseGlmCodingModelUsage(response.data, startDate, endDate);
+}
 
 function resetTime(value: unknown): string | null {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return null;

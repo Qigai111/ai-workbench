@@ -1,6 +1,6 @@
 import { getDb } from "@/db/client";
 import { readSubscriptionCosts } from "@/db/finance";
-import { readRelayBillingDays } from "@/db/usage-analytics";
+import { readGlmTeamUsageDays, readRelayBillingDays } from "@/db/usage-analytics";
 import { relayBillingCurrency, type CostRow } from "@/lib/finance";
 import type { TeamUsageSummary } from "@/lib/team-spend";
 import { usageDates } from "@/lib/usage-analytics";
@@ -76,6 +76,17 @@ export function readTeamUsage(start: string, end: string): TeamUsageSummary & { 
       group.days.add(date);
     }
     apiByCurrency.set(currency, group);
+  }
+  for (const row of readGlmTeamUsageDays(start, end)) {
+    const date = String(row.usage_date);
+    if (row.requests !== null) {
+      requests = (requests ?? 0) + Number(row.requests);
+      requestDates.add(date);
+    }
+    if (row.total_tokens !== null) {
+      tokens = (tokens ?? 0) + Number(row.total_tokens);
+      tokenDates.add(date);
+    }
   }
   let missingApiDay = false;
   for (const account of accounts) {
