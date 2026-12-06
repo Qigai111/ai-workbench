@@ -20,6 +20,7 @@ export interface AntigravityCursorPreferences {
   hideNativeCursor: boolean;
   enableParticles: boolean;
   enableVortex: boolean;
+  enableCardLevitation: boolean;
 }
 
 export const ANTIGRAVITY_MODES: readonly AntigravityCursorMode[] = [
@@ -63,6 +64,7 @@ export const DEFAULT_CURSOR_PREFS: AntigravityCursorPreferences = {
   hideNativeCursor: true,
   enableParticles: true,
   enableVortex: true,
+  enableCardLevitation: true,
 };
 
 export function nextMode(current: AntigravityCursorMode): AntigravityCursorMode {
@@ -116,6 +118,10 @@ export function sanitizeCursorPreferences(raw: unknown): AntigravityCursorPrefer
     enableParticles:
       typeof obj.enableParticles === "boolean" ? obj.enableParticles : DEFAULT_CURSOR_PREFS.enableParticles,
     enableVortex: typeof obj.enableVortex === "boolean" ? obj.enableVortex : DEFAULT_CURSOR_PREFS.enableVortex,
+    enableCardLevitation:
+      typeof obj.enableCardLevitation === "boolean"
+        ? obj.enableCardLevitation
+        : DEFAULT_CURSOR_PREFS.enableCardLevitation,
   };
 }
 
