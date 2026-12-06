@@ -4,6 +4,7 @@ import { listAccounts, listSubscriptions } from "@/db/repositories";
 import { readMonthBill } from "@/db/finance";
 import { readCodexConnectors } from "@/db/identity";
 import { listNewsItems } from "@/db/news";
+import { readUserCodexAnalyticsDays } from "@/db/codex-usage";
 import { readHomeSharedQuotas, readUserGeminiAnalyticsDays } from "@/db/shared-quota";
 import { codexConnectorEnabled } from "@/lib/codex-connector";
 import { workspaceId } from "@/lib/workspace";
@@ -20,6 +21,7 @@ export const GET = withWorkspace(() => {
   const start = previousCalendarMonth(analyticsToday).start;
   const usageAccounts = listOverviewUsageAccounts(start, analyticsToday);
   const geminiDays = readUserGeminiAnalyticsDays(workspaceId(), start, analyticsToday);
+  const codexDays = readUserCodexAnalyticsDays(workspaceId(), start, analyticsToday);
   const usage = summarizeUsage(analyticsToday, usageAccounts.map(({ id, name, adapter, createdAt, archivedAt, firstDate }) => ({
     id,
     name,
@@ -28,7 +30,7 @@ export const GET = withWorkspace(() => {
     active: adapter === "sub2api",
     firstDate,
     days: readAnalyticsDays(id, start, analyticsToday),
-  })), geminiDays);
+  })), geminiDays, codexDays);
   const newsItems = listNewsItems({ limit: 4 });
   const topDigest = newsItems.find((item) => item.digest && item.digest.entries.length > 0);
   const latestNews = topDigest?.digest

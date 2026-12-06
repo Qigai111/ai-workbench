@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 8,
+    version: "0.1.7",
+    publishedAt: "2026-12-06T11:00:00+08:00",
+    title: "统一团队 AI 用量榜、修正每日冠军口径并升级 Codex 自动同步",
+    changes: [
+      { title: "每日冠军与团队用量榜口径统一", description: "每日 23:50 按所有渠道合计总 Tokens（中转、Gemini、Codex）评选昨日冠军，同分按请求数决出；团队用量榜简化为统一总榜，不再拆分子渠道。" },
+      { title: "Codex 支持 Windows 定时同步与本地用量上报", description: "Windows 配置程序新增每 15 分钟后台计划任务，自动刷新 5 小时与 7 天额度，并汇总最近 8 天本地会话的请求数与 Tokens，并入个人用量明细、团队总榜与每日冠军。已配对电脑可在「Codex 本机同步」页一键升级，免重配密钥。" },
+    ],
+  },
+  {
     id: 7,
     version: "0.1.6",
     publishedAt: "2026-12-06T10:22:00+08:00",

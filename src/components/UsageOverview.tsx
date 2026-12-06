@@ -106,7 +106,7 @@ function formatGeminiCny(usd: number) {
 function ModelRanking({ report, hasSub2Api }: { report: PeriodOverview; hasSub2Api: boolean }) {
   const [metric, setMetric] = useState<UsageMetric>(hasSub2Api ? "actualCost" : "tokens");
   const [currencyChoice, setCurrencyChoice] = useState("");
-  const { coverage, models, modelUsage, gemini } = report;
+  const { coverage, models, modelUsage, gemini, codex } = report;
   const activeMetric = !hasSub2Api && metric === "actualCost" ? "tokens" : metric;
   const availableKeys = hasSub2Api ? modelMetricKeys : (["tokens", "requests"] as UsageMetric[]);
   const currencies = models.map(({ currency }) => currency);
@@ -129,13 +129,15 @@ function ModelRanking({ report, hasSub2Api }: { report: PeriodOverview; hasSub2A
       <>
         <p className={styles.caption}>
           Sub2API 日记录 {coverage.reported}/{coverage.tracked} · 模型明细已核对 {coverage.verified}/{coverage.reported}
-          {gemini && activeMetric !== "actualCost" ? " · 已合并 Gemini 同步模型" : ""}
+          {activeMetric !== "actualCost" && (gemini || codex)
+            ? ` · 已合并 ${[gemini ? "Gemini" : null, codex ? "Codex" : null].filter(Boolean).join(" / ")} 同步模型`
+            : ""}
         </p>
         {reconciled < coverage.tracked && <p className={styles.caption}>排行仅汇总已核对明细中的已报告值，可能只覆盖部分用量或费用。</p>}
         <CoverageDetails coverage={coverage} />
       </>
     ) : (
-      <p className={styles.caption}>数据来自你的 Antigravity / Gemini 本机同步记录（含共享与独享池，多设备自动累加）。</p>
+      <p className={styles.caption}>数据来自你的本机同步记录（含 Gemini 与 Codex，多设备自动累加）。</p>
     )}
   </section>;
 }
@@ -168,16 +170,19 @@ export function UsageOverview({ usage, billing, resources }: { usage: UsageSumma
   const [period, setPeriod] = useState<UsagePeriod>("month");
   const report = usage.periods.find((item) => item.period === period)!;
   const hasSub2Api = usage.accountCount > 0;
-  const hasAnyUsage = hasSub2Api || usage.hasGemini;
+  const hasAnyUsage = hasSub2Api || usage.hasGemini || usage.hasCodex;
   const geminiCaption = report.gemini
     ? `含 Gemini 同步 ${formatUsageCount(report.gemini.tokens)} Tokens（等效 ${formatGeminiCny(report.gemini.costUsd)}，套餐内不重复计实扣）`
+    : null;
+  const codexCaption = report.codex
+    ? `含 Codex 同步 ${formatUsageCount(report.codex.tokens)} Tokens`
     : null;
   return <div className={styles.dashboard}>
     <div className={styles.primary}>
       {hasAnyUsage ? <div className={styles.activity}>
       <section className={styles.hero} aria-label="用量与实扣">
         <div className={styles.sectionHead}>
-          <h2>{hasSub2Api ? `${usagePeriods[period]}实扣与用量` : `${usagePeriods[period]}个人用量（Gemini）`}</h2>
+          <h2>{hasSub2Api ? `${usagePeriods[period]}实扣与用量` : `${usagePeriods[period]}个人用量`}</h2>
           <div className={styles.periods} role="group" aria-label="总览周期">{usage.periods.map((item) =>
             <button type="button" key={item.period} aria-pressed={period === item.period} onClick={() => setPeriod(item.period)}>{usagePeriods[item.period]}</button>)}
           </div>
@@ -201,10 +206,11 @@ export function UsageOverview({ usage, billing, resources }: { usage: UsageSumma
           {shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间
           {hasSub2Api ? ` · ${usage.accountCount} 个 Sub2API 账户` : ""}
           {geminiCaption ? ` · ${geminiCaption}` : ""}
+          {codexCaption ? ` · ${codexCaption}` : ""}
           {hasSub2Api && report.coverage.priced < report.coverage.tracked && " · 仅计已报告实扣"}
         </p>
       </section>
-      {hasSub2Api && <Trend key={period} report={report} />}</div> : <section className={styles.panel}><h2>个人用量与实扣</h2><p className={styles.caption}>接入 Sub2API 账户或同步 Gemini 额度后，可在此查看个人 Tokens、请求数与模型排行。</p>
+      {hasSub2Api && <Trend key={period} report={report} />}</div> : <section className={styles.panel}><h2>个人用量与实扣</h2><p className={styles.caption}>接入 Sub2API 账户或同步 Gemini / Codex 后，可在此查看个人 Tokens、请求数与模型排行。</p>
         <Link className="text-link" href="/ai">管理账户与额度 <ArrowUpRight size={14} /></Link></section>}
       {billing}
     </div>

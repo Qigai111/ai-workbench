@@ -1,4 +1,6 @@
 import { listWorkspaceUsers, getTodayChampion, setTodayChampion, getNotificationEmail } from "@/db/identity";
+import { readTeamCodexUsageByUser } from "@/db/codex-usage";
+import { readTeamGeminiUsageByUser } from "@/db/shared-quota";
 import { readTeamUsage } from "@/db/team-usage";
 import { sendChampionNotification } from "@/lib/email";
 import { todayInTimezone, dateInTimezone } from "@/lib/time";
@@ -9,26 +11,37 @@ interface ChampionCandidate {
   userId: number;
   userName: string;
   tokens: number;
+  requests: number;
 }
 
 function getTopTokenUser(date: string): ChampionCandidate | null {
   const users = listWorkspaceUsers();
+  const geminiByUser = readTeamGeminiUsageByUser(date, date);
+  const codexByUser = readTeamCodexUsageByUser(date, date);
   let topUser: ChampionCandidate | null = null;
-  let maxTokens = 0;
 
   for (const { id, teamAlias } of users) {
-    const tokens = inWorkspace(id, () => {
-      if (!hasWorkspaceDb()) return 0;
+    const api = inWorkspace(id, () => {
+      if (!hasWorkspaceDb()) return { tokens: 0, requests: 0 };
       const usage = readTeamUsage(date, date);
-      return usage.tokens ?? 0;
+      return { tokens: usage.tokens ?? 0, requests: usage.requests ?? 0 };
     });
+    const gemini = geminiByUser.get(id)?.summary;
+    const codex = codexByUser.get(id);
+    const tokens = api.tokens + (gemini?.tokens ?? 0) + (codex?.tokens ?? 0);
+    const requests = api.requests + (gemini?.requests ?? 0) + (codex?.requests ?? 0);
+    if (tokens <= 0) continue;
 
-    if (tokens > maxTokens) {
-      maxTokens = tokens;
+    if (
+      !topUser ||
+      tokens > topUser.tokens ||
+      (tokens === topUser.tokens && requests > topUser.requests)
+    ) {
       topUser = {
         userId: id,
         userName: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
         tokens,
+        requests,
       };
     }
   }

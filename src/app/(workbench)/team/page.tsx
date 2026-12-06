@@ -16,7 +16,6 @@ import { formatUsageCount } from "@/lib/usage-format";
 import styles from "./team.module.css";
 
 type Metric = "requests" | "tokens";
-type UsageSource = "all" | "api" | "gemini";
 const CNY_UNIFIED = "__CNY_TOTAL__";
 
 function formatCurrencyAmount(value: number | null | undefined, currency: string) {
@@ -35,25 +34,13 @@ function compare(a: number | null, b: number | null) {
   return b - a;
 }
 
-function memberMetricValue(member: TeamMember, metric: Metric, source: UsageSource): number | null {
-  if (source === "gemini") {
-    if (!member.gemini) return null;
-    return metric === "requests" ? member.gemini.requests : member.gemini.tokens;
-  }
-  if (source === "api") {
-    const apiVal = metric === "requests" ? member.apiRequests : member.apiTokens;
-    return apiVal === undefined ? member[metric] : apiVal;
-  }
-  return member[metric];
-}
-
-function UsageRanking({ users, metric, source }: { users: TeamMember[]; metric: Metric; source: UsageSource }) {
+function UsageRanking({ users, metric }: { users: TeamMember[]; metric: Metric }) {
   const ranked = users
-    .map((member) => ({ member, value: memberMetricValue(member, metric, source) }))
+    .map((member) => ({ member, value: member[metric] }))
     .sort((a, b) => compare(a.value, b.value) || a.member.label.localeCompare(b.member.label));
   
   if (!ranked.some((item) => item.value !== null)) {
-    return <p className="empty">{source === "gemini" ? "本周期暂无 Gemini 同步用量" : source === "api" ? "本周期暂无 API 中转用量" : "本周期暂无已报告用量"}</p>;
+    return <p className="empty">本周期暂无已报告用量</p>;
   }
 
   const podium = ranked.filter((item): item is { member: TeamMember; value: number } => item.value !== null && item.value > 0).slice(0, 3);
@@ -63,31 +50,14 @@ function UsageRanking({ users, metric, source }: { users: TeamMember[]; metric: 
     <PodiumDisplay members={podium} metricLabel={metric === "requests" ? "请求数" : "Tokens"} />
     {remaining.length > 0 && <ol className={styles.ranking} role="list" start={podium.length + 1}>{remaining.map(({ member, value }, index) => {
     const actualRank = index + podium.length + 1;
-    const partial = source !== "gemini" && (metric === "requests" ? member.partialRequests : member.partialTokens);
-    const apiVal = metric === "requests"
-      ? (member.apiRequests !== undefined ? member.apiRequests : member.requests)
-      : (member.apiTokens !== undefined ? member.apiTokens : member.tokens);
-    const gemVal = member.gemini ? (metric === "requests" ? member.gemini.requests : member.gemini.tokens) : null;
-    const gemCny = member.gemini && member.gemini.costUsd > 0 ? formatCnyFromUsd(member.gemini.costUsd) : null;
+    const partial = metric === "requests" ? member.partialRequests : member.partialTokens;
     return <li className={styles.row} key={member.label}>
       <span className={styles.rank} aria-hidden="true">{value !== null ? actualRank : "—"}</span>
       <div className={styles.nameWrap}>
-         <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarData={member.avatarData} size="small" /><span className={styles.name}>{member.label}</span></div>
-        {(apiVal !== null || gemVal !== null) && (
-          <span className={styles.nameMeta}>
-            {source !== "gemini" && apiVal !== null && <span>API 中转 {formatUsageCount(apiVal)}</span>}
-            {source !== "api" && gemVal !== null && (
-              <span className={styles.sourceTag}>
-                Gemini {formatUsageCount(gemVal)}
-                {gemCny ? `（等效 ${gemCny}）` : ""}
-              </span>
-            )}
-          </span>
-        )}
+        <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarData={member.avatarData} size="small" /><span className={styles.name}>{member.label}</span></div>
       </div>
       <span className={styles.rankingValue} title={value?.toLocaleString("zh-CN")}>{value === null ? "未报告" : formatUsageCount(value)}
         {value !== null && partial && <small>含部分未同步</small>}
-        {source === "gemini" && value !== null && gemCny && <small>等效 {gemCny}</small>}
       </span>
     </li>;
     })}</ol>}
@@ -192,10 +162,9 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
   </>;
 }
 
-function TeamRankings({ period, date, setToday, metric, setMetric, source, setSource, currencyChoice, setCurrencyChoice }: {
+function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoice, setCurrencyChoice }: {
   period: UsagePeriod; date: string; setToday: (date: string) => void;
   metric: Metric; setMetric: (value: Metric) => void;
-  source: UsageSource; setSource: (value: UsageSource) => void;
   currencyChoice: string; setCurrencyChoice: (value: string) => void;
 }) {
   const { data, error } = useApi<TeamReport | null>(`/api/team-usage?period=${period}${date ? `&date=${encodeURIComponent(date)}` : ""}`, null);
@@ -217,8 +186,6 @@ function TeamRankings({ period, date, setToday, metric, setMetric, source, setSo
   const label = date ? ({ day: "当日", week: "当周", month: "当月" } as const)[period] : usagePeriods[period];
   const unknownCurrency = data.users.reduce((total, user) => total + user.unpricedApiRows, 0);
   const unknownPlanCurrency = data.users.reduce((total, user) => total + (user.unknownPlanCurrency ?? 0), 0);
-  const teamGeminiTokens = data.users.reduce((total, user) => total + (user.gemini?.tokens ?? 0), 0);
-  const teamGeminiUsd = data.users.reduce((total, user) => total + (user.gemini?.costUsd ?? 0), 0);
 
   return <>
     {error && <div className="notice page-error" role="alert">刷新失败，正在显示上次同步的排行。</div>}
@@ -227,18 +194,12 @@ function TeamRankings({ period, date, setToday, metric, setMetric, source, setSo
     <YesterdayChampion />
     
     <p className={styles.periodLabel}>
-      {data.start}{data.start !== data.end && ` 至 ${data.end}`} · 北京时间 · {data.users.length} 位成员
-      {teamGeminiTokens > 0 && ` · 含 Gemini 同步 ${formatUsageCount(teamGeminiTokens)} Tokens（等效 ${formatCnyFromUsd(teamGeminiUsd)}）`}
+      {data.start}{data.start !== data.end && ` 至 ${data.end}`} · 北京时间 · {data.users.length} 位成员 · 每日 23:50 按总 Tokens 评选昨日冠军
     </p>
     <section className={styles.section} aria-labelledby="usage-ranking-heading">
       <div className={styles.sectionHeader}>
         <h2 id="usage-ranking-heading">{label}用量榜</h2>
         <div className={styles.headerActions}>
-          <div className="filters" role="group" aria-label="用量来源筛选">
-            {([["all", "全部"], ["api", "API 中转"], ["gemini", "Gemini"]] as const).map(([key, name]) => (
-              <button key={key} type="button" className={`filter${source === key ? " active" : ""}`} aria-pressed={source === key} onClick={() => setSource(key)}>{name}</button>
-            ))}
-          </div>
           <div className="filters" role="group" aria-label="用量排行指标">
             {([["tokens", "Tokens"], ["requests", "请求数"]] as const).map(([key, name]) => (
               <button key={key} type="button" className={`filter${metric === key ? " active" : ""}`} aria-pressed={metric === key} onClick={() => setMetric(key)}>{name}</button>
@@ -246,7 +207,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, source, setSo
           </div>
         </div>
       </div>
-      <UsageRanking users={data.users} metric={metric} source={source} />
+      <UsageRanking users={data.users} metric={metric} />
     </section>
     <section className={styles.section} aria-labelledby="spend-ranking-heading">
       <div className={styles.sectionHeader}><h2 id="spend-ranking-heading">{label}花费榜</h2>
@@ -276,7 +237,6 @@ export default function TeamPage() {
   const [date, setDate] = useState("");
   const [today, setToday] = useState("");
   const [metric, setMetric] = useState<Metric>("tokens");
-  const [source, setSource] = useState<UsageSource>("all");
   const [currencyChoice, setCurrencyChoice] = useState("");
   return <>
     <ChampionQuoteDialog />
@@ -286,6 +246,6 @@ export default function TeamPage() {
       <div className={styles.dateControls}><label className={styles.currencySelect}>统计日期<input type="date" className="analytics-input" min="1000-01-01" max={today || undefined} value={date || today} disabled={!today} onChange={(event) => { if (event.target.validity.valid) setDate(event.target.value === today ? "" : event.target.value); }} /></label>
         {date && <button className="button small" type="button" onClick={() => setDate("")}>回到当前</button>}</div>
     </div>
-    <TeamRankings key={`${period}:${date}`} period={period} date={date} setToday={setToday} metric={metric} setMetric={setMetric} source={source} setSource={setSource} currencyChoice={currencyChoice} setCurrencyChoice={setCurrencyChoice} />
+    <TeamRankings key={`${period}:${date}`} period={period} date={date} setToday={setToday} metric={metric} setMetric={setMetric} currencyChoice={currencyChoice} setCurrencyChoice={setCurrencyChoice} />
   </>;
 }

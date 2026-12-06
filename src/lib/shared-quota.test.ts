@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as signIn } from "@/app/api/auth/login/route";
+import { POST as manageCodexConnector } from "@/app/api/codex-connector/route";
+import { POST as postCodexSnapshot } from "@/app/api/codex-connector/snapshots/route";
 import { GET as overview } from "@/app/api/overview/route";
 import { GET as getTeamUsage } from "@/app/api/team-usage/route";
 import { GET as getUsageAnalytics } from "@/app/api/usage-analytics/route";
@@ -10,11 +12,13 @@ import { GET as getSharedQuota, POST as mutateSharedQuota } from "@/app/api/shar
 import { POST as postReport } from "@/app/api/shared-quota/report/route";
 import { GET as downloadReporter } from "@/app/api/shared-quota/download/route";
 import { closeDb } from "@/db/client";
-import { closeIdentity, getIdentityDb, setLogin, updateTeamAlias } from "@/db/identity";
+import { closeIdentity, getIdentityDb, getTodayChampion, setLogin, updateTeamAlias } from "@/db/identity";
 import { pruneSharedQuotaHistory } from "@/db/shared-quota";
 import { createAccount } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
 import { BUCKET_MS, computeCanonicalBucketCostUsd } from "@/lib/shared-quota";
+import { checkAndNotifyDailyChampion } from "@/lib/sync/daily-champion";
+import { CODEX_ANALYTICS_ACCOUNT_ID } from "@/lib/usage-analytics";
 import { inWorkspace } from "@/lib/workspace";
 
 const origin = "http://127.0.0.1:3100";
@@ -701,5 +705,86 @@ describe("shared quota pricing & attribution", () => {
     expect(home.sharedQuotas[0].active5h).not.toBeNull();
     expect(home.sharedQuotas[0].active5h.remainingPercent).toBe(100);
     expect(home.sharedQuotas[0].active5h.resetAt).toBe("2026-12-06T02:20:00.000Z");
+  });
+
+  it("stores Codex local session usage and merges it into overview, analytics, team leaderboard, and daily champion", async () => {
+    vi.stubEnv("AIW_CODEX_CONNECTOR_ENABLED", "true");
+    const now = Date.parse("2026-12-06T03:00:00.000Z");
+    vi.setSystemTime(new Date(now));
+
+    const codexUserId = await setLogin("codex_member", password);
+    updateTeamAlias(codexUserId, "Codex先锋");
+    const cookie = await cookieFor("codex_member");
+
+    const issued = await (await manageCodexConnector(req("/api/codex-connector", {
+      method: "POST",
+      cookie,
+      body: { action: "issue", mode: "local" },
+    }))).json();
+    const token = issued.token as string;
+
+    const snapRes = await postCodexSnapshot(req("/api/codex-connector/snapshots", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: {
+        version: 1,
+        mode: "local",
+        eventId: "11111111-1111-4111-8111-111111111111",
+        sampledAt: "2026-12-06T03:00:00.000Z",
+        deviceId: "win-desktop",
+        quota: {
+          plan: "plus",
+          limits: [{
+            id: "codex",
+            primary: { usedPercent: 18, durationMinutes: 300, resetAt: "2026-12-06T08:00:00.000Z" },
+            secondary: { usedPercent: 47, durationMinutes: 10080, resetAt: "2026-12-10T07:39:00.000Z" },
+          }],
+          credits: { balance: "0", unlimited: false },
+        },
+        usage: [{
+          date: "2026-12-06",
+          model: "gpt-5.3-codex",
+          requests: 25,
+          inputTokens: 1_000_000,
+          cachedInputTokens: 600_000,
+          outputTokens: 50_000,
+          reasoningOutputTokens: 20_000,
+          totalTokens: 1_050_000,
+        }],
+      },
+    }));
+    expect(snapRes.status).toBe(201);
+
+    // Personal overview merges Codex usage without polluting API cost
+    const ov = await (await overview(req("/api/overview", { cookie }))).json();
+    expect(ov.usage.hasCodex).toBe(true);
+    const dayPeriod = ov.usage.periods.find((p: { period: string }) => p.period === "day");
+    expect(dayPeriod.requests).toBe(25);
+    expect(dayPeriod.tokens).toBe(1_050_000);
+    expect(dayPeriod.codex).toEqual({ requests: 25, tokens: 1_050_000 });
+    expect(dayPeriod.modelUsage.tokens[0]).toMatchObject({ name: "gpt-5.3-codex", amount: 1_050_000 });
+
+    // Personal usage analytics exposes virtual Codex account (-2)
+    const analytics = await (await getUsageAnalytics(req("/api/usage-analytics?period=day&date=2026-12-06", { cookie }))).json();
+    expect(analytics.accountId).toBe(CODEX_ANALYTICS_ACCOUNT_ID);
+    expect(analytics.accounts).toEqual([
+      expect.objectContaining({ id: CODEX_ANALYTICS_ACCOUNT_ID, name: "Codex（本机同步）", canRefresh: false, firstDate: "2026-12-06" }),
+    ]);
+    expect(analytics.days[0].models[0]).toMatchObject({
+      model: "gpt-5.3-codex",
+      requests: 25,
+      tokens: 1_050_000,
+      inputTokens: 400_000,
+      cacheReadTokens: 600_000,
+      outputTokens: 50_000,
+    });
+
+    // Team leaderboard and daily champion both include Codex synced usage
+    const team = await (await getTeamUsage(req("/api/team-usage?period=day&date=2026-12-06", { cookie }))).json();
+    expect(team.users[0]).toMatchObject({ label: "Codex先锋", requests: 25, tokens: 1_050_000 });
+
+    vi.setSystemTime(new Date("2026-12-06T15:50:00.000Z"));
+    await checkAndNotifyDailyChampion("Asia/Shanghai", "https://ai.ximulong.cn");
+    expect(getTodayChampion("2026-12-06")?.userId).toBe(codexUserId);
   });
 });

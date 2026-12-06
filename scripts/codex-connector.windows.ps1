@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('setup', 'sync', 'mcp')]
+    [ValidateSet('setup', 'sync', 'mcp', 'install-task', 'uninstall-task')]
     [string] $Action = 'setup',
 
     [Parameter(Position = 1)]
@@ -11,7 +11,13 @@ param(
     [Parameter(Position = 2)]
     [string] $WorkbenchUrl,
 
-    [string] $CodexExe
+    [string] $CodexExe,
+
+    [int] $IntervalMinutes = 15,
+
+    [switch] $Quiet,
+
+    [switch] $SkipTask
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,6 +66,200 @@ function Get-InstallDirectory {
 
 function Get-SettingsPath([string] $SelectedMode) {
     return Join-Path (Get-InstallDirectory) "$SelectedMode.json"
+}
+
+function Get-TaskName([string] $SelectedMode) {
+    if ($SelectedMode -eq 'local') { return 'AIWorkbenchCodexQuotaSync' }
+    return "AIWorkbenchCodexQuotaSync-$SelectedMode"
+}
+
+function Get-DeviceId {
+    $rawHost = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { [Environment]::MachineName }
+    $clean = ([string]$rawHost).ToLowerInvariant() -replace '[^a-z0-9._-]+', '-'
+    $clean = $clean.Trim('-')
+    if (-not $clean) { $clean = 'host' }
+    $prefix = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'win' } else { 'unix' }
+    $id = "$prefix-$clean"
+    if ($id.Length -gt 64) { $id = $id.Substring(0, 64) }
+    return $id
+}
+
+function Get-LongProp($Object, [string] $Name) {
+    $val = Get-Property $Object $Name
+    if ($null -eq $val) { return 0L }
+    $parsed = 0L
+    if ([long]::TryParse([string]$val, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -and $parsed -gt 0) {
+        return $parsed
+    }
+    return 0L
+}
+
+function Get-CodexSessionUsage([int] $LookbackDays = 8) {
+    $result = [System.Collections.Generic.List[object]]::new()
+    try {
+        $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+        $searchRoots = @(@((Join-Path $codexHome 'sessions'), (Join-Path $codexHome 'archived_sessions')) | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+        if ($searchRoots.Count -eq 0) { return @() }
+
+        $utcNow = [DateTimeOffset]::UtcNow
+        $mtimeCutoff = $utcNow.AddDays(-($LookbackDays + 1)).UtcDateTime
+        $dateCutoff = $utcNow.AddHours(8).AddDays(-($LookbackDays - 1)).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+        $agg = @{}
+
+        foreach ($root in $searchRoots) {
+            $files = @(Get-ChildItem -LiteralPath $root -Filter '*.jsonl' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -ge $mtimeCutoff })
+            foreach ($file in $files) {
+                $currentModel = 'codex'
+                $prevTotal = $null
+                $stream = $null
+                $reader = $null
+                try {
+                    $stream = [IO.FileStream]::new($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+                    while ($null -ne ($line = $reader.ReadLine())) {
+                        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                        if (-not ($line.Contains('"token_count"') -or $line.Contains('"turn_context"') -or $line.Contains('"session_meta"'))) { continue }
+                        try { $entry = ConvertFrom-Json -InputObject $line -ErrorAction Stop }
+                        catch { continue }
+
+                        $entryType = [string](Get-Property $entry 'type')
+                        $payload = Get-Property $entry 'payload'
+                        if ($null -eq $payload) { continue }
+
+                        if ($entryType -eq 'turn_context' -or $entryType -eq 'session_meta') {
+                            $m = Get-Property $payload 'model'
+                            if ($m -is [string] -and -not [string]::IsNullOrWhiteSpace($m)) {
+                                $cleanModel = $m.Trim()
+                                if ($cleanModel.Length -gt 80) { $cleanModel = $cleanModel.Substring(0, 80) }
+                                $currentModel = $cleanModel
+                            }
+                            continue
+                        }
+
+                        if ($entryType -ne 'event_msg' -or ([string](Get-Property $payload 'type')) -ne 'token_count') { continue }
+                        $info = Get-Property $payload 'info'
+                        if ($null -eq $info) { continue }
+
+                        $infoModel = Get-Property $info 'model'
+                        if ($infoModel -is [string] -and -not [string]::IsNullOrWhiteSpace($infoModel)) {
+                            $cleanInfoModel = $infoModel.Trim()
+                            if ($cleanInfoModel.Length -gt 80) { $cleanInfoModel = $cleanInfoModel.Substring(0, 80) }
+                            $currentModel = $cleanInfoModel
+                        }
+
+                        $tot = Get-Property $info 'total_token_usage'
+                        $last = Get-Property $info 'last_token_usage'
+                        $dInput = 0L; $dCached = 0L; $dOutput = 0L; $dReasoning = 0L; $dTotal = 0L
+
+                        if ($null -ne $tot) {
+                            $cInput = Get-LongProp $tot 'input_tokens'
+                            $cCached = Get-LongProp $tot 'cached_input_tokens'
+                            $cOutput = Get-LongProp $tot 'output_tokens'
+                            $cReasoning = Get-LongProp $tot 'reasoning_output_tokens'
+                            $cTotal = Get-LongProp $tot 'total_tokens'
+                            if ($cTotal -le 0) { $cTotal = $cInput + $cOutput }
+
+                            if ($null -eq $prevTotal) {
+                                $dInput = $cInput; $dCached = $cCached; $dOutput = $cOutput; $dReasoning = $cReasoning; $dTotal = $cTotal
+                            } elseif ($cTotal -gt $prevTotal.total) {
+                                $dInput = [Math]::Max(0L, $cInput - $prevTotal.input)
+                                $dCached = [Math]::Max(0L, $cCached - $prevTotal.cached)
+                                $dOutput = [Math]::Max(0L, $cOutput - $prevTotal.output)
+                                $dReasoning = [Math]::Max(0L, $cReasoning - $prevTotal.reasoning)
+                                $dTotal = [Math]::Max(0L, $cTotal - $prevTotal.total)
+                            } else {
+                                continue
+                            }
+                            $prevTotal = @{ input = $cInput; cached = $cCached; output = $cOutput; reasoning = $cReasoning; total = $cTotal }
+                        } elseif ($null -ne $last) {
+                            $dInput = Get-LongProp $last 'input_tokens'
+                            $dCached = Get-LongProp $last 'cached_input_tokens'
+                            $dOutput = Get-LongProp $last 'output_tokens'
+                            $dReasoning = Get-LongProp $last 'reasoning_output_tokens'
+                            $dTotal = Get-LongProp $last 'total_tokens'
+                            if ($dTotal -le 0) { $dTotal = $dInput + $dOutput }
+                        } else {
+                            continue
+                        }
+
+                        if ($dTotal -le 0) { continue }
+
+                        $tsRaw = Get-Property $entry 'timestamp'
+                        $eventTime = [DateTimeOffset]::new($file.LastWriteTimeUtc, [TimeSpan]::Zero)
+                        if ($tsRaw -is [string] -and -not [string]::IsNullOrWhiteSpace($tsRaw)) {
+                            $parsedTs = [DateTimeOffset]::MinValue
+                            if ([DateTimeOffset]::TryParse($tsRaw, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsedTs)) {
+                                $eventTime = $parsedTs.ToUniversalTime()
+                            }
+                        }
+                        $beijingDate = $eventTime.AddHours(8).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+                        if ($beijingDate -lt $dateCutoff) { continue }
+
+                        $key = "$beijingDate|$currentModel"
+                        if (-not $agg.ContainsKey($key)) {
+                            $agg[$key] = @{
+                                date = $beijingDate
+                                model = $currentModel
+                                requests = 0L
+                                inputTokens = 0L
+                                cachedInputTokens = 0L
+                                outputTokens = 0L
+                                reasoningOutputTokens = 0L
+                                totalTokens = 0L
+                            }
+                        }
+                        $bucket = $agg[$key]
+                        $bucket.requests += 1L
+                        $bucket.inputTokens += $dInput
+                        $bucket.cachedInputTokens += $dCached
+                        $bucket.outputTokens += $dOutput
+                        $bucket.reasoningOutputTokens += $dReasoning
+                        $bucket.totalTokens += $dTotal
+                    }
+                } catch {
+                    # Ignore unreadable or rotating session files so quota upload always succeeds.
+                } finally {
+                    if ($null -ne $reader) { $reader.Dispose() }
+                    elseif ($null -ne $stream) { $stream.Dispose() }
+                }
+            }
+        }
+
+        foreach ($row in ($agg.Values | Sort-Object { $_.date }, { $_.model } -Descending | Select-Object -First 200)) {
+            $result.Add($row)
+        }
+    } catch {
+        return @()
+    }
+    return $result.ToArray()
+}
+
+function Register-CodexSyncTask([string] $SelectedMode, [string] $InstalledScript, [int] $Minutes) {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
+    if (-not (Get-Command Register-ScheduledTask -ErrorAction SilentlyContinue)) { return $false }
+    $clamped = [Math]::Max(5, [Math]::Min(120, $Minutes))
+    $taskName = Get-TaskName $SelectedMode
+    $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) {
+        $psExe = Join-Path $PSHOME 'powershell.exe'
+    }
+    Unblock-File -LiteralPath $InstalledScript -ErrorAction SilentlyContinue
+    $argStr = "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$InstalledScript`" -Action sync -Mode $SelectedMode -Quiet"
+    $taskAction = New-ScheduledTaskAction -Execute $psExe -Argument $argStr -WorkingDirectory (Split-Path -LiteralPath $InstalledScript -Parent)
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $clamped)
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $trigger -Settings $settings -Description 'AI Workbench Codex quota and usage periodic sync' -Force | Out-Null
+    Write-Host "已注册 Windows 计划任务 '$taskName'（每 $clamped 分钟后台静默同步额度与用量）。" -ForegroundColor Green
+    return $true
+}
+
+function Unregister-CodexSyncTask([string] $SelectedMode) {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
+    $taskName = Get-TaskName $SelectedMode
+    if (Get-Command Unregister-ScheduledTask -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+        Write-Host "已移除 Windows 计划任务 '$taskName'。"
+    }
 }
 
 function Write-ConnectorFile([string] $Path, [string] $Text, [bool] $Bom) {
@@ -380,13 +580,21 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $Verifi
         $quota = $sample.quota
         $now = $sample.sampledAt
     }
-    $body = @{
+    $payloadObj = @{
         version = 1
         mode = $SelectedMode
         eventId = [Guid]::NewGuid().ToString()
         sampledAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
         quota = $quota
-    } | ConvertTo-Json -Compress -Depth 16
+    }
+    if ($SelectedMode -eq 'local') {
+        $payloadObj.deviceId = Get-DeviceId
+        $usageRows = @(Get-CodexSessionUsage 8)
+        if ($usageRows.Count -gt 0) {
+            $payloadObj.usage = $usageRows
+        }
+    }
+    $body = ConvertTo-Json -InputObject $payloadObj -Compress -Depth 16
     $uri = (Get-WorkbenchOrigin $Config.origin) + $script:ReportPath
     $headers = @{ Authorization = "Bearer $Token" }
     $bodyBytes = [Text.Encoding]::UTF8.GetBytes($body)
@@ -504,8 +712,27 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
         }
         Write-ConnectorFile (Get-SettingsPath $SelectedMode) ($settings | ConvertTo-Json -Compress) $false
     } finally { $lock.Dispose() }
+    if (-not $SkipTask -and $SelectedMode -eq 'local' -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        try {
+            $null = Register-CodexSyncTask $SelectedMode $installedScript $IntervalMinutes
+        } catch {
+            Write-Warning "自动注册 Windows 计划任务失败（不影响已保存的配对）：$($_.Exception.Message)"
+        }
+    }
     Write-Host "配置完成。上传回执 $($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
-    Write-Host '请刷新 Workbench，重启 Codex 桌面端，然后运行 $aiw-codex-quota 同步一次。若 Codex 提示授权，请在桌面端确认。'
+    Write-Host '请刷新爱之家网页查看最新额度与用量；后续由 Windows 计划任务后台自动刷新，无需手动触发。'
+}
+
+function Install-TaskAndSync([string] $SelectedMode) {
+    $null = Get-Configuration $SelectedMode
+    $installDirectory = Get-InstallDirectory
+    $installedScript = Join-Path $installDirectory 'ai-workbench-codex-quota.ps1'
+    if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
+        Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
+    }
+    $null = Register-CodexSyncTask $SelectedMode $installedScript $IntervalMinutes
+    $receipt = Invoke-Sync $SelectedMode
+    Write-Host "已完成升级并同步。上传回执 $($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
 }
 
 function Start-Mcp([string] $SelectedMode) {
@@ -568,7 +795,17 @@ function Start-Mcp([string] $SelectedMode) {
 try {
     switch ($Action) {
         'setup' { Setup-Connector $Mode $WorkbenchUrl }
-        'sync' { $receipt = Invoke-Sync $Mode | ConvertTo-Json -Compress; Write-Host $receipt }
+        'sync' {
+            try {
+                $receipt = Invoke-Sync $Mode | ConvertTo-Json -Compress
+                if (-not $Quiet) { Write-Host $receipt }
+            } catch {
+                if ($Quiet) { exit 0 }
+                throw
+            }
+        }
+        'install-task' { Install-TaskAndSync $Mode }
+        'uninstall-task' { Unregister-CodexSyncTask $Mode }
         'mcp' { Start-Mcp $Mode }
     }
 } catch {

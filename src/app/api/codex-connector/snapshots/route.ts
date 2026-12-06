@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   }
   const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
   if (type !== "application/json") return reply({ error: "仅接受 JSON 快照" }, 415);
-  const parsed = quotaReportSchema.safeParse(await readAuthBody(request, 16_384).catch(() => null));
+  const parsed = quotaReportSchema.safeParse(await readAuthBody(request, 131_072).catch(() => null));
   if (!parsed.success) return reply({ error: "额度快照格式无效" }, 400);
   if (parsed.data.mode === "mock" && !codexMockEnabled()) return reply({ error: "此实例未启用模拟额度" }, 400);
   const sampledAt = Date.parse(parsed.data.sampledAt);

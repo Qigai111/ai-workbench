@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { dataRoot } from "@/lib/paths";
 import { isNewPasswordLengthValid, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 import { codexMockEnabled, quotaReportSchema, type ConnectorMode, type ConnectorState, type QuotaReport } from "@/lib/codex-connector";
+import { upsertCodexUsageRows } from "@/db/codex-usage";
 import { formatRetryWait, USERNAME_PATTERN, validateUsernameInput } from "@/lib/username-policy";
 
 const dummySalt = randomBytes(16);
@@ -242,14 +243,32 @@ export function takeSnapshotInvalidAttempt(): boolean {
 export function recordCodexReport(token: string, report: QuotaReport, now: number) {
   const db = identity();
   const hash = hashToken(token);
-  const updated = db.prepare(`UPDATE codex_connectors SET event_id = ?, sampled_at = ?, report_json = ?
-    WHERE token_hash = ? AND expires_at > ? AND mode = ?
-    AND (sampled_at IS NULL OR (sampled_at < ? AND event_id <> ?))`)
-    .run(report.eventId, report.sampledAt, JSON.stringify(report), hash, now, report.mode, report.sampledAt, report.eventId);
-  if (updated.changes) return "stored";
-  const active = db.prepare("SELECT 1 FROM codex_connectors WHERE token_hash = ? AND expires_at > ? AND mode = ?")
-    .get(hash, now, report.mode);
-  return active ? "ignored" : "unauthorized";
+  const { usage, deviceId, ...snapshotOnly } = report;
+  const serializedSnapshot = JSON.stringify(snapshotOnly);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const active = db.prepare("SELECT user_id FROM codex_connectors WHERE token_hash = ? AND expires_at > ? AND mode = ?")
+      .get(hash, now, report.mode);
+    if (!active) {
+      db.exec("ROLLBACK");
+      return "unauthorized";
+    }
+    const userId = Number(active.user_id);
+    const updated = db.prepare(`UPDATE codex_connectors SET event_id = ?, sampled_at = ?, report_json = ?
+      WHERE token_hash = ? AND expires_at > ? AND mode = ?
+      AND (sampled_at IS NULL OR (sampled_at < ? AND event_id <> ?))`)
+      .run(report.eventId, report.sampledAt, serializedSnapshot, hash, now, report.mode, report.sampledAt, report.eventId);
+
+    let usageStored = 0;
+    if (report.mode === "local" && usage && usage.length > 0) {
+      usageStored = upsertCodexUsageRows(db, userId, deviceId || "default", usage, report.sampledAt, now);
+    }
+    db.exec("COMMIT");
+    return updated.changes || usageStored > 0 ? "stored" : "ignored";
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 const validToken = (token: string | undefined): token is string => typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token);

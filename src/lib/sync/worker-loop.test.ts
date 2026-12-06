@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "@/db/client";
 import { closeIdentity, getTodayChampion, setLogin, updateMemberProfile } from "@/db/identity";
+import { createSharedQuotaPool, issueSharedQuotaToken, recordSharedQuotaReport } from "@/db/shared-quota";
+import { BUCKET_MS } from "@/lib/shared-quota";
 import {
   beginSyncRun,
   claimSyncRequest,
@@ -67,6 +69,80 @@ describe("Worker loop reliability, ordering, recovery, and pruning", () => {
     await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
     await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
     expect(send).toHaveBeenCalledExactlyOnceWith("winner@example.test", "成员 02", `${origin}/team`);
+  });
+
+  it("includes Gemini synced tokens in daily champion ranking and breaks token ties by requests", async () => {
+    const send = vi.spyOn(email, "sendChampionNotification").mockResolvedValue(undefined);
+    const date = "2026-12-05";
+    const origin = "https://workbench.example.test";
+    const sampledAt = `${date}T12:00:00.000Z`;
+    const sampledMs = Date.parse(sampledAt);
+    const bucketStartMs = Math.floor(sampledMs / BUCKET_MS) * BUCKET_MS;
+    vi.setSystemTime(new Date(sampledMs));
+
+    updateMemberProfile(2, { notificationEmail: "float@example.test" });
+
+    // User 1 has 80M API relay tokens + 110M Gemini tokens = 190M total
+    inWorkspace(1, () => {
+      const account = createAccount({ name: "Relay", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(account.id, [{ date, tokens: 80_000_000, requests: 300, actualCost: null, currency: null }], date, sampledAt);
+    });
+    const poolId = createSharedQuotaPool(1, { name: "Gemini", memberUserIds: [2] });
+    const u1Tok = issueSharedQuotaToken(1, poolId, sampledMs).token;
+    const u2Tok = issueSharedQuotaToken(2, poolId, sampledMs).token;
+    recordSharedQuotaReport(u1Tok, {
+      version: 1,
+      deviceId: "u1-dev",
+      sampledAt,
+      quota: [],
+      buckets: [{
+        bucketStartMs,
+        modelPool: "gemini",
+        model: "Gemini 4 Neon",
+        requests: 500,
+        inputTokens: 100_000_000,
+        cacheReadTokens: 0,
+        outputTokens: 10_000_000,
+        costUsd: 100,
+      }],
+    }, sampledMs);
+
+    // User 2 has 0 API relay tokens + 200M Gemini tokens = 200M total -> MUST win!
+    recordSharedQuotaReport(u2Tok, {
+      version: 1,
+      deviceId: "u2-dev",
+      sampledAt,
+      quota: [],
+      buckets: [{
+        bucketStartMs,
+        modelPool: "gemini",
+        model: "Gemini 4 Neon",
+        requests: 900,
+        inputTokens: 190_000_000,
+        cacheReadTokens: 0,
+        outputTokens: 10_000_000,
+        costUsd: 150,
+      }],
+    }, sampledMs);
+
+    vi.setSystemTime(new Date(`${date}T15:50:00Z`));
+    await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    expect(getTodayChampion(date)?.userId).toBe(2);
+    expect(send).toHaveBeenCalledExactlyOnceWith("float@example.test", "成员 02", `${origin}/team`);
+
+    // Tie-break check on next day: equal tokens (1000 each), user 2 has more requests -> user 2 wins
+    const nextDate = "2026-12-06";
+    inWorkspace(1, () => {
+      const account = createAccount({ name: "Relay2", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(account.id, [{ date: nextDate, tokens: 1000, requests: 5, actualCost: null, currency: null }], nextDate, `${nextDate}T12:00:00.000Z`);
+    });
+    inWorkspace(2, () => {
+      const account = createAccount({ name: "Relay3", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(account.id, [{ date: nextDate, tokens: 1000, requests: 12, actualCost: null, currency: null }], nextDate, `${nextDate}T12:00:00.000Z`);
+    });
+    vi.setSystemTime(new Date(`${nextDate}T15:50:00Z`));
+    await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    expect(getTodayChampion(nextDate)?.userId).toBe(2);
   });
 
   it("drains manual requests across all workspaces before automatic syncs, skips uninitialized workspaces, and recovers interrupted runs", async () => {

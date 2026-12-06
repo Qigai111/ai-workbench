@@ -35,6 +35,10 @@ export default function CodexConnectorPage() {
     return `$file = "$HOME\\Downloads\\ai-workbench-codex-quota.ps1"\nif (Test-Path -LiteralPath $file -PathType Leaf) {\n  Unblock-File -LiteralPath $file -ErrorAction Stop\n  powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file -Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'\n} else { Write-Warning 'Save ai-workbench-codex-quota.ps1 in Downloads first.' }`;
   }
 
+  function upgradeTaskCommand(mode: ConnectorMode) {
+    return `$file = "$HOME\\Downloads\\ai-workbench-codex-quota.ps1"\nif (Test-Path -LiteralPath $file -PathType Leaf) {\n  Unblock-File -LiteralPath $file -ErrorAction Stop\n  powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file -Action install-task -Mode ${mode}\n} else { Write-Warning 'Save ai-workbench-codex-quota.ps1 in Downloads first.' }`;
+  }
+
   async function manage(mode: ConnectorMode, action: "issue" | "revoke") {
     setBusy(true);
     setIssued(null);
@@ -49,11 +53,11 @@ export default function CodexConnectorPage() {
     } finally { setBusy(false); }
   }
 
-  async function copyCommand(mode: ConnectorMode) {
+  async function copyCommand(mode: ConnectorMode, customText?: string, feedback?: string) {
     try {
-      await navigator.clipboard.writeText(setupCommand(mode));
-      setCopied(mode);
-      setMessage("PowerShell 配置命令已复制。");
+      await navigator.clipboard.writeText(customText ?? setupCommand(mode));
+      setCopied(customText ? null : mode);
+      setMessage(feedback ?? "PowerShell 配置命令已复制。");
     } catch {
       setCopied(null);
       setMessage("无法自动复制。请选中下方命令并手动复制。");
@@ -102,7 +106,7 @@ export default function CodexConnectorPage() {
         const active = Boolean(expiresAt && Date.parse(expiresAt) > now);
         return <section className="resource-card" key={mode}>
           <h2>{mode === "local" ? "个人 Codex 额度" : "模拟额度"}</h2>
-          <p className="resource-sub">{mode === "local" ? "从本机 Codex 读取额度窗口和用量积分。" : "用于验证安装和上传流程。"}</p>
+          <p className="resource-sub">{mode === "local" ? "从本机 Codex 定时读取额度窗口，并汇总最近 8 天本地会话的请求数与 Tokens。" : "用于验证安装和上传流程。"}</p>
           {report ? <CodexQuota report={report} now={now} /> : <p className="resource-sub">等待电脑首次上传额度</p>}
           <p className="resource-footer">{expiresAt ? `上传密钥${active ? "有效至" : "已过期于"} ${formatQuotaTime(expiresAt)}` : "尚未生成上传密钥"}</p>
           <div className="detail-actions">
@@ -126,9 +130,18 @@ export default function CodexConnectorPage() {
             <ol>
               <li>把下载的文件保存到 Windows「下载」文件夹，并保留文件名 <code>ai-workbench-codex-quota.ps1</code>。</li>
               <li>在运行 Codex 的 Windows 电脑上打开 PowerShell，运行下面整段命令。需安装官方 Codex CLI，见<a className="text-link" href="https://developers.openai.com/codex/cli" target="_blank" rel="noreferrer">官方安装说明</a>。</li>
-              <li>PowerShell 提示输入密钥时，回到本页生成并复制上传密钥，再粘贴到隐藏输入提示。</li>
-              <li>收到回执后刷新本页，重启 Codex 桌面端，运行 <code>$aiw-codex-quota 同步一次</code>。如有授权提示，在 Codex 内确认 <code>sync_codex_quota</code>。</li>
+              <li>首次配对提示输入密钥时，回到本页生成并复制上传密钥，再粘贴到隐藏输入提示。</li>
+              <li>配置完成后会自动注册 <strong>每 15 分钟后台计划任务</strong>，持续同步 5 小时/7 天额度与本地会话用量（不消耗模型额度，无需再手敲 <code>$aiw-codex-quota</code>）。</li>
             </ol>
+            {active && mode === "local" && (
+              <div className="field">
+                <label htmlFor={`codex-windows-upgrade-${mode}`}>已配对电脑一键升级（启用 15 分钟自动同步 + 用量上报，免重配密钥）</label>
+                <textarea id={`codex-windows-upgrade-${mode}`} className="connector-command" rows={5} readOnly value={upgradeTaskCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
+                <div className="detail-actions">
+                  <button className="button small primary" onClick={() => void copyCommand(mode, upgradeTaskCommand(mode), "Windows 升级命令已复制，下载新版脚本后在 PowerShell 运行即可。")}>复制升级命令</button>
+                </div>
+              </div>
+            )}
             <div className="field">
               <label htmlFor={`codex-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址</label>
               <input id={`codex-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
