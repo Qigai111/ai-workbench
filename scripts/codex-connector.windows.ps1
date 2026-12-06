@@ -258,20 +258,43 @@ function Get-CodexSessionUsage([int] $LookbackDays = 8) {
 
 function Register-CodexSyncTask([string] $SelectedMode, [string] $InstalledScript, [int] $Minutes) {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
-    if (-not (Get-Command Register-ScheduledTask -ErrorAction SilentlyContinue)) { return $false }
     $clamped = [Math]::Max(5, [Math]::Min(120, $Minutes))
     $taskName = Get-TaskName $SelectedMode
-    $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) {
-        $psExe = Join-Path $PSHOME 'powershell.exe'
+    $psExe = [IO.Path]::Combine($env:WINDIR, 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    if (-not [IO.File]::Exists($psExe)) {
+        $psExe = [IO.Path]::Combine($PSHOME, 'powershell.exe')
     }
-    Unblock-File -LiteralPath $InstalledScript -ErrorAction SilentlyContinue
+    try { Unblock-File -LiteralPath $InstalledScript -ErrorAction SilentlyContinue } catch { }
+    $workDir = [IO.Path]::GetDirectoryName($InstalledScript)
     $argStr = "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$InstalledScript`" -Action sync -Mode $SelectedMode -Quiet"
-    $taskAction = New-ScheduledTaskAction -Execute $psExe -Argument $argStr -WorkingDirectory (Split-Path -LiteralPath $InstalledScript -Parent)
-    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $clamped) -RepetitionDuration (New-TimeSpan -Days 3650)
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
-    $task = New-ScheduledTask -Action $taskAction -Trigger $trigger -Settings $settings -Description 'AI Workbench Codex quota and usage periodic sync'
-    Register-ScheduledTask -TaskName $taskName -InputObject $task -Force | Out-Null
+
+    $service = New-Object -ComObject 'Schedule.Service'
+    $service.Connect()
+    $rootFolder = $service.GetFolder('\')
+    $taskDef = $service.NewTask(0)
+    $taskDef.RegistrationInfo.Description = 'AI Workbench Codex quota and usage periodic sync'
+    $taskDef.Principal.LogonType = 3
+    $taskDef.Settings.Enabled = $true
+    $taskDef.Settings.Hidden = $true
+    $taskDef.Settings.DisallowStartIfOnBatteries = $false
+    $taskDef.Settings.StopIfGoingOnBatteries = $false
+    $taskDef.Settings.StartWhenAvailable = $true
+    $taskDef.Settings.MultipleInstances = 2
+    $taskDef.Settings.ExecutionTimeLimit = 'PT5M'
+
+    $trigger = $taskDef.Triggers.Create(1)
+    $trigger.StartBoundary = [DateTime]::Now.AddMinutes(1).ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+    $trigger.Enabled = $true
+    $trigger.Repetition.Interval = "PT${clamped}M"
+    $trigger.Repetition.StopAtDurationEnd = $false
+
+    $action = $taskDef.Actions.Create(0)
+    $action.Path = $psExe
+    $action.Arguments = $argStr
+    $action.WorkingDirectory = $workDir
+
+    # 6 = TASK_CREATE_OR_UPDATE, 3 = TASK_LOGON_INTERACTIVE_TOKEN (no admin required)
+    $null = $rootFolder.RegisterTaskDefinition($taskName, $taskDef, 6, $null, $null, 3)
     Write-Host "已注册 Windows 计划任务 '$taskName'（每 $clamped 分钟后台静默同步额度与用量）。" -ForegroundColor Green
     return $true
 }
@@ -279,10 +302,12 @@ function Register-CodexSyncTask([string] $SelectedMode, [string] $InstalledScrip
 function Unregister-CodexSyncTask([string] $SelectedMode) {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
     $taskName = Get-TaskName $SelectedMode
-    if (Get-Command Unregister-ScheduledTask -ErrorAction SilentlyContinue) {
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    try {
+        $service = New-Object -ComObject 'Schedule.Service'
+        $service.Connect()
+        $service.GetFolder('\').DeleteTask($taskName, 0)
         Write-Host "已移除 Windows 计划任务 '$taskName'。"
-    }
+    } catch { }
 }
 
 function Write-ConnectorFile([string] $Path, [string] $Text, [bool] $Bom) {
