@@ -23,6 +23,7 @@ import {
   SURVEY_MODEL_META,
   SURVEY_MONTHLY_SPEND_META,
   SURVEY_MONTHLY_SPENDS,
+  SURVEY_OPEN,
   type SurveyMaintainOption,
   type SurveyModelKey,
   type SurveyMonthlySpend,
@@ -175,16 +176,18 @@ export function SurveyForm() {
             <WorkbenchBrand />
             <span className={styles.heroBadge}>
               <ClipboardList size={13} aria-hidden="true" />
-              成员 AI 使用调研
+              {SURVEY_OPEN ? "成员 AI 使用调研" : "调研已结束"}
             </span>
           </div>
           <div>
             <h1>AI 使用情况与共建调查问卷</h1>
             <p className={styles.heroDesc}>
-              约 1 分钟完成，用于统计大家日常 AI 开销与常用模型，并招募愿意一起维护「爱之家」网站的同学。
+              {SURVEY_OPEN
+                ? "约 1 分钟完成，用于统计大家日常 AI 开销与常用模型，并招募愿意一起维护「爱之家」网站的同学。"
+                : "本次团队 AI 使用情况与共建调研已收集完毕，感谢各位同学的参与与反馈。"}
             </p>
           </div>
-          {!submitted && (
+          {SURVEY_OPEN && !submitted && (
             <div className={styles.progressWrap} aria-label={`填写进度 ${completedCount} / 5`}>
               <div className={styles.progressMeta}>
                 <span>必填进度</span>
@@ -197,7 +200,52 @@ export function SurveyForm() {
           )}
         </header>
 
-        {!submitted && (
+        {!SURVEY_OPEN ? (
+          <>
+            <section className={styles.successCard} aria-live="polite">
+              <div className={styles.successTop}>
+                <div className={styles.successIcon} aria-hidden="true">
+                  <CheckCircle2 size={28} />
+                </div>
+                <h2>本次问卷调研已关闭</h2>
+                <p>
+                  已停止接收新提交，所有已提交数据均已妥善保存。如需补充或加入网站共建，欢迎直接联系站长。
+                </p>
+              </div>
+              <div className={styles.successActions}>
+                <Link className={styles.submitBtn} href="/">
+                  <ExternalLink size={16} aria-hidden="true" />
+                  进入爱之家工作台
+                </Link>
+              </div>
+            </section>
+
+            <section className={styles.featurePanel} aria-labelledby="survey-features-heading">
+              <div className={styles.featureHead}>
+                <h2 id="survey-features-heading">「爱之家」核心功能一览</h2>
+                <span className={styles.featureTag}>团队自建 · 免费使用</span>
+              </div>
+              <div className={styles.featureGrid}>
+                {CORE_FEATURES.map((feat) => {
+                  const Icon = feat.icon;
+                  return (
+                    <div key={feat.title} className={styles.featureItem}>
+                      <div className={styles.featureTitleRow}>
+                        <span className={styles.featureIcon} aria-hidden="true">
+                          <Icon size={15} />
+                        </span>
+                        <strong>{feat.title}</strong>
+                      </div>
+                      <p>{feat.desc}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </>
+        ) : (
+          <>
+            {!submitted && (
           <section className={styles.featurePanel} aria-labelledby="survey-features-heading">
             <div className={styles.featureHead}>
               <h2 id="survey-features-heading">「爱之家」是什么？核心功能一览</h2>
@@ -508,6 +556,8 @@ export function SurveyForm() {
               </p>
             </div>
           </form>
+        )}
+          </>
         )}
       </div>
     </main>

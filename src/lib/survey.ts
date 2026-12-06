@@ -1,3 +1,5 @@
+export const SURVEY_OPEN = false;
+
 export const SURVEY_MONTHLY_SPENDS = [
   "free_0",
   "1_30",

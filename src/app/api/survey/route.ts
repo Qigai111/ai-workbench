@@ -15,6 +15,7 @@ import {
   SURVEY_MAINTAIN_OPTIONS,
   SURVEY_MODEL_KEYS,
   SURVEY_MONTHLY_SPENDS,
+  SURVEY_OPEN,
 } from "@/lib/survey";
 import { formatClientError } from "@/lib/validation";
 
@@ -40,6 +41,9 @@ function resolveRateBucket(request: Request): string {
 
 export async function POST(request: Request) {
   const headers = { "Cache-Control": "no-store" };
+  if (!SURVEY_OPEN) {
+    return NextResponse.json({ error: "本次问卷调研已结束，感谢大家参与。" }, { status: 410, headers });
+  }
   try {
     checkAuthOrigin(request);
   } catch {

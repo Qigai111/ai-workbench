@@ -11,6 +11,7 @@ import {
   SURVEY_MAINTAIN_OPTIONS,
   SURVEY_MONTHLY_SPEND_META,
   SURVEY_MONTHLY_SPENDS,
+  SURVEY_OPEN,
   type SurveyMaintainOption,
   type SurveyRecord,
   type SurveySummary,
@@ -124,6 +125,7 @@ export function AdminSurveySection({
           <h2 id="admin-survey-heading" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <ClipboardList size={18} aria-hidden="true" />
             AI 使用情况调查问卷
+            <span className={`tag ${SURVEY_OPEN ? "cyan" : "amber"}`}>{SURVEY_OPEN ? "收集中" : "已关闭"}</span>
             <span className="tag cyan">已回收 {summary.total} 份</span>
             {summary.maintainCounts.yes > 0 && (
               <span className="tag cyan">愿意维护 {summary.maintainCounts.yes} 人</span>
