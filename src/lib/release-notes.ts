@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 14,
+    version: "0.1.13",
+    publishedAt: "2026-12-06T18:06:00+08:00",
+    title: "新增「本站模型调用榜」、反重力光标移入个人设置并修复弹窗体验",
+    changes: [
+      { title: "AI 榜单新增「本站调用」标签（Floatw007 · PR #5）", description: "在「AI 发现 → 榜单与比价」新增本站模型调用榜，汇总全体成员在 Sub2API、Codex 与 Gemini 的真实调用，支持今日/本周/本月周期与请求数/Tokens/API 实扣切换，附近 7 天趋势悬停查看与点击展开 Top 5 成员明细。" },
+      { title: "反重力光标迁入个人设置并修复弹窗指针（Reagan17-hub · PR #4）", description: "将光标交互开关迁入右上角「个人设置」，新增 3 套光标外观、尺寸与动效强度滑块及即时手感试玩；修复切回页面及打开弹窗时指针消失问题，并补充全站卡片聚光灯与领奖台悬浮联动（默认关闭零侵入）。" },
+    ],
+  },
+  {
     id: 13,
     version: "0.1.12",
     publishedAt: "2026-12-06T17:04:00+08:00",
