@@ -48,10 +48,6 @@ export default function CodexConnectorPage() {
     return buildRunnerCommand(`-Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'`);
   }
 
-  function upgradeTaskCommand(mode: ConnectorMode) {
-    return buildRunnerCommand(`-Action install-task -Mode ${mode}`);
-  }
-
   async function manage(mode: ConnectorMode, action: "issue" | "revoke") {
     setBusy(true);
     setIssued(null);
@@ -141,28 +137,18 @@ export default function CodexConnectorPage() {
             <div className="connector-guide-body">
             <a className="button small" href={`${endpoint}/download`}>下载 Windows 配置程序</a>
             <ol>
-              <li>点击上方按钮下载脚本。命令会自动从系统下载目录、<code>Downloads</code>、<code>D/E:\Download(s)</code> 及桌面查找最新的 <code>ai-workbench-codex-quota*.ps1</code>（即使带 <code>(1)</code> 也能自动识别）；若保存在其它目录，运行后按提示将文件拖入窗口回车即可。</li>
-              <li>在运行 Codex 的 Windows 电脑上打开 PowerShell，运行下面整段命令。需安装官方 Codex CLI，见<a className="text-link" href="https://developers.openai.com/codex/cli" target="_blank" rel="noreferrer">官方安装说明</a>。</li>
-              <li>首次配对提示输入密钥时，回到本页生成并复制上传密钥，再粘贴到隐藏输入提示。</li>
-              <li>配置完成后会自动注册 <strong>每 15 分钟后台计划任务</strong>，持续同步 5 小时/7 天额度与本地会话用量（不消耗模型额度，无需再手敲 <code>$aiw-codex-quota</code>）。</li>
+              <li><strong>下载脚本</strong>：点击上方「下载 Windows 配置程序」（重复下载带 <code>(1)</code> 也无需改名，命令会自动挑最新文件，并兼容默认下载目录、<code>D/E:\Download(s)</code> 与桌面）。</li>
+              <li><strong>运行下方唯一命令</strong>：打开 Windows PowerShell，复制粘贴下方整段命令回车（需先安装官方 <a className="text-link" href="https://developers.openai.com/codex/cli" target="_blank" rel="noreferrer">Codex CLI</a>）。</li>
+              <li><strong>自动识别新装 / 升级</strong>：首次配对时，按提示点上方「生成上传密钥」并粘贴回车；<strong>本机若已配对过会自动免密钥原地升级</strong>，并自动注册每 15 分钟后台计划任务（同步 5h/周额度与近 8 天用量，不消耗模型额度）。</li>
             </ol>
-            {active && mode === "local" && (
-              <div className="field">
-                <label htmlFor={`codex-windows-upgrade-${mode}`}>已配对电脑一键升级（启用 15 分钟自动同步 + 用量上报，免重配密钥）</label>
-                <textarea id={`codex-windows-upgrade-${mode}`} className="connector-command" rows={5} readOnly value={upgradeTaskCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
-                <div className="detail-actions">
-                  <button className="button small primary" onClick={() => void copyCommand(mode, upgradeTaskCommand(mode), "Windows 升级命令已复制，下载新版脚本后在 PowerShell 运行即可。")}>复制升级命令</button>
-                </div>
-              </div>
-            )}
             <div className="field">
               <label htmlFor={`codex-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址</label>
               <input id={`codex-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
             </div>
             {!validOrigin && <p className="secondary-text">请输入 HTTPS 根地址或本机 SSH 隧道地址。</p>}
-            <label className="secondary-text" htmlFor={`codex-windows-setup-${mode}`}>PowerShell 配置命令</label>
-            <textarea id={`codex-windows-setup-${mode}`} className="connector-command" rows={5} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
-            <button className="button small" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制 PowerShell 命令" : "复制 PowerShell 命令"}</button>
+            <label className="secondary-text" htmlFor={`codex-windows-setup-${mode}`}>Windows PowerShell 一键配置 / 升级命令</label>
+            <textarea id={`codex-windows-setup-${mode}`} className="connector-command" rows={6} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
+            <button className="button small primary" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
             <details className="connector-tunnel">
               <summary>通过 Windows SSH 隧道连接</summary>
               <p className="secondary-text">Linux 电脑上的 localhost 隧道不能给 Windows 使用。在运行 Codex 的 Windows 电脑上，使用自己的 SSH 登录权限创建隧道；不要复制其他电脑的私钥。</p>

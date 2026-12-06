@@ -668,9 +668,41 @@ function Test-McpEntry([string] $CodexPath, [string] $ShellPath, [string[]] $Lau
 function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
     $origin = Get-WorkbenchOrigin $SiteUrl
     Test-WorkbenchConnection $origin
-    $codexPath = Get-CodexPath $CodexExe
     $installDirectory = Get-InstallDirectory
     $installedScript = Join-Path $installDirectory 'ai-workbench-codex-quota.ps1'
+
+    # If this computer is already paired for the same Workbench URL, upgrade in place without re-entering a token.
+    $existingPath = Get-SettingsPath $SelectedMode
+    if (Test-Path -LiteralPath $existingPath -PathType Leaf) {
+        $existingOrigin = $null
+        try {
+            $existingConfig = Get-Configuration $SelectedMode
+            $existingOrigin = [string](Get-Property $existingConfig 'origin')
+        } catch { }
+        if ($existingOrigin -eq $origin) {
+            try {
+                if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
+                    Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
+                }
+                $receipt = Invoke-Sync $SelectedMode
+                $taskRegistered = $false
+                if (-not $SkipTask -and $SelectedMode -eq 'local' -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+                    try {
+                        $taskRegistered = Register-CodexSyncTask $SelectedMode $installedScript $IntervalMinutes
+                    } catch {
+                        Write-Warning "自动注册 Windows 计划任务失败（不影响本次同步）：$($_.Exception.Message)"
+                    }
+                }
+                $msg = if ($taskRegistered) { '检测到本机已配对，已自动更新脚本、注册 15 分钟定时任务并完成同步（免重配密钥）' } else { '检测到本机已配对，已自动更新脚本并完成同步（免重配密钥）' }
+                Write-Host "${msg}。上传回执 $($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
+                return
+            } catch {
+                Write-Warning "本机已有配对但自动同步未通过（$($_.Exception.Message)），将转为重新配对。"
+            }
+        }
+    }
+
+    $codexPath = Get-CodexPath $CodexExe
     $skillDirectory = Join-Path $HOME '.agents\skills\aiw-codex-quota'
     $skillPath = Join-Path $skillDirectory 'SKILL.md'
     $shellName = if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { 'pwsh' }
