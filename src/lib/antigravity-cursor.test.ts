@@ -4,6 +4,7 @@ import {
   createSpring,
   DEFAULT_CURSOR_PREFS,
   FEEL_PRESETS,
+  isPointerInsideViewport,
   nextFeel,
   nextMode,
   sanitizeCursorPreferences,
@@ -69,5 +70,14 @@ describe("antigravity-cursor engine utilities", () => {
       enableParticles: DEFAULT_CURSOR_PREFS.enableParticles,
       enableVortex: false,
     });
+  });
+
+  it("detects spurious in-viewport pointerleave coordinates cleanly", () => {
+    expect(isPointerInsideViewport(400, 300, 1280, 800)).toBe(true);
+    expect(isPointerInsideViewport(0, 300, 1280, 800)).toBe(false);
+    expect(isPointerInsideViewport(1280, 300, 1280, 800)).toBe(false);
+    expect(isPointerInsideViewport(400, -2, 1280, 800)).toBe(false);
+    expect(isPointerInsideViewport(400, 800, 1280, 800)).toBe(false);
+    expect(isPointerInsideViewport(Number.NaN, 100, 1280, 800)).toBe(false);
   });
 });
