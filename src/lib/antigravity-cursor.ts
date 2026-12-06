@@ -1,11 +1,11 @@
 /**
- * Antigravity Signature Cursor v1.2 (TypeScript Engine for AI Workbench)
- * Zero-dependency, Shadow-DOM isolated mouse interaction engine with:
- *  - Second-order damped harmonic springs ('silk' | 'crisp' | 'float')
- *  - Optical corner reticle brackets, dual-contrast core, SVG vortex charge arc
- *  - Adaptive font-size gradient laser I-beam with real text hit-testing
- *  - Auto semantic detection: snap, magnetic, tilt, text, drag, zoom, external (↗), disabled
- *  - 0% idle CPU auto-sleep, scroll/resize safe, touch & reduced-motion aware
+ * Antigravity 反重力鼠标交互引擎 v1.2（AI Workbench 专用 TypeScript 版）
+ * 零依赖、Shadow DOM 隔离的网页鼠标交互引擎，包含：
+ *  - 二阶阻尼谐振弹簧动力学（支持丝滑失重 silk / 利落精密 crisp / 深空漫游 float 三套手感）
+ *  - 贴合四角光学微角标、高反差双环核心、SVG 奇点蓄力弧与双层谐波脉冲
+ *  - 字号自适应渐变激光文本光束，支持精准文字命中检测（段落空白处不误触）
+ *  - 自动语义识别：按钮圆角贴合、磁吸位移、3D 悬浮倾角、文本输入、拖拽抓手、取景镜、外链（↗）与禁用态
+ *  - 静止自动 0% CPU 休眠，兼容滚动/缩放，自动适配触控屏与系统减弱动态效果设置
  */
 
 export type AntigravityCursorMode = "orbit" | "repel" | "attract" | "minimal";
