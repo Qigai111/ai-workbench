@@ -31,7 +31,7 @@ export function PodiumDisplay({ members, metricLabel }: PodiumDisplayProps) {
       <div className={styles.podiumStage}>
         {/* TOP-2 左侧 */}
         {top2 && (
-          <div className={`${styles.podiumItem} ${styles.second}`} data-ag-tilt="" data-ag-tilt-max="6" data-ag-label="TOP 2">
+          <div className={`${styles.podiumItem} ${styles.second}`} data-ag-tilt="" data-ag-tilt-max="4" data-ag-label="TOP 2">
             <div className={styles.rank}>2</div>
             <AvatarDisplay avatarData={top2.member.avatarData} userId={top2.member.userId} size="medium" />
             <div className={styles.name}>{top2.member.label}</div>
@@ -41,7 +41,7 @@ export function PodiumDisplay({ members, metricLabel }: PodiumDisplayProps) {
         )}
 
         {/* TOP-1 居中 */}
-        <div className={`${styles.podiumItem} ${styles.first}`} data-ag-tilt="" data-ag-tilt-max="6" data-ag-label="TOP 1">
+        <div className={`${styles.podiumItem} ${styles.first}`} data-ag-tilt="" data-ag-tilt-max="4" data-ag-label="TOP 1">
           <div className={styles.crown}>👑</div>
           <div className={styles.rank}>1</div>
           <AvatarDisplay avatarData={top1.member.avatarData} userId={top1.member.userId} size="large" />
@@ -59,7 +59,7 @@ export function PodiumDisplay({ members, metricLabel }: PodiumDisplayProps) {
 
         {/* TOP-3 右侧 */}
         {top3 && (
-          <div className={`${styles.podiumItem} ${styles.third}`} data-ag-tilt="" data-ag-tilt-max="6" data-ag-label="TOP 3">
+          <div className={`${styles.podiumItem} ${styles.third}`} data-ag-tilt="" data-ag-tilt-max="4" data-ag-label="TOP 3">
             <div className={styles.rank}>3</div>
             <AvatarDisplay avatarData={top3.member.avatarData} userId={top3.member.userId} size="medium" />
             <div className={styles.name}>{top3.member.label}</div>

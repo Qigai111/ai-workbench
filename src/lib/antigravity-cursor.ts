@@ -110,6 +110,30 @@ const DEFAULT_OPTIONS: ResolvedOptions = {
 
 const HIDE_NATIVE_CLASS = "ag-cursor-hide-native";
 const ENABLED_CLASS = "ag-cursor-enabled";
+const LEVITATE_CLASS = "ag-cursor-levitate";
+const DEFAULT_CARD_TILT_DEG = 4;
+
+const AUTO_CARD_SELECTOR = [
+  "[data-ag-tilt]",
+  "[data-ag-spotlight]",
+  ".panel",
+  ".resource-card",
+  ".finance-card",
+  ".subscription-row",
+  ".library-entry",
+  ".library-reader",
+  ".stat-card",
+  ".kpi-card",
+  "[class*='Card']",
+  "[class*='card']",
+  "[class*='Panel']",
+  "[class*='podiumItem']",
+  "[class*='digestEntry']",
+  "[class*='newsRow']",
+  "[class*='leadBar']",
+  "article",
+  "section[aria-label]",
+].join(",");
 
 const DISABLED_SELECTOR = ':disabled, [aria-disabled="true"], [data-ag-cursor="disabled"]';
 const INTERACTIVE_SELECTOR = [
@@ -136,6 +160,79 @@ const TEXT_CONTENT_SELECTOR = 'p, blockquote, pre, code, [data-ag-cursor="text"]
 
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+/**
+ * 判断指针坐标是否仍严格处于浏览器视口内部（用于过滤 Edge/Chromium 假 pointerleave 事件）。
+ */
+export function isPointerInsideViewport(x: number, y: number, width: number, height: number): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || width <= 2 || height <= 2) return false;
+  return x > 1 && x < width - 1 && y > 1 && y < height - 1;
+}
+
+/**
+ * 计算克制的微重力 3D 倾角：默认上限 4°，超大宽/高卡片按比例收敛防止畸变。
+ */
+export function computeCardTilt(
+  lx: number,
+  ly: number,
+  width: number,
+  height: number,
+  maxDeg = DEFAULT_CARD_TILT_DEG,
+): { rotateX: number; rotateY: number; liftY: number } {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const maxDim = Math.max(safeW, safeH);
+  const effectiveMax = maxDim > 520 ? clamp(maxDeg * (520 / maxDim), 1.4, maxDeg) : maxDeg;
+  const nx = clamp(lx / safeW - 0.5, -0.5, 0.5);
+  const ny = clamp(ly / safeH - 0.5, -0.5, 0.5);
+  return {
+    rotateX: Number((-ny * effectiveMax * 2).toFixed(2)),
+    rotateY: Number((nx * effectiveMax * 2).toFixed(2)),
+    liftY: -2.5,
+  };
+}
+
+/**
+ * 规整卡片微标文本，保证悬浮胶囊简洁克制（最多 10 字）。
+ */
+export function formatCardBadge(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const cleaned = raw
+    .replace(/\s+/g, " ")
+    .replace(/[（(].*?[）)]/g, "")
+    .replace(/[：:·•\-–—]+$/, "")
+    .trim();
+  if (!cleaned) return "";
+  return cleaned.length > 10 ? `${cleaned.slice(0, 9)}…` : cleaned;
+}
+
+function isStyledCardSurface(el: HTMLElement): boolean {
+  if (el.hasAttribute("data-ag-tilt") || el.hasAttribute("data-ag-spotlight")) return true;
+  try {
+    const cs = getComputedStyle(el);
+    const hasBg = cs.backgroundColor !== "" && cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent";
+    const hasBorder = parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0;
+    const hasShadow = cs.boxShadow !== "" && cs.boxShadow !== "none";
+    return hasBg || hasBorder || hasShadow;
+  } catch {
+    return false;
+  }
+}
+
+function extractCardBadge(el: HTMLElement): string {
+  const explicit = el.getAttribute("data-ag-label");
+  if (explicit !== null) return formatCardBadge(explicit);
+  const aria = el.getAttribute("aria-label");
+  if (aria) {
+    const formatted = formatCardBadge(aria);
+    if (formatted) return formatted;
+  }
+  const heading = el.querySelector("h1, h2, h3, h4, [class*='title'], [class*='Title'], [class*='name'], [class*='Name']");
+  if (heading?.textContent) {
+    return formatCardBadge(heading.textContent);
+  }
+  return "";
 }
 
 export function createSpring(value: number): SpringChannel {
@@ -337,6 +434,10 @@ export class AntigravityCursorController {
 
   private lastRingState = "default";
   private snapLeaveAt = 0;
+  private nativeHidden = false;
+  private enabledClassApplied = false;
+  private levitateClassApplied = false;
+  private lastHiddenByTarget = false;
 
   private core = { x: 0, y: 0, scale: 1, opacity: 0 };
   private ring: {
@@ -426,18 +527,7 @@ export class AntigravityCursorController {
     this.hostStyle.setAttribute("data-ag-cursor-host-style", "");
     this.hostStyle.textContent = `
       html.${HIDE_NATIVE_CLASS},
-      html.${HIDE_NATIVE_CLASS} body,
-      html.${HIDE_NATIVE_CLASS} a,
-      html.${HIDE_NATIVE_CLASS} button,
-      html.${HIDE_NATIVE_CLASS} input,
-      html.${HIDE_NATIVE_CLASS} textarea,
-      html.${HIDE_NATIVE_CLASS} select,
-      html.${HIDE_NATIVE_CLASS} [role="button"],
-      html.${HIDE_NATIVE_CLASS} [draggable="true"],
-      html.${HIDE_NATIVE_CLASS} [data-ag-cursor],
-      html.${HIDE_NATIVE_CLASS} [data-ag-magnetic],
-      html.${HIDE_NATIVE_CLASS} [data-ag-tilt],
-      html.${HIDE_NATIVE_CLASS} [data-ag-zoom] {
+      html.${HIDE_NATIVE_CLASS} * {
         cursor: none !important;
       }
       html.${HIDE_NATIVE_CLASS} [data-ag-cursor="native"],
@@ -449,7 +539,9 @@ export class AntigravityCursorController {
       }
       html.${HIDE_NATIVE_CLASS} dialog:modal a,
       html.${HIDE_NATIVE_CLASS} dialog:modal button,
-      html.${HIDE_NATIVE_CLASS} dialog:modal [role="button"] {
+      html.${HIDE_NATIVE_CLASS} dialog:modal [role="button"],
+      html.${HIDE_NATIVE_CLASS} dialog:modal label[for],
+      html.${HIDE_NATIVE_CLASS} dialog:modal summary {
         cursor: pointer !important;
       }
       html.${HIDE_NATIVE_CLASS} dialog:modal input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]),
@@ -494,8 +586,10 @@ export class AntigravityCursorController {
         }
         .ag-ring[data-state="text"] {
           border-width: 0;
-          background: linear-gradient(180deg, transparent 0%, var(--ag-primary) 20%, var(--ag-primary) 80%, transparent 100%);
-          box-shadow: 0 0 10px color-mix(in srgb, var(--ag-primary) 55%, transparent);
+          background: linear-gradient(180deg, transparent 0%, var(--ag-primary) 18%, var(--ag-primary) 82%, transparent 100%);
+          box-shadow:
+            0 0 0 0.75px rgba(255, 255, 255, 0.45),
+            0 0 10px color-mix(in srgb, var(--ag-primary) 72%, transparent);
         }
         .ag-ring[data-state="snap"] {
           border-width: 1.5px;
@@ -754,7 +848,15 @@ export class AntigravityCursorController {
 
   private syncNativeCursorVisibility(): void {
     const isActive = !this.destroyed && this.enabled;
-    document.documentElement.classList.toggle(ENABLED_CLASS, isActive);
+    if (isActive !== this.enabledClassApplied) {
+      document.documentElement.classList.toggle(ENABLED_CLASS, isActive);
+      this.enabledClassApplied = isActive;
+    }
+    const levitateActive = isActive && this.options.enableCardLevitation;
+    if (levitateActive !== this.levitateClassApplied) {
+      document.documentElement.classList.toggle(LEVITATE_CLASS, levitateActive);
+      this.levitateClassApplied = levitateActive;
+    }
     const shouldHide =
       isActive &&
       this.options.hideNativeCursor &&
@@ -762,7 +864,10 @@ export class AntigravityCursorController {
       !document.hidden &&
       !this.hasTopLayerModal() &&
       this.hover?.type !== "hide";
-    document.documentElement.classList.toggle(HIDE_NATIVE_CLASS, shouldHide);
+    if (shouldHide !== this.nativeHidden) {
+      document.documentElement.classList.toggle(HIDE_NATIVE_CLASS, shouldHide);
+      this.nativeHidden = shouldHide;
+    }
   }
 
   private resizeCanvas(): void {
@@ -796,8 +901,8 @@ export class AntigravityCursorController {
     window.addEventListener("pointerdown", this.onPointerDown, { passive: true });
     window.addEventListener("pointerup", this.onPointerUp, { passive: true });
     window.addEventListener("pointercancel", this.onPointerUp, { passive: true });
-    document.addEventListener("pointerleave", this.onPointerLeave, { passive: true });
-    document.addEventListener("pointerenter", this.onPointerEnter, { passive: true });
+    document.documentElement.addEventListener("pointerleave", this.onDocumentPointerLeave, { passive: true });
+    document.documentElement.addEventListener("pointerenter", this.onPointerEnter, { passive: true });
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     window.addEventListener("blur", this.onPointerLeave, { passive: true });
     window.addEventListener("pagehide", this.onPointerLeave, { passive: true });
@@ -818,8 +923,8 @@ export class AntigravityCursorController {
     window.removeEventListener("pointerdown", this.onPointerDown);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
-    document.removeEventListener("pointerleave", this.onPointerLeave);
-    document.removeEventListener("pointerenter", this.onPointerEnter);
+    document.documentElement.removeEventListener("pointerleave", this.onDocumentPointerLeave);
+    document.documentElement.removeEventListener("pointerenter", this.onPointerEnter);
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
     window.removeEventListener("blur", this.onPointerLeave);
     window.removeEventListener("pagehide", this.onPointerLeave);
@@ -913,9 +1018,20 @@ export class AntigravityCursorController {
     this.pointer.allowVortex = false;
     this.releaseAllMagnetic();
     this.resetActiveSurface();
+    if (this.options.theme === "auto") {
+      this.isLight = this.resolveIsLight();
+      this.syncVisualVars();
+    }
     this.syncNativeCursorVisibility();
     this.wake();
   }
+
+  private onDocumentPointerLeave = (e: PointerEvent): void => {
+    // 过滤 Edge/Chromium 在页面内点击切换状态、重渲染或经过滑块/滚动条时误触发的假 pointerleave
+    if (e.relatedTarget !== null) return;
+    if (isPointerInsideViewport(e.clientX, e.clientY, this.width, this.height)) return;
+    this.onPointerLeave();
+  };
 
   private onPointerEnter = (e: PointerEvent): void => {
     if (!this.enabled || e.pointerType === "touch" || e.pointerType === "pen") return;
@@ -1007,17 +1123,42 @@ export class AntigravityCursorController {
       return { type: "pointer", el: interactive, label, external: isExt };
     }
 
-    // 悬停在 3D 展示卡片空白区（非内部按钮/文字）时，展示卡片微角标与专属标签
-    const tiltCard = rawTarget.closest("[data-ag-tilt]") as HTMLElement | null;
-    if (tiltCard) {
-      return { type: "card", el: tiltCard, label: tiltCard.getAttribute("data-ag-label") ?? "" };
-    }
-
     const textHost = rawTarget.closest(TEXT_CONTENT_SELECTOR);
     if (textHost && isPointOverActualText(clientX, clientY, textHost)) {
       return { type: "text", el: rawTarget as HTMLElement, label: "", beamH: measureTextBeamHeight(rawTarget) };
     }
 
+    // 悬停在任意卡片空白区（非内部按钮/文字）且开启微重力悬浮时，展示卡片微角标与智能微标
+    if (this.options.enableCardLevitation) {
+      const cardSurface = this.findCardSurface(rawTarget);
+      if (cardSurface) {
+        return { type: "card", el: cardSurface, label: extractCardBadge(cardSurface) };
+      }
+    }
+
+    return null;
+  }
+
+  private findCardSurface(rawTarget: EventTarget | null): HTMLElement | null {
+    if (!(rawTarget instanceof Element)) return null;
+    if (rawTarget.closest("dialog, header.shell-header, footer.shell-footer, nav, [data-ag-no-levitate]")) {
+      return null;
+    }
+    let candidate = rawTarget.closest(AUTO_CARD_SELECTOR) as HTMLElement | null;
+    while (candidate) {
+      if (candidate.closest("dialog, header.shell-header, footer.shell-footer, nav, [data-ag-no-levitate]")) {
+        return null;
+      }
+      if (!candidate.matches("main, .app-shell, .main")) {
+        const rect = candidate.getBoundingClientRect();
+        const isExplicit = candidate.hasAttribute("data-ag-tilt") || candidate.hasAttribute("data-ag-spotlight");
+        const sizeOk = rect.width >= 120 && rect.height >= 56 && (isExplicit || rect.height <= 960);
+        if (sizeOk && isStyledCardSurface(candidate)) {
+          return candidate;
+        }
+      }
+      candidate = candidate.parentElement?.closest(AUTO_CARD_SELECTOR) as HTMLElement | null;
+    }
     return null;
   }
 
@@ -1027,16 +1168,19 @@ export class AntigravityCursorController {
         this.activeSurfaceEl.style.transform = "";
       }
       this.activeSurfaceEl.style.setProperty("--ag-spot-opacity", "0");
+      this.activeSurfaceEl.removeAttribute("data-ag-surface");
       this.activeSurfaceEl = null;
       this.activeSurfaceTilt = false;
     }
   }
 
   private updateActiveSurface(rawTarget: EventTarget | null, clientX: number, clientY: number): void {
-    const surface =
-      rawTarget instanceof Element
-        ? (rawTarget.closest("[data-ag-tilt], [data-ag-spotlight]") as HTMLElement | null)
-        : null;
+    if (!this.options.enableCardLevitation) {
+      this.resetActiveSurface();
+      return;
+    }
+
+    const surface = this.findCardSurface(rawTarget);
 
     if (this.activeSurfaceEl && this.activeSurfaceEl !== surface) {
       this.resetActiveSurface();
@@ -1047,16 +1191,16 @@ export class AntigravityCursorController {
     const r = surface.getBoundingClientRect();
     const lx = clientX - r.left;
     const ly = clientY - r.top;
+    surface.setAttribute("data-ag-surface", "active");
     surface.style.setProperty("--ag-mx", `${lx.toFixed(1)}px`);
     surface.style.setProperty("--ag-my", `${ly.toFixed(1)}px`);
     surface.style.setProperty("--ag-spot-opacity", "1");
 
-    const wantsTilt = this.options.tiltCards && surface.hasAttribute("data-ag-tilt");
+    const wantsTilt = this.options.tiltCards;
     if (wantsTilt) {
-      const nx = lx / Math.max(1, r.width) - 0.5;
-      const ny = ly / Math.max(1, r.height) - 0.5;
-      const maxDeg = parseFloat(surface.getAttribute("data-ag-tilt-max") ?? "") || 8;
-      surface.style.transform = `perspective(800px) rotateX(${(-ny * maxDeg).toFixed(2)}deg) rotateY(${(nx * maxDeg).toFixed(2)}deg) translateY(-3px)`;
+      const maxDeg = parseFloat(surface.getAttribute("data-ag-tilt-max") ?? "") || DEFAULT_CARD_TILT_DEG;
+      const { rotateX, rotateY, liftY } = computeCardTilt(lx, ly, r.width, r.height, maxDeg);
+      surface.style.transform = `perspective(900px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) translateY(${liftY}px)`;
     }
 
     this.activeSurfaceEl = surface;
@@ -1352,7 +1496,8 @@ export class AntigravityCursorController {
 
     const hiddenByTarget = this.hover?.type === "hide" || this.hasTopLayerModal();
     const showCursor = this.enabled && ptr.inside && !document.hidden && !hiddenByTarget;
-    if (hiddenByTarget) {
+    if (hiddenByTarget !== this.lastHiddenByTarget) {
+      this.lastHiddenByTarget = hiddenByTarget;
       this.syncNativeCursorVisibility();
     }
 
@@ -1420,7 +1565,7 @@ export class AntigravityCursorController {
       targetW = sz;
       targetH = sz;
       targetR = sz * 0.5;
-      targetCoreOpacity = 0;
+      targetCoreOpacity = showCursor ? 0.75 : 0;
     } else if (this.hover?.type === "zoom") {
       ringState = "zoom";
       targetW = this.options.ringSize * 1.56;
@@ -1474,10 +1619,11 @@ export class AntigravityCursorController {
     stepSpring(ring.h, targetH, feel.sizeStiff, feel.sizeDamp, dt);
     stepSpring(ring.radius, targetR, feel.sizeStiff, feel.sizeDamp, dt);
 
+    const opacityLerp = showCursor ? 0.45 : 0.25;
     ring.scaleX += (targetSX - ring.scaleX) * 0.24 * dt;
     ring.scaleY += (targetSY - ring.scaleY) * 0.24 * dt;
-    ring.opacity += (targetRingOpacity - ring.opacity) * 0.25 * dt;
-    core.opacity += (targetCoreOpacity - core.opacity) * 0.28 * dt;
+    ring.opacity += (targetRingOpacity - ring.opacity) * opacityLerp * dt;
+    core.opacity += (targetCoreOpacity - core.opacity) * opacityLerp * dt;
     core.scale += ((ptr.down ? (ptr.charge > 0.06 ? 1.15 + ptr.charge * 0.8 : 0.78) : 1) - core.scale) * 0.26 * dt;
 
     let dRot = targetRot - ring.rotation;
@@ -1733,6 +1879,16 @@ export class AntigravityCursorController {
     this.options.hideNativeCursor = prefs.hideNativeCursor;
     this.options.enableParticles = prefs.enableParticles;
     this.options.enableVortex = prefs.enableVortex;
+    this.options.enableCardLevitation = prefs.enableCardLevitation;
+    if (!prefs.enableCardLevitation) {
+      this.resetActiveSurface();
+      if (this.hover?.type === "card") {
+        this.hover = null;
+      }
+    }
+    if (this.options.theme === "auto") {
+      this.isLight = this.resolveIsLight();
+    }
     this.syncVisualVars();
     this.setEnabled(prefs.enabled);
     if (modeChanged && this.enabled && this.pointer.inside) {
@@ -1761,7 +1917,10 @@ export class AntigravityCursorController {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    document.documentElement.classList.remove(HIDE_NATIVE_CLASS, ENABLED_CLASS);
+    document.documentElement.classList.remove(HIDE_NATIVE_CLASS, ENABLED_CLASS, LEVITATE_CLASS);
+    this.nativeHidden = false;
+    this.enabledClassApplied = false;
+    this.levitateClassApplied = false;
     document.documentElement.style.removeProperty("--ag-accent");
     document.documentElement.style.removeProperty("--ag-intensity");
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);

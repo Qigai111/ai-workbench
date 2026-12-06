@@ -1157,33 +1157,36 @@ select:focus {
   border-width: 0;
 }
 
-/* Antigravity 反重力光标联动表面聚光灯（仅在用户开启光标时生效，默认关闭零影响） */
-html.ag-cursor-enabled [data-ag-spotlight],
-html.ag-cursor-enabled [data-ag-tilt] {
+/* Antigravity 全页卡片 4° 微重力悬浮与径向聚光灯（仅开启光标且启用卡片微悬浮开关时生效） */
+html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"],
+html.ag-cursor-enabled.ag-cursor-levitate [data-ag-spotlight],
+html.ag-cursor-enabled.ag-cursor-levitate [data-ag-tilt] {
   position: relative;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
 }
 
-html.ag-cursor-enabled [data-ag-spotlight] {
+html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"] {
+  will-change: transform;
+}
+
+html.ag-cursor-enabled.ag-cursor-levitate [data-ag-spotlight] {
   overflow: hidden;
 }
 
-html.ag-cursor-enabled [data-ag-spotlight]::after,
-html.ag-cursor-enabled [data-ag-tilt]::after {
+html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"]::after,
+html.ag-cursor-enabled.ag-cursor-levitate [data-ag-spotlight]::after,
+html.ag-cursor-enabled.ag-cursor-levitate [data-ag-tilt]::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
+  z-index: 1;
   opacity: calc(var(--ag-spot-opacity, 0) * var(--ag-intensity, 1));
   transition: opacity 0.24s ease;
   background: radial-gradient(
     240px circle at var(--ag-mx, 50%) var(--ag-my, 50%),
-    color-mix(in srgb, var(--ag-accent, var(--cyan)) 10%, transparent),
+    color-mix(in srgb, var(--ag-accent, var(--cyan)) 11%, transparent),
     transparent 68%
   );
-}
-
-html.ag-cursor-enabled [data-ag-tilt] {
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
-  will-change: transform;
 }

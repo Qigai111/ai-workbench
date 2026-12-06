@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   clamp,
+  computeCardTilt,
   createSpring,
   DEFAULT_CURSOR_PREFS,
   FEEL_PRESETS,
+  formatCardBadge,
+  isPointerInsideViewport,
   nextFeel,
   nextMode,
   sanitizeCursorPreferences,
@@ -55,6 +58,7 @@ describe("antigravity-cursor engine utilities", () => {
         hideNativeCursor: false,
         enableParticles: "nope",
         enableVortex: false,
+        enableCardLevitation: false,
       }),
     ).toEqual({
       enabled: true,
@@ -68,6 +72,37 @@ describe("antigravity-cursor engine utilities", () => {
       hideNativeCursor: false,
       enableParticles: DEFAULT_CURSOR_PREFS.enableParticles,
       enableVortex: false,
+      enableCardLevitation: false,
     });
+  });
+
+  it("computes restrained 4-degree micro-gravity tilt and scales wide cards down", () => {
+    const corner = computeCardTilt(320, 0, 320, 200, 4);
+    expect(corner.rotateX).toBe(4);
+    expect(corner.rotateY).toBe(4);
+    expect(corner.liftY).toBe(-2.5);
+
+    const center = computeCardTilt(160, 100, 320, 200, 4);
+    expect(Math.abs(center.rotateX)).toBe(0);
+    expect(Math.abs(center.rotateY)).toBe(0);
+
+    const wide = computeCardTilt(1040, 0, 1040, 240, 4);
+    expect(Math.abs(wide.rotateX)).toBeLessThanOrEqual(2);
+    expect(Math.abs(wide.rotateY)).toBeLessThanOrEqual(2);
+  });
+
+  it("formats card micro-badges cleanly within compact length", () => {
+    expect(formatCardBadge("  本月用量总览（北京时间）  ")).toBe("本月用量总览");
+    expect(formatCardBadge("一个非常非常非常长的卡片标题名称")).toBe("一个非常非常非常长…");
+    expect(formatCardBadge("   ")).toBe("");
+  });
+
+  it("detects spurious in-viewport pointerleave coordinates cleanly", () => {
+    expect(isPointerInsideViewport(400, 300, 1280, 800)).toBe(true);
+    expect(isPointerInsideViewport(0, 300, 1280, 800)).toBe(false);
+    expect(isPointerInsideViewport(1280, 300, 1280, 800)).toBe(false);
+    expect(isPointerInsideViewport(400, -2, 1280, 800)).toBe(false);
+    expect(isPointerInsideViewport(400, 800, 1280, 800)).toBe(false);
+    expect(isPointerInsideViewport(Number.NaN, 100, 1280, 800)).toBe(false);
   });
 });

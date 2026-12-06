@@ -238,7 +238,8 @@ export function AntigravityCursorSettingsSection() {
     prefs.intensity === DEFAULT_CURSOR_PREFS.intensity &&
     prefs.hideNativeCursor === DEFAULT_CURSOR_PREFS.hideNativeCursor &&
     prefs.enableParticles === DEFAULT_CURSOR_PREFS.enableParticles &&
-    prefs.enableVortex === DEFAULT_CURSOR_PREFS.enableVortex;
+    prefs.enableVortex === DEFAULT_CURSOR_PREFS.enableVortex &&
+    prefs.enableCardLevitation === DEFAULT_CURSOR_PREFS.enableCardLevitation;
 
   return (
     <section className="panel" aria-labelledby="cursor-heading">
@@ -376,6 +377,18 @@ export function AntigravityCursorSettingsSection() {
 
           <div className={styles.row}>
             <span className={styles.labelGroup}>
+              <strong>全页卡片微重力悬浮与聚光灯</strong>
+              <span>全站业务卡片启用 4° 克制 3D 微悬浮、径向聚光灯与悬浮微标</span>
+            </span>
+            <SwitchToggle
+              checked={prefs.enableCardLevitation}
+              label="全页卡片微重力悬浮与聚光灯"
+              onToggle={() => update({ enableCardLevitation: !prefs.enableCardLevitation })}
+            />
+          </div>
+
+          <div className={styles.row}>
+            <span className={styles.labelGroup}>
               <strong>星尘尾迹与长按蓄力脉冲</strong>
               <span>仅在空白区长按触发，框选文字与输入时自动抑制</span>
             </span>
@@ -389,7 +402,7 @@ export function AntigravityCursorSettingsSection() {
             />
           </div>
 
-          <div className={styles.playground} data-ag-spotlight="">
+          <div className={styles.playground} data-ag-spotlight="" data-ag-label="试玩区">
             <div className={styles.playgroundHead}>
               <strong>即时手感试玩</strong>
               <span>
