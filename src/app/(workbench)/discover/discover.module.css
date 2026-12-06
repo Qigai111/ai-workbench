@@ -1065,3 +1065,306 @@
     padding: 12px;
   }
 }
+
+/* 本站模型调用榜 */
+.modelBoard {
+  display: grid;
+  gap: 14px;
+}
+
+.modelBoardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.modelBoardHead h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 20px;
+}
+
+.modelBoardHead p {
+  margin: 4px 0 0;
+  max-width: 720px;
+}
+
+.modelControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.modelPodium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.modelPodiumCard {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 16px 16px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--card-shadow);
+}
+
+.modelPodiumCard:first-child {
+  border-color: var(--accent-line);
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--panel) 100%);
+}
+
+.modelPodiumRank {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  color: var(--line-strong);
+  font-size: 26px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.modelPodiumCard:first-child .modelPodiumRank {
+  color: var(--cyan);
+}
+
+.modelPodiumCard h3 {
+  margin: 0;
+  padding-right: 36px;
+  font-size: 15.5px;
+  color: var(--forest);
+  overflow-wrap: anywhere;
+}
+
+.modelPodiumCard strong {
+  font-size: 21px;
+  font-variant-numeric: tabular-nums;
+}
+
+.modelPodiumMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.modelPodiumBar {
+  height: 5px;
+  border-radius: 99px;
+  background: var(--panel-strong);
+  overflow: hidden;
+}
+
+.modelPodiumBar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-bar);
+}
+
+.modelList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.modelItem + .modelItem {
+  border-top: 1px solid var(--line);
+}
+
+.modelRow {
+  display: grid;
+  grid-template-columns: 2.5ch minmax(0, 1.4fr) 84px 76px minmax(140px, 1fr) 18px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 18px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.modelRow:hover {
+  background: var(--panel-soft);
+}
+
+.modelRank {
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.modelNameWrap {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.modelName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.modelSub {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.modelSparkline {
+  width: 100%;
+  height: 28px;
+  color: var(--cyan);
+}
+
+.modelSparkline polyline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.modelDelta {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.modelDeltaUp {
+  color: var(--green);
+}
+
+.modelDeltaDown {
+  color: var(--red);
+}
+
+.modelDeltaNew {
+  color: var(--cyan);
+  font-weight: 700;
+}
+
+.modelValueWrap {
+  display: grid;
+  gap: 5px;
+  justify-items: end;
+  min-width: 0;
+}
+
+.modelValue {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.modelBar {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--panel-strong);
+  overflow: hidden;
+}
+
+.modelBar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-bar);
+}
+
+.modelChevron {
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.modelChevronOpen {
+  transform: rotate(180deg);
+}
+
+.modelMembers {
+  display: grid;
+  gap: 6px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-soft);
+}
+
+.modelMembersHead {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.modelMemberRow {
+  display: grid;
+  grid-template-columns: 2ch 32px minmax(0, 1fr) auto 56px;
+  align-items: center;
+  gap: 10px;
+}
+
+.modelMemberRank {
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.modelMemberName {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modelMemberValue {
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.modelMemberShare {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+@media (max-width: 760px) {
+  .modelPodium {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .modelRow {
+    grid-template-columns: 2.5ch minmax(0, 1fr) auto 18px;
+    gap: 10px;
+  }
+
+  .modelSparkline,
+  .modelDelta {
+    display: none;
+  }
+
+  .modelMemberRow {
+    grid-template-columns: 2ch 32px minmax(0, 1fr) auto;
+  }
+
+  .modelMemberShare {
+    display: none;
+  }
+}
+

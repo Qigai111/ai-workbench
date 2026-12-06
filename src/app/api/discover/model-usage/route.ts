@@ -1,0 +1,42 @@
+import { NextResponse } from "next/server";
+import { isCurrentSession, withWorkspace } from "@/lib/auth";
+import { readSiteModelUsage, type SiteModelUsageReport } from "@/db/site-model-usage";
+import { ANALYTICS_TIMEZONE, usagePeriods, type UsagePeriod } from "@/lib/usage-analytics";
+import { todayInTimezone } from "@/lib/time";
+import { isCalendarDate } from "@/lib/validation";
+
+const CACHE_TTL_MS = 60_000;
+const CACHE_LIMIT = 24;
+const cache = new Map<string, { at: number; report: SiteModelUsageReport }>();
+
+export const GET = withWorkspace((request) => {
+  if (!isCurrentSession(request)) {
+    return NextResponse.json({ error: "请先登录" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+  }
+
+  const params = new URL(request.url).searchParams;
+  const period = params.get("period") ?? "week";
+  if (!Object.hasOwn(usagePeriods, period)) {
+    return NextResponse.json({ error: "统计周期无效" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+  }
+  const today = todayInTimezone(ANALYTICS_TIMEZONE);
+  const date = params.get("date") ?? today;
+  if (!isCalendarDate(date) || date < "1000-01-01" || date > today) {
+    return NextResponse.json({ error: "统计日期无效" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+  }
+
+  const key = `${period}:${date}`;
+  const now = Date.now();
+  const cached = cache.get(key);
+  let report = cached && now - cached.at < CACHE_TTL_MS ? cached.report : null;
+  if (!report) {
+    report = readSiteModelUsage(period as UsagePeriod, date, today);
+    if (cache.size >= CACHE_LIMIT) {
+      const oldest = [...cache].sort(([, a], [, b]) => a.at - b.at)[0];
+      if (oldest) cache.delete(oldest[0]);
+    }
+    cache.set(key, { at: now, report });
+  }
+
+  return NextResponse.json(report, { headers: { "Cache-Control": "private, no-store" } });
+});
