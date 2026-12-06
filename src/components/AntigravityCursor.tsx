@@ -3,10 +3,10 @@
 import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Modal } from "@/components/Modal";
+import type { AntigravityCursorController } from "@/lib/antigravity-cursor";
 import {
   ANTIGRAVITY_FEELS,
   ANTIGRAVITY_MODES,
-  AntigravityCursorController,
   CURSOR_COLOR_PRESETS,
   CURSOR_PREFS_EVENT,
   DEFAULT_CURSOR_PREFS,
@@ -17,7 +17,7 @@ import {
   type AntigravityCursorFeel,
   type AntigravityCursorMode,
   type AntigravityCursorPreferences,
-} from "@/lib/antigravity-cursor";
+} from "@/lib/antigravity-cursor-prefs";
 import styles from "@/components/AntigravityCursor.module.css";
 
 const MODE_LABELS: Record<AntigravityCursorMode, string> = {
@@ -33,21 +33,57 @@ const FEEL_LABELS: Record<AntigravityCursorFeel, string> = {
   float: "深空漫游",
 };
 
+/**
+ * 仅挂载在已登录工作台外壳（AppShell）中：
+ * 默认关闭时不动态导入引擎模块、不创建 Shadow DOM、不注册指针监听；
+ * 仅在用户主动开启时通过 import() 按需加载，关闭或卸载时立即销毁。
+ */
 export function AntigravityCursorMount() {
   useEffect(() => {
-    const initial = loadCursorPreferences();
-    const controller = new AntigravityCursorController({
-      ...initial,
-      theme: "light",
-      autoDetectElements: true,
-      magneticPull: true,
-      tiltCards: true,
-    });
+    let disposed = false;
+    let loading = false;
+    let controller: AntigravityCursorController | null = null;
+    let latestPrefs = loadCursorPreferences();
+
+    async function syncEngine(prefs: AntigravityCursorPreferences) {
+      latestPrefs = prefs;
+
+      if (!prefs.enabled) {
+        if (controller) {
+          controller.destroy();
+          controller = null;
+        }
+        return;
+      }
+
+      if (controller) {
+        controller.applyPreferences(prefs);
+        return;
+      }
+
+      if (loading) return;
+      loading = true;
+      try {
+        const mod = await import("@/lib/antigravity-cursor");
+        if (disposed || !latestPrefs.enabled) return;
+        controller = new mod.AntigravityCursorController({
+          ...latestPrefs,
+          theme: "auto",
+          autoDetectElements: true,
+          magneticPull: true,
+          tiltCards: true,
+        });
+      } finally {
+        loading = false;
+      }
+    }
+
+    void syncEngine(latestPrefs);
 
     const onPrefsChanged = (event: Event) => {
       const detail = (event as CustomEvent<AntigravityCursorPreferences>).detail;
       if (detail) {
-        controller.applyPreferences(detail);
+        void syncEngine(detail);
       }
     };
 
@@ -55,8 +91,10 @@ export function AntigravityCursorMount() {
       if (!event.altKey) return;
       const key = event.key.toLowerCase();
       if (key !== "g" && key !== "m" && key !== "f") return;
-      event.preventDefault();
       const current = loadCursorPreferences();
+      // 未开启时仅允许 Alt+G 快捷开启，避免误触 Alt+M / Alt+F
+      if (!current.enabled && key !== "g") return;
+      event.preventDefault();
       const updated: AntigravityCursorPreferences =
         key === "g"
           ? { ...current, enabled: !current.enabled }
@@ -69,9 +107,13 @@ export function AntigravityCursorMount() {
     window.addEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      disposed = true;
       window.removeEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
       window.removeEventListener("keydown", onKeyDown);
-      controller.destroy();
+      if (controller) {
+        controller.destroy();
+        controller = null;
+      }
     };
   }, []);
 
@@ -105,10 +147,10 @@ export function AntigravityCursorControl() {
         type="button"
         className="shell-footer-link"
         onClick={() => setOpen(true)}
-        title="配置 Antigravity 反重力鼠标交互（Alt+G 开关 / Alt+M 切模式 / Alt+F 切手感）"
+        title="配置 Antigravity 反重力鼠标交互（默认关闭，按需加载；Alt+G 开关 / Alt+M 切模式 / Alt+F 切手感）"
       >
         <Sparkles size={13} aria-hidden="true" />
-        <span>光标交互{prefs.enabled ? ` · ${MODE_LABELS[prefs.mode]}` : "（已关闭）"}</span>
+        <span>光标交互{prefs.enabled ? ` · ${MODE_LABELS[prefs.mode]}` : ""}</span>
       </button>
 
       {open && (
@@ -117,7 +159,7 @@ export function AntigravityCursorControl() {
             <label className={styles.row}>
               <span className={styles.labelGroup}>
                 <strong>启用反重力光标</strong>
-                <span>Shadow DOM 隔离，静止自动 0% CPU 休眠，触控屏自动关闭</span>
+                <span>默认关闭，开启后按需加载引擎；Shadow DOM 隔离，静止 0% CPU 休眠</span>
               </span>
               <input
                 type="checkbox"
@@ -218,7 +260,7 @@ export function AntigravityCursorControl() {
                 className="button"
                 onClick={() => update(DEFAULT_CURSOR_PREFS)}
               >
-                恢复默认
+                恢复默认（关闭）
               </button>
               <button type="button" className="button primary" onClick={() => setOpen(false)}>
                 完成

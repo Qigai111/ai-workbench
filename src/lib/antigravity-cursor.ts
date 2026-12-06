@@ -8,9 +8,31 @@
  *  - 静止自动 0% CPU 休眠，兼容滚动/缩放，自动适配触控屏与系统减弱动态效果设置
  */
 
-export type AntigravityCursorMode = "orbit" | "repel" | "attract" | "minimal";
-export type AntigravityCursorFeel = "silk" | "crisp" | "float";
-export type AntigravityCursorTheme = "auto" | "light" | "dark";
+import {
+  DEFAULT_CURSOR_PREFS,
+  type AntigravityCursorFeel,
+  type AntigravityCursorMode,
+  type AntigravityCursorPreferences,
+  type AntigravityCursorTheme,
+} from "@/lib/antigravity-cursor-prefs";
+
+export {
+  ANTIGRAVITY_FEELS,
+  ANTIGRAVITY_MODES,
+  CURSOR_COLOR_PRESETS,
+  CURSOR_PREFS_EVENT,
+  CURSOR_PREFS_STORAGE_KEY,
+  DEFAULT_CURSOR_PREFS,
+  loadCursorPreferences,
+  nextFeel,
+  nextMode,
+  sanitizeCursorPreferences,
+  saveCursorPreferences,
+  type AntigravityCursorFeel,
+  type AntigravityCursorMode,
+  type AntigravityCursorPreferences,
+  type AntigravityCursorTheme,
+} from "@/lib/antigravity-cursor-prefs";
 
 export interface FeelParams {
   posStiff: number;
@@ -28,17 +50,6 @@ export interface AntigravityCursorTelemetry {
   awake: boolean;
   mode: AntigravityCursorMode;
   feel: AntigravityCursorFeel;
-}
-
-export interface AntigravityCursorPreferences {
-  enabled: boolean;
-  mode: AntigravityCursorMode;
-  feel: AntigravityCursorFeel;
-  color: string;
-  secondaryColor: string;
-  hideNativeCursor: boolean;
-  enableParticles: boolean;
-  enableVortex: boolean;
 }
 
 export interface AntigravityCursorOptions extends Partial<AntigravityCursorPreferences> {
@@ -59,44 +70,10 @@ export interface SpringChannel {
   vel: number;
 }
 
-export const ANTIGRAVITY_MODES: readonly AntigravityCursorMode[] = [
-  "orbit",
-  "repel",
-  "attract",
-  "minimal",
-] as const;
-
-export const ANTIGRAVITY_FEELS: readonly AntigravityCursorFeel[] = [
-  "silk",
-  "crisp",
-  "float",
-] as const;
-
 export const FEEL_PRESETS: Record<AntigravityCursorFeel, FeelParams> = {
   silk: { posStiff: 0.21, posDamp: 0.68, sizeStiff: 0.24, sizeDamp: 0.66, magStiff: 0.18, magDamp: 0.62, stretchGain: 0.02 },
   crisp: { posStiff: 0.34, posDamp: 0.64, sizeStiff: 0.36, sizeDamp: 0.6, magStiff: 0.26, magDamp: 0.58, stretchGain: 0.015 },
   float: { posStiff: 0.13, posDamp: 0.72, sizeStiff: 0.16, sizeDamp: 0.68, magStiff: 0.13, magDamp: 0.68, stretchGain: 0.028 },
-};
-
-export const CURSOR_COLOR_PRESETS = [
-  { id: "jade", label: "苍翠（工作台默认）", color: "#16685d", secondaryColor: "#2d7d70" },
-  { id: "nebula", label: "星云紫蓝", color: "#6366f1", secondaryColor: "#38bdf8" },
-  { id: "aurora", label: "极光青", color: "#0891b2", secondaryColor: "#34d399" },
-  { id: "amber", label: "暖琥珀", color: "#b45309", secondaryColor: "#f59e0b" },
-] as const;
-
-export const CURSOR_PREFS_STORAGE_KEY = "ai-workbench:antigravity-cursor:v1";
-export const CURSOR_PREFS_EVENT = "ai-workbench:ag-cursor-prefs";
-
-export const DEFAULT_CURSOR_PREFS: AntigravityCursorPreferences = {
-  enabled: true,
-  mode: "orbit",
-  feel: "silk",
-  color: "#16685d",
-  secondaryColor: "#2d7d70",
-  hideNativeCursor: true,
-  enableParticles: true,
-  enableVortex: true,
 };
 
 interface ResolvedOptions extends AntigravityCursorPreferences {
@@ -114,7 +91,7 @@ interface ResolvedOptions extends AntigravityCursorPreferences {
 
 const DEFAULT_OPTIONS: ResolvedOptions = {
   ...DEFAULT_CURSOR_PREFS,
-  theme: "light",
+  theme: "auto",
   autoDetectElements: true,
   magneticPull: true,
   tiltCards: true,
@@ -169,69 +146,6 @@ export function stepSpring(
   s.vel = (s.vel + force * clampedDt) * Math.pow(damping, clampedDt);
   s.v += s.vel * clampedDt;
   return s.v;
-}
-
-export function nextMode(current: AntigravityCursorMode): AntigravityCursorMode {
-  const idx = ANTIGRAVITY_MODES.indexOf(current);
-  return ANTIGRAVITY_MODES[(idx + 1) % ANTIGRAVITY_MODES.length];
-}
-
-export function nextFeel(current: AntigravityCursorFeel): AntigravityCursorFeel {
-  const idx = ANTIGRAVITY_FEELS.indexOf(current);
-  return ANTIGRAVITY_FEELS[(idx + 1) % ANTIGRAVITY_FEELS.length];
-}
-
-function isValidMode(v: unknown): v is AntigravityCursorMode {
-  return typeof v === "string" && (ANTIGRAVITY_MODES as readonly string[]).includes(v);
-}
-
-function isValidFeel(v: unknown): v is AntigravityCursorFeel {
-  return typeof v === "string" && (ANTIGRAVITY_FEELS as readonly string[]).includes(v);
-}
-
-function isSafeColor(v: unknown): v is string {
-  return typeof v === "string" && /^#[0-9a-fA-F]{3,8}$/.test(v.trim());
-}
-
-export function sanitizeCursorPreferences(raw: unknown): AntigravityCursorPreferences {
-  if (!raw || typeof raw !== "object") {
-    return { ...DEFAULT_CURSOR_PREFS };
-  }
-  const obj = raw as Record<string, unknown>;
-  return {
-    enabled: typeof obj.enabled === "boolean" ? obj.enabled : DEFAULT_CURSOR_PREFS.enabled,
-    mode: isValidMode(obj.mode) ? obj.mode : DEFAULT_CURSOR_PREFS.mode,
-    feel: isValidFeel(obj.feel) ? obj.feel : DEFAULT_CURSOR_PREFS.feel,
-    color: isSafeColor(obj.color) ? obj.color.trim() : DEFAULT_CURSOR_PREFS.color,
-    secondaryColor: isSafeColor(obj.secondaryColor) ? obj.secondaryColor.trim() : DEFAULT_CURSOR_PREFS.secondaryColor,
-    hideNativeCursor:
-      typeof obj.hideNativeCursor === "boolean" ? obj.hideNativeCursor : DEFAULT_CURSOR_PREFS.hideNativeCursor,
-    enableParticles:
-      typeof obj.enableParticles === "boolean" ? obj.enableParticles : DEFAULT_CURSOR_PREFS.enableParticles,
-    enableVortex: typeof obj.enableVortex === "boolean" ? obj.enableVortex : DEFAULT_CURSOR_PREFS.enableVortex,
-  };
-}
-
-export function loadCursorPreferences(): AntigravityCursorPreferences {
-  if (typeof window === "undefined") return { ...DEFAULT_CURSOR_PREFS };
-  try {
-    const raw = window.localStorage.getItem(CURSOR_PREFS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_CURSOR_PREFS };
-    return sanitizeCursorPreferences(JSON.parse(raw));
-  } catch {
-    return { ...DEFAULT_CURSOR_PREFS };
-  }
-}
-
-export function saveCursorPreferences(prefs: AntigravityCursorPreferences): void {
-  if (typeof window === "undefined") return;
-  const clean = sanitizeCursorPreferences(prefs);
-  try {
-    window.localStorage.setItem(CURSOR_PREFS_STORAGE_KEY, JSON.stringify(clean));
-  } catch {
-    // Ignore storage quota or private-mode errors.
-  }
-  window.dispatchEvent(new CustomEvent<AntigravityCursorPreferences>(CURSOR_PREFS_EVENT, { detail: clean }));
 }
 
 function isFinePointerDevice(): boolean {

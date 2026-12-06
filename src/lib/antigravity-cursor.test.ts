@@ -39,11 +39,12 @@ describe("antigravity-cursor engine utilities", () => {
     expect(nextFeel("float")).toBe("silk");
   });
 
-  it("sanitizes untrusted preference payloads safely", () => {
+  it("defaults to opt-in disabled and sanitizes untrusted preference payloads safely", () => {
+    expect(DEFAULT_CURSOR_PREFS.enabled).toBe(false);
     expect(sanitizeCursorPreferences(null)).toEqual(DEFAULT_CURSOR_PREFS);
     expect(
       sanitizeCursorPreferences({
-        enabled: false,
+        enabled: true,
         mode: "invalid-mode",
         feel: "crisp",
         color: "javascript:alert(1)",
@@ -53,7 +54,7 @@ describe("antigravity-cursor engine utilities", () => {
         enableVortex: false,
       }),
     ).toEqual({
-      enabled: false,
+      enabled: true,
       mode: DEFAULT_CURSOR_PREFS.mode,
       feel: "crisp",
       color: DEFAULT_CURSOR_PREFS.color,

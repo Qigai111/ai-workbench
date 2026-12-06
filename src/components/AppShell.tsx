@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AdminProvider } from "@/components/AdminContext";
-import { AntigravityCursorControl } from "@/components/AntigravityCursor";
+import { AntigravityCursorControl, AntigravityCursorMount } from "@/components/AntigravityCursor";
 import { FeedbackModal } from "@/components/FeedbackModal";
 import { ReleaseNotice } from "@/components/ReleaseNotice";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -47,6 +47,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
   return (
     <ToastProvider position="top-right">
       <AdminProvider isAdmin={isAdmin}>
+        <AntigravityCursorMount />
         <div className="app-shell">
           <a className="skip-link" href="#workspace-content">跳到主要内容</a>
           <header className="shell-header">
