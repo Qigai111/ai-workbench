@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AdminProvider } from "@/components/AdminContext";
+import { AntigravityCursorControl, AntigravityCursorMount } from "@/components/AntigravityCursor";
 import { FeedbackModal } from "@/components/FeedbackModal";
 import { ReleaseNotice } from "@/components/ReleaseNotice";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -46,6 +47,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
   return (
     <ToastProvider position="top-right">
       <AdminProvider isAdmin={isAdmin}>
+        <AntigravityCursorMount />
         <div className="app-shell">
           <a className="skip-link" href="#workspace-content">跳到主要内容</a>
           <header className="shell-header">
@@ -107,6 +109,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
                 <span>团队开源共建 · 欢迎一起维护源码、提 Issue 或提交 PR</span>
               </div>
               <div className="shell-footer-links">
+                <AntigravityCursorControl />
                 <ReleaseNotice />
                 <a
                   href={PROJECT_GITHUB_URL}

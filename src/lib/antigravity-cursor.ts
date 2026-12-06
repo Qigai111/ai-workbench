@@ -1,0 +1,1516 @@
+/**
+ * Antigravity 反重力鼠标交互引擎 v1.2（AI Workbench 专用 TypeScript 版）
+ * 零依赖、Shadow DOM 隔离的网页鼠标交互引擎，包含：
+ *  - 二阶阻尼谐振弹簧动力学（支持丝滑失重 silk / 利落精密 crisp / 深空漫游 float 三套手感）
+ *  - 贴合四角光学微角标、高反差双环核心、SVG 奇点蓄力弧与双层谐波脉冲
+ *  - 字号自适应渐变激光文本光束，支持精准文字命中检测（段落空白处不误触）
+ *  - 自动语义识别：按钮圆角贴合、磁吸位移、3D 悬浮倾角、文本输入、拖拽抓手、取景镜、外链（↗）与禁用态
+ *  - 静止自动 0% CPU 休眠，兼容滚动/缩放，自动适配触控屏与系统减弱动态效果设置
+ */
+
+import {
+  DEFAULT_CURSOR_PREFS,
+  type AntigravityCursorFeel,
+  type AntigravityCursorMode,
+  type AntigravityCursorPreferences,
+  type AntigravityCursorTheme,
+} from "@/lib/antigravity-cursor-prefs";
+
+export {
+  ANTIGRAVITY_FEELS,
+  ANTIGRAVITY_MODES,
+  CURSOR_COLOR_PRESETS,
+  CURSOR_PREFS_EVENT,
+  CURSOR_PREFS_STORAGE_KEY,
+  DEFAULT_CURSOR_PREFS,
+  loadCursorPreferences,
+  nextFeel,
+  nextMode,
+  sanitizeCursorPreferences,
+  saveCursorPreferences,
+  type AntigravityCursorFeel,
+  type AntigravityCursorMode,
+  type AntigravityCursorPreferences,
+  type AntigravityCursorTheme,
+} from "@/lib/antigravity-cursor-prefs";
+
+export interface FeelParams {
+  posStiff: number;
+  posDamp: number;
+  sizeStiff: number;
+  sizeDamp: number;
+  magStiff: number;
+  magDamp: number;
+  stretchGain: number;
+}
+
+export interface AntigravityCursorTelemetry {
+  state: string;
+  speed: number;
+  awake: boolean;
+  mode: AntigravityCursorMode;
+  feel: AntigravityCursorFeel;
+}
+
+export interface AntigravityCursorOptions extends Partial<AntigravityCursorPreferences> {
+  theme?: AntigravityCursorTheme;
+  autoDetectElements?: boolean;
+  magneticPull?: boolean;
+  tiltCards?: boolean;
+  particleDensity?: number;
+  ringSize?: number;
+  coreSize?: number;
+  zIndex?: number;
+  respectReducedMotion?: boolean;
+  onTelemetry?: ((info: AntigravityCursorTelemetry) => void) | null;
+}
+
+export interface SpringChannel {
+  v: number;
+  vel: number;
+}
+
+export const FEEL_PRESETS: Record<AntigravityCursorFeel, FeelParams> = {
+  silk: { posStiff: 0.21, posDamp: 0.68, sizeStiff: 0.24, sizeDamp: 0.66, magStiff: 0.18, magDamp: 0.62, stretchGain: 0.02 },
+  crisp: { posStiff: 0.34, posDamp: 0.64, sizeStiff: 0.36, sizeDamp: 0.6, magStiff: 0.26, magDamp: 0.58, stretchGain: 0.015 },
+  float: { posStiff: 0.13, posDamp: 0.72, sizeStiff: 0.16, sizeDamp: 0.68, magStiff: 0.13, magDamp: 0.68, stretchGain: 0.028 },
+};
+
+interface ResolvedOptions extends AntigravityCursorPreferences {
+  theme: AntigravityCursorTheme;
+  autoDetectElements: boolean;
+  magneticPull: boolean;
+  tiltCards: boolean;
+  particleDensity: number;
+  ringSize: number;
+  coreSize: number;
+  zIndex: number;
+  respectReducedMotion: boolean;
+  onTelemetry: ((info: AntigravityCursorTelemetry) => void) | null;
+}
+
+const DEFAULT_OPTIONS: ResolvedOptions = {
+  ...DEFAULT_CURSOR_PREFS,
+  theme: "auto",
+  autoDetectElements: true,
+  magneticPull: true,
+  tiltCards: true,
+  particleDensity: 1,
+  ringSize: 32,
+  coreSize: 6,
+  zIndex: 2147483647,
+  respectReducedMotion: true,
+  onTelemetry: null,
+};
+
+const DISABLED_SELECTOR = ':disabled, [aria-disabled="true"], [data-ag-cursor="disabled"]';
+const INTERACTIVE_SELECTOR = [
+  "[data-ag-cursor]",
+  "[data-ag-magnetic]",
+  "[data-ag-tilt]",
+  "a[href]",
+  "button",
+  '[role="button"]',
+  "summary",
+  "label[for]",
+  'input[type="submit"]',
+  'input[type="button"]',
+  'input[type="checkbox"]',
+  'input[type="radio"]',
+  'input[type="range"]',
+  "select",
+].join(",");
+
+const TEXT_INPUT_SELECTOR =
+  'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, [contenteditable="true"], [contenteditable=""]';
+const TEXT_CONTENT_SELECTOR =
+  'p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, code, span, strong, em, [data-ag-cursor="text"]';
+
+export function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+export function createSpring(value: number): SpringChannel {
+  return { v: value, vel: 0 };
+}
+
+export function stepSpring(
+  s: SpringChannel,
+  target: number,
+  stiffness: number,
+  damping: number,
+  dt: number,
+): number {
+  const clampedDt = Math.min(dt, 1.8);
+  const force = (target - s.v) * stiffness;
+  s.vel = (s.vel + force * clampedDt) * Math.pow(damping, clampedDt);
+  s.v += s.vel * clampedDt;
+  return s.v;
+}
+
+function isFinePointerDevice(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: fine)").matches);
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+}
+
+function detectPageIsLight(): boolean {
+  try {
+    const html = document.documentElement;
+    const body = document.body;
+    if (html.classList.contains("dark") || body?.classList.contains("dark")) return false;
+    if (html.classList.contains("light") || body?.classList.contains("light")) return true;
+    const bg = getComputedStyle(body || html).backgroundColor;
+    const m = bg?.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+    if (m) {
+      const a = m[4] === undefined ? 1 : parseFloat(m[4]);
+      if (a > 0.1) {
+        const lum = (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255;
+        return lum > 0.55;
+      }
+    }
+  } catch {
+    // Fallback below.
+  }
+  return !window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+}
+
+interface CaretPositionCompat {
+  offsetNode: Node | null;
+  offset: number;
+}
+
+interface DocumentCaretCompat {
+  caretPositionFromPoint?: (x: number, y: number) => CaretPositionCompat | null;
+  caretRangeFromPoint?: (x: number, y: number) => Range | null;
+}
+
+function isPointOverActualText(x: number, y: number, fallbackEl: Element | null): boolean {
+  try {
+    const doc = document as unknown as DocumentCaretCompat;
+    let node: Node | null = null;
+    let offset = 0;
+    if (doc.caretPositionFromPoint) {
+      const pos = doc.caretPositionFromPoint(x, y);
+      if (pos) {
+        node = pos.offsetNode;
+        offset = pos.offset;
+      }
+    } else if (doc.caretRangeFromPoint) {
+      const range = doc.caretRangeFromPoint(x, y);
+      if (range) {
+        node = range.startContainer;
+        offset = range.startOffset;
+      }
+    }
+    if (node && node.nodeType === 3 && node.textContent && node.textContent.trim().length > 0) {
+      const r = document.createRange();
+      const len = node.textContent.length;
+      const start = clamp(offset > 0 ? offset - 1 : 0, 0, Math.max(0, len - 1));
+      const end = clamp(start + 1, start, len);
+      r.setStart(node, start);
+      r.setEnd(node, end);
+      const rect = r.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        return x >= rect.left - 10 && x <= rect.right + 10 && y >= rect.top - 6 && y <= rect.bottom + 6;
+      }
+    }
+  } catch {
+    return Boolean(fallbackEl);
+  }
+  return false;
+}
+
+function measureTextBeamHeight(el: Element): number {
+  try {
+    const fs = parseFloat(getComputedStyle(el).fontSize) || 15;
+    return clamp(Math.round(fs * 1.32), 16, 46);
+  } catch {
+    return 22;
+  }
+}
+
+type HoverKind = "snap" | "pointer" | "card" | "text" | "drag" | "zoom" | "disabled" | "hide";
+
+interface HoverState {
+  type: HoverKind;
+  el: HTMLElement;
+  label: string;
+  magnetic?: boolean;
+  external?: boolean;
+  beamH?: number;
+}
+
+interface FieldNode {
+  bx: number;
+  by: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  energy: number;
+}
+
+interface Shockwave {
+  x: number;
+  y: number;
+  r: number;
+  maxR: number;
+  speed: number;
+  alpha: number;
+  power: number;
+  secondary: boolean;
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  life: number;
+  decay: number;
+  secondary: boolean;
+}
+
+interface DelayedPulse {
+  due: number;
+  x: number;
+  y: number;
+  power: number;
+}
+
+interface MagneticEntry {
+  tx: number;
+  ty: number;
+  sx: SpringChannel;
+  sy: SpringChannel;
+}
+
+export class AntigravityCursorController {
+  private options: ResolvedOptions;
+  private feel: FeelParams;
+  private destroyed = false;
+  private enabled = true;
+  private rafId: number | null = null;
+  private isAwake = false;
+  private lastTime = 0;
+  private idleFrames = 0;
+  private telemetryTick = 0;
+  private currentState = "STANDBY";
+  private isLight: boolean;
+
+  private width = 0;
+  private height = 0;
+  private dpr = 1;
+
+  private pointer = {
+    x: 0,
+    y: 0,
+    prevX: 0,
+    prevY: 0,
+    vx: 0,
+    vy: 0,
+    speed: 0,
+    inside: false,
+    down: false,
+    downAt: 0,
+    downX: 0,
+    downY: 0,
+    allowVortex: false,
+    charge: 0,
+    peakFlashed: false,
+    scrollKick: 0,
+    snapBounce: 0,
+  };
+
+  private core = { x: 0, y: 0, scale: 1, opacity: 0 };
+  private ring: {
+    x: SpringChannel;
+    y: SpringChannel;
+    w: SpringChannel;
+    h: SpringChannel;
+    radius: SpringChannel;
+    rotation: number;
+    scaleX: number;
+    scaleY: number;
+    opacity: number;
+  };
+
+  private hover: HoverState | null = null;
+  private magneticMap = new Map<HTMLElement, MagneticEntry>();
+  private activeTiltEl: HTMLElement | null = null;
+
+  private fieldDots: FieldNode[] = [];
+  private shockwaves: Shockwave[] = [];
+  private particles: Particle[] = [];
+  private delayedPulses: DelayedPulse[] = [];
+
+  private hostStyle!: HTMLStyleElement;
+  private host!: HTMLDivElement;
+  private shadow!: ShadowRoot;
+  private layerEl!: HTMLDivElement;
+  private canvas!: HTMLCanvasElement;
+  private ctx!: CanvasRenderingContext2D;
+  private ringEl!: HTMLDivElement;
+  private chargeSvgEl!: SVGSVGElement;
+  private chargeArcEl!: SVGCircleElement;
+  private coreEl!: HTMLDivElement;
+  private badgeEl!: HTMLDivElement;
+  private mql: MediaQueryList | null = null;
+
+  constructor(options?: AntigravityCursorOptions) {
+    this.options = { ...DEFAULT_OPTIONS, ...(options ?? {}) };
+    this.feel = FEEL_PRESETS[this.options.feel] ?? FEEL_PRESETS.silk;
+    this.enabled = this.options.enabled;
+    this.isLight = this.resolveIsLight();
+
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    this.pointer.x = this.pointer.prevX = this.core.x = this.width * 0.5;
+    this.pointer.y = this.pointer.prevY = this.core.y = this.height * 0.5;
+
+    this.ring = {
+      x: createSpring(this.pointer.x),
+      y: createSpring(this.pointer.y),
+      w: createSpring(this.options.ringSize),
+      h: createSpring(this.options.ringSize),
+      radius: createSpring(this.options.ringSize * 0.5),
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+      opacity: 0,
+    };
+
+    if ((this.options.respectReducedMotion && prefersReducedMotion()) || !isFinePointerDevice()) {
+      this.enabled = false;
+    }
+
+    this.mount();
+    this.attachEvents();
+    this.applyNativeCursorStyle(this.enabled && this.options.hideNativeCursor);
+  }
+
+  private resolveIsLight(): boolean {
+    if (this.options.theme === "light") return true;
+    if (this.options.theme === "dark") return false;
+    return detectPageIsLight();
+  }
+
+  private mount(): void {
+    this.hostStyle = document.createElement("style");
+    this.hostStyle.setAttribute("data-ag-cursor-host-style", "");
+    document.head.appendChild(this.hostStyle);
+
+    this.host = document.createElement("div");
+    this.host.setAttribute("data-ag-cursor-root", "");
+    this.host.setAttribute("aria-hidden", "true");
+    Object.assign(this.host.style, {
+      position: "fixed",
+      inset: "0",
+      width: "100vw",
+      height: "100vh",
+      pointerEvents: "none",
+      zIndex: String(this.options.zIndex),
+      overflow: "hidden",
+      contain: "strict",
+    });
+
+    this.shadow = this.host.attachShadow({ mode: "open" });
+    this.shadow.innerHTML = `
+      <style>
+        :host { all: initial; }
+        * { box-sizing: border-box; pointer-events: none; user-select: none; }
+        .ag-layer { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+        canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+        .ag-ring {
+          position: fixed;
+          top: 0;
+          left: 0;
+          border: 1.5px solid var(--ag-primary);
+          box-shadow:
+            0 0 14px color-mix(in srgb, var(--ag-primary) 24%, transparent),
+            inset 0 0 8px color-mix(in srgb, var(--ag-primary) 6%, transparent);
+          will-change: transform, width, height, border-radius, opacity;
+          opacity: 0;
+          transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .ag-ring[data-state="text"] {
+          border-width: 0;
+          background: linear-gradient(180deg, transparent 0%, var(--ag-primary) 20%, var(--ag-primary) 80%, transparent 100%);
+          box-shadow: 0 0 10px color-mix(in srgb, var(--ag-primary) 55%, transparent);
+        }
+        .ag-ring[data-state="snap"] {
+          border-color: color-mix(in srgb, var(--ag-primary) 88%, #ffffff);
+          background: color-mix(in srgb, var(--ag-primary) 5%, transparent);
+          box-shadow:
+            0 0 18px color-mix(in srgb, var(--ag-primary) 24%, transparent),
+            inset 0 0 10px color-mix(in srgb, var(--ag-primary) 7%, transparent);
+        }
+        .ag-ring[data-state="drag"],
+        .ag-ring[data-state="dragging"] {
+          border-style: dashed;
+          border-width: 1.5px;
+          background: color-mix(in srgb, var(--ag-primary) 6%, transparent);
+        }
+        .ag-ring[data-state="zoom"] {
+          border-width: 1.5px;
+          background: color-mix(in srgb, var(--ag-primary) 7%, transparent);
+          backdrop-filter: brightness(1.05);
+          -webkit-backdrop-filter: brightness(1.05);
+        }
+        .ag-ring[data-state="disabled"] {
+          border-color: rgba(148, 163, 184, 0.78);
+          background: rgba(148, 163, 184, 0.08);
+          box-shadow: none;
+        }
+        .ag-corners {
+          position: absolute;
+          inset: -4px;
+          opacity: 0;
+          transition: opacity 0.2s ease, inset 0.22s ease;
+        }
+        .ag-ring[data-state="snap"] .ag-corners,
+        .ag-ring[data-state="card"] .ag-corners {
+          opacity: 0.92;
+          inset: -3px;
+        }
+        .ag-corner {
+          position: absolute;
+          width: 7px;
+          height: 7px;
+          border-color: var(--ag-primary);
+          border-style: solid;
+          border-width: 0;
+        }
+        .ag-corner.tl { top: 0; left: 0; border-top-width: 1.75px; border-left-width: 1.75px; border-top-left-radius: 3px; }
+        .ag-corner.tr { top: 0; right: 0; border-top-width: 1.75px; border-right-width: 1.75px; border-top-right-radius: 3px; }
+        .ag-corner.bl { bottom: 0; left: 0; border-bottom-width: 1.75px; border-left-width: 1.75px; border-bottom-left-radius: 3px; }
+        .ag-corner.br { bottom: 0; right: 0; border-bottom-width: 1.75px; border-right-width: 1.75px; border-bottom-right-radius: 3px; }
+        .ag-glyph {
+          position: absolute;
+          inset: 0;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          opacity: 0;
+          transform: scale(0.75);
+          transition: opacity 0.16s ease, transform 0.2s ease;
+          color: var(--ag-primary);
+        }
+        .ag-ring[data-state="zoom"] .ag-glyph-zoom,
+        .ag-ring[data-state="drag"] .ag-glyph-drag,
+        .ag-ring[data-state="dragging"] .ag-glyph-drag,
+        .ag-ring[data-state="disabled"] .ag-glyph-disabled {
+          opacity: 1;
+          transform: scale(1);
+        }
+        .ag-ring[data-state="dragging"] .ag-glyph-drag { transform: scale(0.86); }
+        .ag-glyph-disabled { color: rgba(148, 163, 184, 0.92); }
+        .ag-ext {
+          position: absolute;
+          top: -8px;
+          right: -8px;
+          width: 16px;
+          height: 16px;
+          border-radius: 9999px;
+          background: var(--ag-primary);
+          color: #ffffff;
+          font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+          font-size: 10px;
+          font-weight: 700;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          box-shadow: 0 2px 8px color-mix(in srgb, var(--ag-primary) 45%, transparent);
+          opacity: 0;
+          transform: scale(0.5);
+          transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        .ag-ring[data-external="true"] .ag-ext { opacity: 1; transform: scale(1); }
+        .ag-charge-svg {
+          position: fixed;
+          top: 0;
+          left: 0;
+          width: 58px;
+          height: 58px;
+          margin-left: -29px;
+          margin-top: -29px;
+          opacity: 0;
+          will-change: transform, opacity;
+        }
+        .ag-charge-track {
+          fill: none;
+          stroke: color-mix(in srgb, var(--ag-primary) 22%, transparent);
+          stroke-width: 1.5;
+        }
+        .ag-charge-arc {
+          fill: none;
+          stroke: var(--ag-primary);
+          stroke-width: 2;
+          stroke-linecap: round;
+          stroke-dasharray: 150.8;
+          stroke-dashoffset: 150.8;
+          filter: drop-shadow(0 0 6px var(--ag-primary));
+        }
+        .ag-core {
+          position: fixed;
+          top: 0;
+          left: 0;
+          border-radius: 9999px;
+          background: var(--ag-primary);
+          box-shadow:
+            0 0 0 1.25px rgba(255, 255, 255, 0.9),
+            0 0 10px color-mix(in srgb, var(--ag-primary) 72%, transparent);
+          will-change: transform, opacity;
+          opacity: 0;
+        }
+        .ag-core[data-light="true"] {
+          box-shadow:
+            0 0 0 1.35px rgba(255, 255, 255, 0.92),
+            0 0 0 2.25px color-mix(in srgb, var(--ag-primary) 28%, transparent),
+            0 0 8px color-mix(in srgb, var(--ag-primary) 55%, transparent);
+        }
+        .ag-badge {
+          position: fixed;
+          top: 0;
+          left: 0;
+          padding: 3px 8px;
+          border-radius: 9999px;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+          font-size: 10.5px;
+          font-weight: 600;
+          letter-spacing: 0.05em;
+          line-height: 1.25;
+          color: #ffffff;
+          background: color-mix(in srgb, var(--ag-primary) 94%, #0f172a);
+          border: 1px solid rgba(255, 255, 255, 0.24);
+          box-shadow: 0 6px 18px color-mix(in srgb, var(--ag-primary) 34%, transparent);
+          white-space: nowrap;
+          opacity: 0;
+          transform: translate3d(-999px, -999px, 0) scale(0.86);
+          transition: opacity 0.16s ease;
+          will-change: transform, opacity;
+        }
+      </style>
+      <div class="ag-layer">
+        <canvas class="ag-canvas"></canvas>
+        <div class="ag-ring">
+          <div class="ag-corners">
+            <span class="ag-corner tl"></span>
+            <span class="ag-corner tr"></span>
+            <span class="ag-corner bl"></span>
+            <span class="ag-corner br"></span>
+          </div>
+          <div class="ag-glyph ag-glyph-zoom">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="ag-glyph ag-glyph-drag">
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+              <path d="M5.5 7L3 9L5.5 11M12.5 7L15 9L12.5 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div class="ag-glyph ag-glyph-disabled">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+              <path d="M3.2 10.8L10.8 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="ag-ext">↗</div>
+        </div>
+        <svg class="ag-charge-svg" viewBox="0 0 58 58">
+          <circle class="ag-charge-track" cx="29" cy="29" r="24"/>
+          <circle class="ag-charge-arc" cx="29" cy="29" r="24" transform="rotate(-90 29 29)"/>
+        </svg>
+        <div class="ag-core"></div>
+        <div class="ag-badge"></div>
+      </div>
+    `;
+
+    this.layerEl = this.shadow.querySelector(".ag-layer") as HTMLDivElement;
+    this.canvas = this.shadow.querySelector(".ag-canvas") as HTMLCanvasElement;
+    this.ctx = this.canvas.getContext("2d") as CanvasRenderingContext2D;
+    this.ringEl = this.shadow.querySelector(".ag-ring") as HTMLDivElement;
+    this.chargeSvgEl = this.shadow.querySelector(".ag-charge-svg") as SVGSVGElement;
+    this.chargeArcEl = this.shadow.querySelector(".ag-charge-arc") as SVGCircleElement;
+    this.coreEl = this.shadow.querySelector(".ag-core") as HTMLDivElement;
+    this.badgeEl = this.shadow.querySelector(".ag-badge") as HTMLDivElement;
+
+    this.syncVisualVars();
+    this.resizeCanvas();
+    this.buildAmbientField();
+    (document.body || document.documentElement).appendChild(this.host);
+  }
+
+  private syncVisualVars(): void {
+    const cs = this.options.coreSize;
+    this.layerEl.style.setProperty("--ag-primary", this.options.color);
+    this.layerEl.style.setProperty("--ag-secondary", this.options.secondaryColor);
+    this.coreEl.style.width = `${cs}px`;
+    this.coreEl.style.height = `${cs}px`;
+    this.coreEl.style.marginLeft = `${-cs * 0.5}px`;
+    this.coreEl.style.marginTop = `${-cs * 0.5}px`;
+    this.coreEl.dataset.light = String(this.isLight);
+  }
+
+  private applyNativeCursorStyle(hide: boolean): void {
+    if (!this.hostStyle) return;
+    if (hide && this.enabled) {
+      this.hostStyle.textContent = `
+        html, body, a, button, input, textarea, select, [role="button"], [draggable="true"],
+        [data-ag-cursor], [data-ag-magnetic], [data-ag-tilt], [data-ag-zoom] {
+          cursor: none !important;
+        }
+        [data-ag-cursor="native"], [data-ag-cursor="native"] *, iframe {
+          cursor: auto !important;
+        }
+      `;
+    } else {
+      this.hostStyle.textContent = "";
+    }
+  }
+
+  private resizeCanvas(): void {
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  }
+
+  private buildAmbientField(): void {
+    this.fieldDots = [];
+    const spacing = Math.round(42 / clamp(this.options.particleDensity, 0.5, 2));
+    const cols = Math.ceil(this.width / spacing);
+    const rows = Math.ceil(this.height / spacing);
+    const ox = (this.width - (cols - 1) * spacing) * 0.5;
+    const oy = (this.height - (rows - 1) * spacing) * 0.5;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const bx = ox + c * spacing;
+        const by = oy + r * spacing;
+        this.fieldDots.push({ bx, by, x: bx, y: by, vx: 0, vy: 0, energy: 0 });
+      }
+    }
+  }
+
+  private attachEvents(): void {
+    window.addEventListener("pointermove", this.onPointerMove, { passive: true });
+    window.addEventListener("pointerdown", this.onPointerDown, { passive: true });
+    window.addEventListener("pointerup", this.onPointerUp, { passive: true });
+    window.addEventListener("pointercancel", this.onPointerUp, { passive: true });
+    document.addEventListener("pointerleave", this.onPointerLeave, { passive: true });
+    document.addEventListener("pointerenter", this.onPointerEnter, { passive: true });
+    window.addEventListener("blur", this.onPointerLeave, { passive: true });
+    window.addEventListener("scroll", this.onScroll, { passive: true, capture: true });
+    window.addEventListener("resize", this.onResize, { passive: true });
+
+    if (window.matchMedia) {
+      this.mql = window.matchMedia("(prefers-color-scheme: dark)");
+      this.mql.addEventListener?.("change", this.onColorSchemeChange);
+    }
+  }
+
+  private detachEvents(): void {
+    window.removeEventListener("pointermove", this.onPointerMove);
+    window.removeEventListener("pointerdown", this.onPointerDown);
+    window.removeEventListener("pointerup", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerUp);
+    document.removeEventListener("pointerleave", this.onPointerLeave);
+    document.removeEventListener("pointerenter", this.onPointerEnter);
+    window.removeEventListener("blur", this.onPointerLeave);
+    window.removeEventListener("scroll", this.onScroll, true);
+    window.removeEventListener("resize", this.onResize);
+    this.mql?.removeEventListener?.("change", this.onColorSchemeChange);
+  }
+
+  private emitTelemetry(awake: boolean): void {
+    this.options.onTelemetry?.({
+      state: this.currentState,
+      speed: Math.round(this.pointer.speed * 60),
+      awake,
+      mode: this.options.mode,
+      feel: this.options.feel,
+    });
+  }
+
+  private wake(): void {
+    this.idleFrames = 0;
+    if (!this.isAwake && !this.destroyed) {
+      this.isAwake = true;
+      this.lastTime = performance.now();
+      this.emitTelemetry(true);
+      this.rafId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  private onColorSchemeChange = (): void => {
+    if (this.options.theme === "auto") {
+      this.isLight = this.resolveIsLight();
+      this.syncVisualVars();
+    }
+  };
+
+  private onResize = (): void => {
+    this.resizeCanvas();
+    this.buildAmbientField();
+    this.wake();
+  };
+
+  private onScroll = (): void => {
+    if (!this.enabled) return;
+    if (this.hover?.type === "snap") {
+      this.hover = null;
+    }
+    this.resetActiveTilt();
+    this.pointer.scrollKick = clamp(this.pointer.scrollKick + 0.55, 0, 1);
+    this.wake();
+  };
+
+  private onPointerEnter = (e: PointerEvent): void => {
+    if (!this.enabled || e.pointerType !== "mouse") return;
+    this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
+    this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
+    this.ring.x.v = e.clientX;
+    this.ring.y.v = e.clientY;
+    this.ring.x.vel = 0;
+    this.ring.y.vel = 0;
+    this.pointer.inside = true;
+    this.wake();
+  };
+
+  private onPointerLeave = (): void => {
+    this.pointer.inside = false;
+    this.pointer.down = false;
+    this.pointer.charge = 0;
+    this.hover = null;
+    this.releaseAllMagnetic();
+    this.resetActiveTilt();
+    this.wake();
+  };
+
+  private inspectTarget(rawTarget: EventTarget | null, clientX: number, clientY: number): HoverState | null {
+    if (!(rawTarget instanceof Element)) return null;
+    if (rawTarget === document.documentElement || rawTarget === document.body) return null;
+
+    const disabledEl = rawTarget.closest(DISABLED_SELECTOR) as HTMLElement | null;
+    if (disabledEl) {
+      return { type: "disabled", el: disabledEl, label: disabledEl.getAttribute("data-ag-label") ?? "" };
+    }
+
+    const explicit = rawTarget.closest("[data-ag-cursor], [data-ag-magnetic], [data-ag-tilt], [data-ag-zoom]") as HTMLElement | null;
+    if (explicit) {
+      const modeAttr = explicit.getAttribute("data-ag-cursor");
+      const label = explicit.getAttribute("data-ag-label") ?? "";
+      const isExt = explicit.tagName === "A" && explicit.getAttribute("target") === "_blank";
+      if (modeAttr === "hide" || modeAttr === "native") return { type: "hide", el: explicit, label: "" };
+      if (modeAttr === "zoom" || explicit.hasAttribute("data-ag-zoom")) return { type: "zoom", el: explicit, label };
+      if (modeAttr === "drag") return { type: "drag", el: explicit, label };
+      if (modeAttr === "text") return { type: "text", el: explicit, label, beamH: measureTextBeamHeight(explicit) };
+      if (explicit.hasAttribute("data-ag-tilt") || modeAttr === "card") return { type: "card", el: explicit, label };
+      if (explicit.hasAttribute("data-ag-magnetic") || modeAttr === "magnetic") {
+        return { type: "snap", el: explicit, label, magnetic: true, external: isExt };
+      }
+      if (modeAttr === "pointer") return { type: "pointer", el: explicit, label, external: isExt };
+    }
+
+    if (!this.options.autoDetectElements) return null;
+    if (rawTarget.tagName === "IFRAME") return { type: "hide", el: rawTarget as HTMLElement, label: "" };
+
+    const draggable = rawTarget.closest('[draggable="true"]') as HTMLElement | null;
+    if (draggable) {
+      return { type: "drag", el: draggable, label: draggable.getAttribute("data-ag-label") ?? "" };
+    }
+
+    const textInput = rawTarget.closest(TEXT_INPUT_SELECTOR) as HTMLElement | null;
+    if (textInput) {
+      return { type: "text", el: textInput, label: "", beamH: measureTextBeamHeight(textInput) };
+    }
+
+    const interactive = rawTarget.closest(INTERACTIVE_SELECTOR) as HTMLElement | null;
+    if (interactive) {
+      if (interactive.matches('input[type="range"]')) {
+        return { type: "drag", el: interactive, label: "" };
+      }
+      const rect = interactive.getBoundingClientRect();
+      const isExt = interactive.tagName === "A" && interactive.getAttribute("target") === "_blank";
+      const label = interactive.getAttribute("data-ag-label") ?? "";
+      if (rect.width > 12 && rect.height > 12 && rect.width <= 260 && rect.height <= 74) {
+        return {
+          type: "snap",
+          el: interactive,
+          label,
+          magnetic: interactive.hasAttribute("data-ag-magnetic"),
+          external: isExt,
+        };
+      }
+      return { type: "pointer", el: interactive, label, external: isExt };
+    }
+
+    const textHost = rawTarget.closest(TEXT_CONTENT_SELECTOR);
+    if (textHost && isPointOverActualText(clientX, clientY, textHost)) {
+      return { type: "text", el: rawTarget as HTMLElement, label: "", beamH: measureTextBeamHeight(rawTarget) };
+    }
+
+    return null;
+  }
+
+  private resetActiveTilt(): void {
+    if (this.activeTiltEl) {
+      this.activeTiltEl.style.transform = "";
+      this.activeTiltEl.style.setProperty("--ag-spot-opacity", "0");
+      this.activeTiltEl = null;
+    }
+  }
+
+  private releaseAllMagnetic(): void {
+    for (const [, st] of this.magneticMap) {
+      st.tx = 0;
+      st.ty = 0;
+    }
+  }
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (!this.enabled || e.pointerType !== "mouse") return;
+    if (!this.pointer.inside) {
+      this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
+      this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
+      this.ring.x.v = e.clientX;
+      this.ring.y.v = e.clientY;
+      this.pointer.inside = true;
+    }
+    this.pointer.x = e.clientX;
+    this.pointer.y = e.clientY;
+
+    if (this.pointer.down && this.pointer.allowVortex) {
+      const dragDist = Math.hypot(e.clientX - this.pointer.downX, e.clientY - this.pointer.downY);
+      const sel = window.getSelection?.()?.toString();
+      if (dragDist > 16 || (sel && sel.length > 0)) {
+        this.pointer.allowVortex = false;
+      }
+    }
+
+    const nextHover = this.inspectTarget(e.target, e.clientX, e.clientY);
+    const prevEl = this.hover?.el ?? null;
+    const nextEl = nextHover?.el ?? null;
+
+    if (prevEl !== nextEl) {
+      if (this.activeTiltEl && this.activeTiltEl !== nextEl) {
+        this.resetActiveTilt();
+      }
+      if (prevEl && this.magneticMap.has(prevEl)) {
+        const st = this.magneticMap.get(prevEl)!;
+        st.tx = 0;
+        st.ty = 0;
+      }
+    }
+    this.hover = nextHover;
+
+    if (this.options.tiltCards && nextHover?.type === "card") {
+      const el = nextHover.el;
+      const r = el.getBoundingClientRect();
+      const lx = e.clientX - r.left;
+      const ly = e.clientY - r.top;
+      const nx = lx / Math.max(1, r.width) - 0.5;
+      const ny = ly / Math.max(1, r.height) - 0.5;
+      const maxDeg = parseFloat(el.getAttribute("data-ag-tilt-max") ?? "") || 10;
+      el.style.setProperty("--ag-mx", `${lx.toFixed(1)}px`);
+      el.style.setProperty("--ag-my", `${ly.toFixed(1)}px`);
+      el.style.setProperty("--ag-spot-opacity", "1");
+      el.style.transform = `perspective(720px) rotateX(${(-ny * maxDeg).toFixed(2)}deg) rotateY(${(nx * maxDeg).toFixed(2)}deg) translateY(-4px)`;
+      this.activeTiltEl = el;
+    }
+
+    if (this.options.magneticPull && nextHover?.magnetic) {
+      const el = nextHover.el;
+      let st = this.magneticMap.get(el);
+      if (!st) {
+        st = { tx: 0, ty: 0, sx: createSpring(0), sy: createSpring(0) };
+        this.magneticMap.set(el, st);
+      }
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width * 0.5 - st.sx.v;
+      const cy = r.top + r.height * 0.5 - st.sy.v;
+      const strength = parseFloat(el.getAttribute("data-ag-magnetic") ?? "") || 0.24;
+      st.tx = clamp((e.clientX - cx) * strength, -18, 18);
+      st.ty = clamp((e.clientY - cy) * strength, -14, 14);
+    }
+
+    this.wake();
+  };
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (!this.enabled || e.pointerType !== "mouse" || e.button !== 0) return;
+    this.pointer.x = e.clientX;
+    this.pointer.y = e.clientY;
+    this.pointer.down = true;
+    this.pointer.downAt = performance.now();
+    this.pointer.downX = e.clientX;
+    this.pointer.downY = e.clientY;
+    this.pointer.peakFlashed = false;
+
+    if (this.hover?.type === "snap") {
+      this.pointer.snapBounce = 1;
+    }
+
+    const blockedForVortex =
+      this.hover !== null &&
+      (this.hover.type === "text" ||
+        this.hover.type === "snap" ||
+        this.hover.type === "drag" ||
+        this.hover.type === "disabled" ||
+        this.hover.type === "hide");
+
+    this.pointer.allowVortex = Boolean(
+      this.options.enableVortex && this.options.mode !== "minimal" && !blockedForVortex,
+    );
+
+    if (this.hover?.type !== "disabled") {
+      this.pulse(e.clientX, e.clientY, 0.72, false);
+    }
+    this.wake();
+  };
+
+  private onPointerUp = (): void => {
+    if (!this.pointer.down) return;
+    const heldMs = performance.now() - this.pointer.downAt;
+    if (this.pointer.allowVortex && heldMs > 200 && this.pointer.charge > 0.1) {
+      const power = 1 + this.pointer.charge * 1.5;
+      this.pulse(this.pointer.x, this.pointer.y, power, true);
+      if (this.options.enableParticles) {
+        const count = Math.round(16 + this.pointer.charge * 20);
+        for (let i = 0; i < count; i++) {
+          this.spawnParticle(this.pointer.x, this.pointer.y, 0, 0, true);
+        }
+      }
+      for (let i = 0; i < this.fieldDots.length; i++) {
+        const n = this.fieldDots[i];
+        const dx = n.x - this.pointer.x;
+        const dy = n.y - this.pointer.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        if (dist < 200) {
+          const push = (1 - dist / 200) * (10 + this.pointer.charge * 16);
+          n.vx += (dx / dist) * push;
+          n.vy += (dy / dist) * push;
+          n.energy = 1;
+        }
+      }
+    }
+    this.pointer.down = false;
+    this.pointer.allowVortex = false;
+    this.wake();
+  };
+
+  private spawnParticle(x: number, y: number, vx: number, vy: number, burst: boolean): void {
+    if (this.particles.length > 150) return;
+    const angle = Math.random() * Math.PI * 2;
+    const spd = burst ? 1.8 + Math.random() * 4.2 : 0.15 + Math.random() * 0.5;
+    this.particles.push({
+      x,
+      y,
+      vx: burst ? Math.cos(angle) * spd : -vx * 0.08 + (Math.random() - 0.5) * 0.5,
+      vy: burst ? Math.sin(angle) * spd : -vy * 0.08 - 0.28 - Math.random() * 0.35,
+      size: burst ? 1.7 + Math.random() * 2.1 : 1.1 + Math.random() * 1.4,
+      life: 1,
+      decay: burst ? 0.019 + Math.random() * 0.014 : 0.024 + Math.random() * 0.018,
+      secondary: Math.random() > 0.45,
+    });
+  }
+
+  public pulse(x?: number, y?: number, power = 1, harmonic = false): void {
+    if (!this.enabled) return;
+    const px = x ?? this.pointer.x;
+    const py = y ?? this.pointer.y;
+    this.shockwaves.push({
+      x: px,
+      y: py,
+      r: 6,
+      maxR: 92 + power * 115,
+      speed: 4.6 + power * 3.1,
+      alpha: 0.72,
+      power,
+      secondary: false,
+    });
+    if (harmonic) {
+      this.delayedPulses.push({ due: performance.now() + 75, x: px, y: py, power: power * 0.68 });
+    }
+    this.wake();
+  }
+
+  private tick = (now: number): void => {
+    if (this.destroyed) return;
+    const dt = Math.min((now - this.lastTime) / 16.6667, 2.2);
+    this.lastTime = now;
+
+    const ptr = this.pointer;
+    const ring = this.ring;
+    const core = this.core;
+    const feel = this.feel;
+
+    for (let i = this.delayedPulses.length - 1; i >= 0; i--) {
+      if (now >= this.delayedPulses[i].due) {
+        const dp = this.delayedPulses.splice(i, 1)[0];
+        this.shockwaves.push({
+          x: dp.x,
+          y: dp.y,
+          r: 4,
+          maxR: 80 + dp.power * 95,
+          speed: 4.0 + dp.power * 2.4,
+          alpha: 0.48,
+          power: dp.power,
+          secondary: true,
+        });
+      }
+    }
+
+    const dvx = ptr.x - ptr.prevX;
+    const dvy = ptr.y - ptr.prevY;
+    ptr.vx += (dvx - ptr.vx) * 0.4;
+    ptr.vy += (dvy - ptr.vy) * 0.4;
+    ptr.prevX = ptr.x;
+    ptr.prevY = ptr.y;
+    ptr.speed = Math.hypot(ptr.vx, ptr.vy);
+    ptr.scrollKick *= Math.pow(0.84, dt);
+    ptr.snapBounce *= Math.pow(0.78, dt);
+
+    if (ptr.down && ptr.allowVortex && ptr.inside) {
+      const held = Math.max(0, now - ptr.downAt - 160);
+      ptr.charge = clamp(held / 720, 0, 1);
+      if (ptr.charge >= 0.99 && !ptr.peakFlashed) {
+        ptr.peakFlashed = true;
+        this.shockwaves.push({
+          x: core.x,
+          y: core.y,
+          r: 18,
+          maxR: 56,
+          speed: 3.4,
+          alpha: 0.62,
+          power: 0.4,
+          secondary: true,
+        });
+      }
+    } else {
+      ptr.charge += (0 - ptr.charge) * 0.22 * dt;
+    }
+
+    if (this.enabled && this.options.enableParticles && ptr.inside && this.options.mode !== "minimal") {
+      const speedThreshold = this.options.mode === "orbit" ? 1.0 : 5.2;
+      if (ptr.speed > speedThreshold) {
+        this.spawnParticle(ptr.x, ptr.y, ptr.vx, ptr.vy, false);
+      }
+    }
+
+    let magneticActive = false;
+    for (const [el, st] of this.magneticMap) {
+      stepSpring(st.sx, st.tx, feel.magStiff, feel.magDamp, dt);
+      stepSpring(st.sy, st.ty, feel.magStiff, feel.magDamp, dt);
+      const moving =
+        Math.abs(st.sx.v) > 0.05 ||
+        Math.abs(st.sy.v) > 0.05 ||
+        Math.abs(st.sx.vel) > 0.04 ||
+        Math.abs(st.sy.vel) > 0.04 ||
+        Math.abs(st.tx) > 0.05 ||
+        Math.abs(st.ty) > 0.05;
+      if (moving) {
+        el.style.transform = `translate3d(${st.sx.v.toFixed(2)}px, ${st.sy.v.toFixed(2)}px, 0)`;
+        magneticActive = true;
+      } else {
+        el.style.transform = "";
+        this.magneticMap.delete(el);
+      }
+    }
+
+    const hiddenByTarget = this.hover?.type === "hide";
+    const showCursor = this.enabled && ptr.inside && !hiddenByTarget;
+
+    core.x += (ptr.x - core.x) * 0.62 * dt;
+    core.y += (ptr.y - core.y) * 0.62 * dt;
+
+    let targetX = ptr.x;
+    let targetY = ptr.y;
+    let targetW = this.options.ringSize;
+    let targetH = this.options.ringSize;
+    let targetR = this.options.ringSize * 0.5;
+    let targetRot = 0;
+    let targetSX = 1;
+    let targetSY = 1;
+    let targetCoreOpacity = showCursor ? 1 : 0;
+    let targetRingOpacity = showCursor ? 1 : 0;
+    let ringState = "default";
+    let isExternal = false;
+
+    if (ptr.charge > 0.06) {
+      ringState = "vortex";
+      const shrink = this.options.ringSize - ptr.charge * 12;
+      targetW = shrink;
+      targetH = shrink;
+      targetR = shrink * 0.5;
+      targetRot = (now * 0.25) % 360;
+    } else if (this.hover?.type === "disabled") {
+      ringState = "disabled";
+      targetW = 28;
+      targetH = 28;
+      targetR = 14;
+      targetCoreOpacity = 0;
+    } else if (this.hover?.type === "snap" && this.hover.el.isConnected) {
+      ringState = "snap";
+      isExternal = Boolean(this.hover.external);
+      const rect = this.hover.el.getBoundingClientRect();
+      const cs = getComputedStyle(this.hover.el);
+      const br = parseFloat(cs.borderTopLeftRadius) || 10;
+      const bouncePad = ptr.snapBounce * 4;
+      targetX = rect.left + rect.width * 0.5;
+      targetY = rect.top + rect.height * 0.5;
+      targetW = rect.width + 8 + bouncePad;
+      targetH = rect.height + 8 + bouncePad;
+      targetR = Math.min(br + 4, Math.min(targetW, targetH) * 0.5);
+      targetCoreOpacity = showCursor ? 0.55 : 0;
+    } else if (this.hover?.type === "text") {
+      ringState = "text";
+      targetW = 2.5;
+      targetH = this.hover.beamH ?? 22;
+      targetR = 3;
+      targetRot = clamp(ptr.vx * 1.2, -12, 12);
+      targetCoreOpacity = 0;
+    } else if (this.hover?.type === "drag") {
+      ringState = ptr.down ? "dragging" : "drag";
+      const sz = ptr.down ? this.options.ringSize * 1.15 : this.options.ringSize * 1.38;
+      targetW = sz;
+      targetH = sz;
+      targetR = sz * 0.5;
+      targetCoreOpacity = 0;
+    } else if (this.hover?.type === "zoom") {
+      ringState = "zoom";
+      targetW = this.options.ringSize * 1.56;
+      targetH = this.options.ringSize * 1.56;
+      targetR = targetW * 0.5;
+      targetCoreOpacity = 0;
+    } else if (this.hover?.type === "card") {
+      ringState = "card";
+      targetW = this.options.ringSize * 1.32;
+      targetH = this.options.ringSize * 1.32;
+      targetR = 14;
+    } else if (this.hover?.type === "pointer") {
+      ringState = "hover";
+      isExternal = Boolean(this.hover.external);
+      targetW = this.options.ringSize * 1.36;
+      targetH = this.options.ringSize * 1.36;
+      targetR = targetW * 0.5;
+    } else {
+      const stretch = clamp(ptr.speed * feel.stretchGain, 0, 0.44);
+      targetSX = 1 + stretch;
+      targetSY = 1 / Math.sqrt(targetSX);
+      if (ptr.speed > 0.8) {
+        targetRot = Math.atan2(ptr.vy, ptr.vx) * (180 / Math.PI);
+      }
+    }
+
+    if (ptr.down && ptr.charge <= 0.06 && ringState !== "snap" && ringState !== "dragging") {
+      targetSX *= 0.86;
+      targetSY *= 0.86;
+    }
+
+    targetRingOpacity *= 1 - ptr.scrollKick * 0.45;
+
+    const posStiff = ringState === "snap" ? Math.min(0.42, feel.posStiff * 1.35) : feel.posStiff;
+    stepSpring(ring.x, targetX, posStiff, feel.posDamp, dt);
+    stepSpring(ring.y, targetY, posStiff, feel.posDamp, dt);
+    stepSpring(ring.w, targetW, feel.sizeStiff, feel.sizeDamp, dt);
+    stepSpring(ring.h, targetH, feel.sizeStiff, feel.sizeDamp, dt);
+    stepSpring(ring.radius, targetR, feel.sizeStiff, feel.sizeDamp, dt);
+
+    ring.scaleX += (targetSX - ring.scaleX) * 0.24 * dt;
+    ring.scaleY += (targetSY - ring.scaleY) * 0.24 * dt;
+    ring.opacity += (targetRingOpacity - ring.opacity) * 0.25 * dt;
+    core.opacity += (targetCoreOpacity - core.opacity) * 0.28 * dt;
+    core.scale += ((ptr.down ? (ptr.charge > 0.06 ? 1.15 + ptr.charge * 0.8 : 0.78) : 1) - core.scale) * 0.26 * dt;
+
+    let dRot = targetRot - ring.rotation;
+    while (dRot > 180) dRot -= 360;
+    while (dRot < -180) dRot += 360;
+    ring.rotation += dRot * 0.24 * dt;
+
+    const safeW = Math.max(2, ring.w.v);
+    const safeH = Math.max(2, ring.h.v);
+    const safeR = Math.max(0, ring.radius.v);
+
+    this.ringEl.dataset.state = ringState;
+    this.ringEl.dataset.external = String(isExternal);
+    this.ringEl.style.opacity = ring.opacity.toFixed(3);
+    this.ringEl.style.width = `${safeW.toFixed(1)}px`;
+    this.ringEl.style.height = `${safeH.toFixed(1)}px`;
+    this.ringEl.style.borderRadius = `${safeR.toFixed(1)}px`;
+    this.ringEl.style.transform =
+      `translate3d(${(ring.x.v - safeW * 0.5).toFixed(2)}px, ${(ring.y.v - safeH * 0.5).toFixed(2)}px, 0) ` +
+      `rotate(${ring.rotation.toFixed(2)}deg) scale(${ring.scaleX.toFixed(3)}, ${ring.scaleY.toFixed(3)})`;
+
+    const chargeVis = ptr.charge > 0.03 ? Math.min(1, ptr.charge * 3.5) : 0;
+    this.chargeSvgEl.style.opacity = chargeVis.toFixed(3);
+    if (chargeVis > 0.01) {
+      const arcScale = 1.12 - ptr.charge * 0.16;
+      this.chargeSvgEl.style.transform = `translate3d(${core.x.toFixed(1)}px, ${core.y.toFixed(1)}px, 0) scale(${arcScale.toFixed(3)})`;
+      this.chargeArcEl.style.strokeDashoffset = (150.8 * (1 - ptr.charge)).toFixed(2);
+    }
+
+    this.coreEl.style.opacity = core.opacity.toFixed(3);
+    this.coreEl.style.transform = `translate3d(${core.x.toFixed(2)}px, ${core.y.toFixed(2)}px, 0) scale(${core.scale.toFixed(3)})`;
+
+    const label = showCursor && this.hover?.label ? this.hover.label : "";
+    if (label) {
+      if (this.badgeEl.textContent !== label) this.badgeEl.textContent = label;
+      this.badgeEl.style.opacity = "1";
+      this.badgeEl.style.transform = `translate3d(${(core.x + 18).toFixed(1)}px, ${(core.y - 28).toFixed(1)}px, 0) scale(1)`;
+    } else {
+      this.badgeEl.style.opacity = "0";
+    }
+
+    this.currentState = !showCursor ? "STANDBY" : ringState.toUpperCase();
+    this.telemetryTick += 1;
+    if (this.telemetryTick % 5 === 0) {
+      this.emitTelemetry(true);
+    }
+
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.width, this.height);
+    const isFieldMode = this.options.mode === "repel" || this.options.mode === "attract";
+    let fieldMoving = false;
+
+    if (showCursor && this.options.mode !== "minimal") {
+      const auraR = 82 + ptr.charge * 72;
+      const grad = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, auraR);
+      ctx.save();
+      ctx.globalAlpha = this.isLight ? 0.065 + ptr.charge * 0.09 : 0.11 + ptr.charge * 0.13;
+      grad.addColorStop(0, this.options.color);
+      grad.addColorStop(1, "transparent");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(core.x, core.y, auraR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.r += sw.speed * dt;
+      sw.alpha *= Math.pow(0.92, dt);
+      if (sw.r >= sw.maxR || sw.alpha < 0.02) {
+        this.shockwaves.splice(i, 1);
+        continue;
+      }
+      ctx.save();
+      ctx.strokeStyle = sw.secondary ? this.options.secondaryColor : this.options.color;
+      ctx.globalAlpha = sw.alpha * (this.isLight ? 0.45 : 0.68);
+      ctx.lineWidth = sw.secondary ? 1.1 : 1.4 + sw.power * 0.5;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (this.options.enableParticles && isFieldMode) {
+      const revealR = ptr.charge > 0.05 ? 155 + ptr.charge * 65 : 138;
+      const influenceR = ptr.charge > 0.05 ? 140 + ptr.charge * 60 : 120;
+
+      for (let i = 0; i < this.fieldDots.length; i++) {
+        const n = this.fieldDots[i];
+        const dxBase = n.bx - core.x;
+        const dyBase = n.by - core.y;
+        const distBaseSq = dxBase * dxBase + dyBase * dyBase;
+        const isExcited = n.energy > 0.02 || Math.abs(n.x - n.bx) > 0.15 || Math.abs(n.y - n.by) > 0.15;
+
+        if (!isExcited && (!showCursor || distBaseSq > revealR * revealR) && this.shockwaves.length === 0) {
+          continue;
+        }
+
+        if (showCursor) {
+          const dx = n.x - core.x;
+          const dy = n.y - core.y;
+          const dist = Math.hypot(dx, dy) || 0.001;
+          if (dist < influenceR) {
+            const t = 1 - dist / influenceR;
+            const smoothT = t * t;
+            n.energy = Math.max(n.energy, smoothT);
+            if (ptr.charge > 0.06) {
+              const pull = smoothT * (0.95 + ptr.charge * 2.0) * dt;
+              const swirl = smoothT * (1.25 + ptr.charge * 2.5) * dt;
+              n.vx += (-dx / dist) * pull + (-dy / dist) * swirl;
+              n.vy += (-dy / dist) * pull + (dx / dist) * swirl;
+            } else if (this.options.mode === "repel") {
+              const force = smoothT * 2.25 * dt;
+              n.vx += (dx / dist) * force;
+              n.vy += (dy / dist) * force;
+            } else {
+              const force = smoothT * 1.55 * dt;
+              n.vx -= (dx / dist) * force;
+              n.vy -= (dy / dist) * force;
+            }
+          }
+        }
+
+        for (let s = 0; s < this.shockwaves.length; s++) {
+          const sw = this.shockwaves[s];
+          const dx = n.x - sw.x;
+          const dy = n.y - sw.y;
+          const dist = Math.hypot(dx, dy) || 0.001;
+          const band = Math.abs(dist - sw.r);
+          if (band < 22) {
+            const push = (1 - band / 22) * sw.alpha * 2.1 * sw.power * dt;
+            n.vx += (dx / dist) * push;
+            n.vy += (dy / dist) * push;
+            n.energy = Math.max(n.energy, (1 - band / 22) * sw.alpha);
+          }
+        }
+
+        n.vx += (n.bx - n.x) * 0.092 * dt;
+        n.vy += (n.by - n.y) * 0.092 * dt;
+        const damp = Math.pow(0.82, dt);
+        n.vx *= damp;
+        n.vy *= damp;
+        n.x += n.vx * dt;
+        n.y += n.vy * dt;
+        n.energy *= Math.pow(0.91, dt);
+
+        const distFromCore = Math.hypot(n.x - core.x, n.y - core.y);
+        const proxAlpha = showCursor ? clamp(1 - distFromCore / revealR, 0, 1) : 0;
+        const vis = Math.max(proxAlpha * 0.55, n.energy * 0.85);
+        if (Math.abs(n.vx) > 0.04 || Math.abs(n.vy) > 0.04 || (n.energy > 0.03 && !showCursor)) {
+          fieldMoving = true;
+        }
+
+        if (vis > 0.02) {
+          if (showCursor && n.energy > 0.3 && distFromCore < 88) {
+            ctx.save();
+            ctx.strokeStyle = this.options.color;
+            ctx.globalAlpha = n.energy * (1 - distFromCore / 88) * (this.isLight ? 0.28 : 0.38);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(n.x, n.y);
+            ctx.lineTo(core.x, core.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.fillStyle = n.energy > 0.16 ? this.options.color : this.options.secondaryColor;
+          ctx.globalAlpha = vis * (this.isLight ? 0.65 : 0.82);
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, 1.3 + n.energy * 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    if (this.options.enableParticles) {
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= Math.pow(0.96, dt);
+        p.vy *= Math.pow(0.96, dt);
+        p.life -= p.decay * dt;
+        if (p.life <= 0) {
+          this.particles.splice(i, 1);
+          continue;
+        }
+        ctx.fillStyle = p.secondary ? this.options.secondaryColor : this.options.color;
+        ctx.globalAlpha = p.life * (this.isLight ? 0.58 : 0.84);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    const springSettled =
+      Math.abs(ring.x.v - targetX) < 0.15 &&
+      Math.abs(ring.x.vel) < 0.08 &&
+      Math.abs(ring.y.v - targetY) < 0.15 &&
+      Math.abs(ring.y.vel) < 0.08 &&
+      Math.abs(ring.w.v - targetW) < 0.15 &&
+      Math.abs(ring.w.vel) < 0.08 &&
+      Math.abs(ring.h.v - targetH) < 0.15 &&
+      Math.abs(ring.h.vel) < 0.08;
+
+    const isSettled =
+      ptr.speed < 0.05 &&
+      !ptr.down &&
+      ptr.charge < 0.01 &&
+      ptr.scrollKick < 0.01 &&
+      ptr.snapBounce < 0.01 &&
+      springSettled &&
+      Math.abs(ring.scaleX - targetSX) < 0.005 &&
+      Math.abs(ring.opacity - targetRingOpacity) < 0.01 &&
+      this.shockwaves.length === 0 &&
+      this.delayedPulses.length === 0 &&
+      this.particles.length === 0 &&
+      !magneticActive &&
+      !fieldMoving;
+
+    if (isSettled) {
+      this.idleFrames += 1;
+    } else {
+      this.idleFrames = 0;
+    }
+
+    if (this.idleFrames > 14) {
+      this.isAwake = false;
+      this.rafId = null;
+      this.emitTelemetry(false);
+      return;
+    }
+
+    this.rafId = requestAnimationFrame(this.tick);
+  };
+
+  public applyPreferences(prefs: AntigravityCursorPreferences): void {
+    const modeChanged = this.options.mode !== prefs.mode;
+    this.options.mode = prefs.mode;
+    this.options.feel = prefs.feel;
+    this.feel = FEEL_PRESETS[prefs.feel] ?? FEEL_PRESETS.silk;
+    this.options.color = prefs.color;
+    this.options.secondaryColor = prefs.secondaryColor;
+    this.options.hideNativeCursor = prefs.hideNativeCursor;
+    this.options.enableParticles = prefs.enableParticles;
+    this.options.enableVortex = prefs.enableVortex;
+    this.syncVisualVars();
+    this.setEnabled(prefs.enabled);
+    if (modeChanged && this.enabled && this.pointer.inside) {
+      this.pulse(this.pointer.x, this.pointer.y, 0.72, false);
+    }
+  }
+
+  public setEnabled(flag: boolean): void {
+    const canEnable = (!this.options.respectReducedMotion || !prefersReducedMotion()) && isFinePointerDevice();
+    this.enabled = Boolean(flag) && canEnable;
+    this.applyNativeCursorStyle(this.enabled && this.options.hideNativeCursor);
+    if (!this.enabled) {
+      this.releaseAllMagnetic();
+      this.resetActiveTilt();
+      this.ringEl.style.opacity = "0";
+      this.coreEl.style.opacity = "0";
+      this.badgeEl.style.opacity = "0";
+      this.chargeSvgEl.style.opacity = "0";
+      this.ctx.clearRect(0, 0, this.width, this.height);
+      this.currentState = "PAUSED";
+      this.emitTelemetry(false);
+    }
+    this.wake();
+  }
+
+  public destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.detachEvents();
+    this.releaseAllMagnetic();
+    this.resetActiveTilt();
+    this.host.remove();
+    this.hostStyle.remove();
+  }
+}
