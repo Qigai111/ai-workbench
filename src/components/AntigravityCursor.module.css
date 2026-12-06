@@ -8,7 +8,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
 }
@@ -32,6 +32,51 @@
 .labelGroup span {
   font-size: 12.5px;
   color: var(--muted);
+}
+
+/* Tactile pill switch */
+.switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel-strong);
+  flex-shrink: 0;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.switchOn {
+  background: var(--cyan);
+  border-color: var(--cyan);
+}
+
+.switchThumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgb(18 46 39 / 22%);
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.switchOn .switchThumb {
+  transform: translateX(18px);
+}
+
+.configBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: opacity 0.2s ease;
+}
+
+.configBodyMuted {
+  opacity: 0.56;
 }
 
 .chips {
@@ -72,13 +117,6 @@
   flex-shrink: 0;
 }
 
-.toggle {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--cyan);
-  flex-shrink: 0;
-}
-
 .section {
   display: flex;
   flex-direction: column;
@@ -91,10 +129,52 @@
   color: var(--muted);
 }
 
+/* Inline tactile playground strip */
+.playground {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--accent-line);
+  background: var(--panel-soft);
+}
+
+.playgroundHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.playgroundHead strong {
+  color: var(--forest);
+  font-weight: 600;
+}
+
+.playgroundRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.sampleText {
+  font-size: 13.5px;
+  color: var(--text);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
 .shortcuts {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
   background: var(--panel-soft);

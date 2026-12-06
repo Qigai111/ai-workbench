@@ -519,7 +519,7 @@ export class AntigravityCursorController {
           opacity: 0;
           transition: opacity 0.2s ease, inset 0.22s ease;
         }
-        .ag-ring[data-state="snap"] .ag-corners,
+        .ag-ring[data-state="snap"][data-brackets="true"] .ag-corners,
         .ag-ring[data-state="card"] .ag-corners {
           opacity: 0.92;
           inset: -3px;
@@ -760,6 +760,7 @@ export class AntigravityCursorController {
     window.addEventListener("blur", this.onPointerLeave, { passive: true });
     window.addEventListener("pagehide", this.onPointerLeave, { passive: true });
     window.addEventListener("pageshow", this.onPageShow, { passive: true });
+    window.addEventListener("close", this.onDialogClose, true);
     window.addEventListener("scroll", this.onScroll, { passive: true, capture: true });
     window.addEventListener("resize", this.onResize, { passive: true });
 
@@ -781,6 +782,7 @@ export class AntigravityCursorController {
     window.removeEventListener("blur", this.onPointerLeave);
     window.removeEventListener("pagehide", this.onPointerLeave);
     window.removeEventListener("pageshow", this.onPageShow);
+    window.removeEventListener("close", this.onDialogClose, true);
     window.removeEventListener("scroll", this.onScroll, true);
     window.removeEventListener("resize", this.onResize);
     this.mql?.removeEventListener?.("change", this.onColorSchemeChange);
@@ -847,6 +849,29 @@ export class AntigravityCursorController {
     this.syncNativeCursorVisibility();
     this.wake();
   };
+
+  private onDialogClose = (): void => {
+    // 弹窗关闭后在下一微任务重新评估 Top Layer 与系统指针状态
+    queueMicrotask(() => {
+      if (this.destroyed) return;
+      if (this.hover && !this.hover.el.isConnected) {
+        this.hover = null;
+      }
+      this.syncNativeCursorVisibility();
+      this.wake();
+    });
+  };
+
+  public onRouteChange(): void {
+    this.hover = null;
+    this.pointer.down = false;
+    this.pointer.charge = 0;
+    this.pointer.allowVortex = false;
+    this.releaseAllMagnetic();
+    this.resetActiveTilt();
+    this.syncNativeCursorVisibility();
+    this.wake();
+  }
 
   private onPointerEnter = (e: PointerEvent): void => {
     if (!this.enabled || e.pointerType === "touch" || e.pointerType === "pen") return;
@@ -1080,7 +1105,10 @@ export class AntigravityCursorController {
       this.options.enableVortex && this.options.mode !== "minimal" && !blockedForVortex,
     );
 
-    if (this.hover?.type !== "disabled") {
+    if (this.hover?.type === "snap") {
+      // 按钮/链接采用紧凑清脆微涟漪，避免大波纹干扰表单与工具栏
+      this.pulse(e.clientX, e.clientY, 0.28, false);
+    } else if (this.hover?.type !== "disabled" && this.hover?.type !== "text" && this.hover?.type !== "hide") {
       this.pulse(e.clientX, e.clientY, 0.72, false);
     }
     this.wake();
@@ -1262,6 +1290,7 @@ export class AntigravityCursorController {
     let targetRingOpacity = showCursor ? 1 : 0;
     let ringState = "default";
     let isExternal = false;
+    let showBrackets = false;
 
     if (ptr.charge > 0.06) {
       ringState = "vortex";
@@ -1283,12 +1312,19 @@ export class AntigravityCursorController {
       const cs = getComputedStyle(this.hover.el);
       const br = parseFloat(cs.borderTopLeftRadius) || 10;
       const bouncePad = ptr.snapBounce * 4;
-      targetX = rect.left + rect.width * 0.5;
-      targetY = rect.top + rect.height * 0.5;
-      targetW = rect.width + 8 + bouncePad;
-      targetH = rect.height + 8 + bouncePad;
-      targetR = Math.min(br + 4, Math.min(targetW, targetH) * 0.5);
-      targetCoreOpacity = showCursor ? 0.55 : 0;
+      const isCompactControl = rect.width < 36 || rect.height < 26;
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      // 液态微倾偏置：贴合框朝光标轻度倾斜（不挪动真实按钮，保证点击精准）
+      const leanX = isCompactControl ? 0 : clamp((ptr.x - cx) * 0.12, -8, 8);
+      const leanY = isCompactControl ? 0 : clamp((ptr.y - cy) * 0.14, -5, 5);
+      showBrackets = !isCompactControl;
+      targetX = cx + leanX;
+      targetY = cy + leanY;
+      targetW = rect.width + (isCompactControl ? 10 : 8) + bouncePad;
+      targetH = rect.height + (isCompactControl ? 10 : 8) + bouncePad;
+      targetR = isCompactControl ? Math.max(targetW, targetH) * 0.5 : Math.min(br + 4, Math.min(targetW, targetH) * 0.5);
+      targetCoreOpacity = showCursor ? 0.85 : 0;
     } else if (this.hover?.type === "text") {
       ringState = "text";
       targetW = 2.5;
@@ -1360,6 +1396,7 @@ export class AntigravityCursorController {
 
     this.ringEl.dataset.state = ringState;
     this.ringEl.dataset.external = String(isExternal);
+    this.ringEl.dataset.brackets = String(showBrackets);
     this.ringEl.style.opacity = ring.opacity.toFixed(3);
     this.ringEl.style.width = `${safeW.toFixed(1)}px`;
     this.ringEl.style.height = `${safeH.toFixed(1)}px`;
