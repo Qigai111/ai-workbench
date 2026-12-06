@@ -105,14 +105,14 @@ function Get-CodexSessionUsage([int] $LookbackDays = 8) {
         $mtimeCutoff = $utcNow.AddDays(-($LookbackDays + 1)).UtcDateTime
         $dateCutoff = $utcNow.AddHours(8).AddDays(-($LookbackDays - 1)).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
         $agg = @{}
-        $seenSessionIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $seenFileNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
         foreach ($root in $searchRoots) {
             $files = @(Get-ChildItem -LiteralPath $root -Filter '*.jsonl' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -ge $mtimeCutoff } | Sort-Object LastWriteTimeUtc -Descending)
             foreach ($file in $files) {
+                if (-not $seenFileNames.Add($file.Name)) { continue }
                 $currentModel = 'codex'
                 $prevTotal = $null
-                $skipFile = $false
                 $stream = $null
                 $reader = $null
                 try {
@@ -127,16 +127,6 @@ function Get-CodexSessionUsage([int] $LookbackDays = 8) {
                         $entryType = [string](Get-Property $entry 'type')
                         $payload = Get-Property $entry 'payload'
                         if ($null -eq $payload) { continue }
-
-                        if ($entryType -eq 'session_meta') {
-                            $sid = Get-Property $payload 'id'
-                            if ($sid -is [string] -and -not [string]::IsNullOrWhiteSpace($sid)) {
-                                if (-not $seenSessionIds.Add($sid.Trim())) {
-                                    $skipFile = $true
-                                    break
-                                }
-                            }
-                        }
 
                         if ($entryType -eq 'turn_context' -or $entryType -eq 'session_meta') {
                             $m = Get-Property $payload 'model'
@@ -280,7 +270,8 @@ function Register-CodexSyncTask([string] $SelectedMode, [string] $InstalledScrip
     $taskAction = New-ScheduledTaskAction -Execute $psExe -Argument $argStr -WorkingDirectory (Split-Path -LiteralPath $InstalledScript -Parent)
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $clamped) -RepetitionDuration (New-TimeSpan -Days 3650)
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
-    Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $trigger -Settings $settings -Description 'AI Workbench Codex quota and usage periodic sync' -Force | Out-Null
+    $task = New-ScheduledTask -Action $taskAction -Trigger $trigger -Settings $settings -Description 'AI Workbench Codex quota and usage periodic sync'
+    Register-ScheduledTask -TaskName $taskName -InputObject $task -Force | Out-Null
     Write-Host "已注册 Windows 计划任务 '$taskName'（每 $clamped 分钟后台静默同步额度与用量）。" -ForegroundColor Green
     return $true
 }
