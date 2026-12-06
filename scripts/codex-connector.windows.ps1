@@ -105,12 +105,14 @@ function Get-CodexSessionUsage([int] $LookbackDays = 8) {
         $mtimeCutoff = $utcNow.AddDays(-($LookbackDays + 1)).UtcDateTime
         $dateCutoff = $utcNow.AddHours(8).AddDays(-($LookbackDays - 1)).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
         $agg = @{}
+        $seenSessionIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
         foreach ($root in $searchRoots) {
-            $files = @(Get-ChildItem -LiteralPath $root -Filter '*.jsonl' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -ge $mtimeCutoff })
+            $files = @(Get-ChildItem -LiteralPath $root -Filter '*.jsonl' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -ge $mtimeCutoff } | Sort-Object LastWriteTimeUtc -Descending)
             foreach ($file in $files) {
                 $currentModel = 'codex'
                 $prevTotal = $null
+                $skipFile = $false
                 $stream = $null
                 $reader = $null
                 try {
@@ -125,6 +127,16 @@ function Get-CodexSessionUsage([int] $LookbackDays = 8) {
                         $entryType = [string](Get-Property $entry 'type')
                         $payload = Get-Property $entry 'payload'
                         if ($null -eq $payload) { continue }
+
+                        if ($entryType -eq 'session_meta') {
+                            $sid = Get-Property $payload 'id'
+                            if ($sid -is [string] -and -not [string]::IsNullOrWhiteSpace($sid)) {
+                                if (-not $seenSessionIds.Add($sid.Trim())) {
+                                    $skipFile = $true
+                                    break
+                                }
+                            }
+                        }
 
                         if ($entryType -eq 'turn_context' -or $entryType -eq 'session_meta') {
                             $m = Get-Property $payload 'model'
@@ -149,6 +161,16 @@ function Get-CodexSessionUsage([int] $LookbackDays = 8) {
 
                         $tot = Get-Property $info 'total_token_usage'
                         $last = Get-Property $info 'last_token_usage'
+                        $lInput = 0L; $lCached = 0L; $lOutput = 0L; $lReasoning = 0L; $lTotal = 0L
+                        if ($null -ne $last) {
+                            $lInput = Get-LongProp $last 'input_tokens'
+                            $lCached = Get-LongProp $last 'cached_input_tokens'
+                            $lOutput = Get-LongProp $last 'output_tokens'
+                            $lReasoning = Get-LongProp $last 'reasoning_output_tokens'
+                            $lTotal = Get-LongProp $last 'total_tokens'
+                            if ($lTotal -le 0) { $lTotal = $lInput + $lOutput }
+                        }
+
                         $dInput = 0L; $dCached = 0L; $dOutput = 0L; $dReasoning = 0L; $dTotal = 0L
 
                         if ($null -ne $tot) {
@@ -160,24 +182,34 @@ function Get-CodexSessionUsage([int] $LookbackDays = 8) {
                             if ($cTotal -le 0) { $cTotal = $cInput + $cOutput }
 
                             if ($null -eq $prevTotal) {
-                                $dInput = $cInput; $dCached = $cCached; $dOutput = $cOutput; $dReasoning = $cReasoning; $dTotal = $cTotal
+                                # First event in a file: prefer last_token_usage so resumed/forked sessions never double-count inherited totals.
+                                if ($lTotal -gt 0) {
+                                    $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
+                                } else {
+                                    $dInput = $cInput; $dCached = $cCached; $dOutput = $cOutput; $dReasoning = $cReasoning; $dTotal = $cTotal
+                                }
+                            } elseif ($cTotal -eq $prevTotal.total -and $cInput -eq $prevTotal.input -and $cOutput -eq $prevTotal.output) {
+                                continue
                             } elseif ($cTotal -gt $prevTotal.total) {
                                 $dInput = [Math]::Max(0L, $cInput - $prevTotal.input)
                                 $dCached = [Math]::Max(0L, $cCached - $prevTotal.cached)
                                 $dOutput = [Math]::Max(0L, $cOutput - $prevTotal.output)
                                 $dReasoning = [Math]::Max(0L, $cReasoning - $prevTotal.reasoning)
                                 $dTotal = [Math]::Max(0L, $cTotal - $prevTotal.total)
+                                if ($lTotal -gt 0 -and $dTotal -gt ($lTotal * 2) -and $dTotal -gt 2000000L) {
+                                    $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
+                                }
                             } else {
-                                continue
+                                if ($lTotal -gt 0) {
+                                    $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
+                                } else {
+                                    $prevTotal = @{ input = $cInput; cached = $cCached; output = $cOutput; reasoning = $cReasoning; total = $cTotal }
+                                    continue
+                                }
                             }
                             $prevTotal = @{ input = $cInput; cached = $cCached; output = $cOutput; reasoning = $cReasoning; total = $cTotal }
-                        } elseif ($null -ne $last) {
-                            $dInput = Get-LongProp $last 'input_tokens'
-                            $dCached = Get-LongProp $last 'cached_input_tokens'
-                            $dOutput = Get-LongProp $last 'output_tokens'
-                            $dReasoning = Get-LongProp $last 'reasoning_output_tokens'
-                            $dTotal = Get-LongProp $last 'total_tokens'
-                            if ($dTotal -le 0) { $dTotal = $dInput + $dOutput }
+                        } elseif ($lTotal -gt 0) {
+                            $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
                         } else {
                             continue
                         }
