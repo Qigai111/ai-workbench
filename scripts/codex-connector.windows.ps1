@@ -278,7 +278,7 @@ function Register-CodexSyncTask([string] $SelectedMode, [string] $InstalledScrip
     Unblock-File -LiteralPath $InstalledScript -ErrorAction SilentlyContinue
     $argStr = "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$InstalledScript`" -Action sync -Mode $SelectedMode -Quiet"
     $taskAction = New-ScheduledTaskAction -Execute $psExe -Argument $argStr -WorkingDirectory (Split-Path -LiteralPath $InstalledScript -Parent)
-    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $clamped)
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $clamped) -RepetitionDuration (New-TimeSpan -Days 3650)
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $trigger -Settings $settings -Description 'AI Workbench Codex quota and usage periodic sync' -Force | Out-Null
     Write-Host "已注册 Windows 计划任务 '$taskName'（每 $clamped 分钟后台静默同步额度与用量）。" -ForegroundColor Green
@@ -762,9 +762,15 @@ function Install-TaskAndSync([string] $SelectedMode) {
     if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
         Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
     }
-    $null = Register-CodexSyncTask $SelectedMode $installedScript $IntervalMinutes
+    $taskRegistered = $false
+    try {
+        $taskRegistered = Register-CodexSyncTask $SelectedMode $installedScript $IntervalMinutes
+    } catch {
+        Write-Warning "自动注册 Windows 计划任务失败（仍会继续本次同步）：$($_.Exception.Message)"
+    }
     $receipt = Invoke-Sync $SelectedMode
-    Write-Host "已完成升级并同步。上传回执 $($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
+    $statusText = if ($taskRegistered) { '已完成升级、注册定时任务并同步' } else { '已更新脚本并完成本次同步' }
+    Write-Host "${statusText}。上传回执 $($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
 }
 
 function Start-Mcp([string] $SelectedMode) {
