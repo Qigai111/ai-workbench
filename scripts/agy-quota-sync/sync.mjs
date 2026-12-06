@@ -21,7 +21,11 @@ const DEVICE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const BUCKET_MS = 15 * 60 * 1000;
 const DEFAULT_LOOKBACK_DAYS = 8;
 const MAX_BUCKETS = 1500;
-const QUOTA_FILE_MAX_AGE_MS = 15 * 60 * 1000;
+const QUOTA_FILE_MAX_AGE_MS = 60 * 60 * 1000;
+const WINDOW_DURATION_MS = {
+  "5h": 5 * 60 * 60 * 1000,
+  weekly: 7 * 24 * 60 * 60 * 1000,
+};
 
 const HELP = `ai-workbench agy-quota-sync — Antigravity 团队共享额度只读同步客户端
 
@@ -84,8 +88,11 @@ function defaultDeviceId() {
   return `${prefix}-${host}`.slice(0, 64);
 }
 
-function defaultQuotaBridgePath() {
-  return join(tmpdir(), "agy-quota-snapshot.json");
+function defaultQuotaBridgePaths() {
+  return [
+    join(tmpdir(), "agy-cost-quota-state.json"),
+    join(tmpdir(), "agy-quota-snapshot.json"),
+  ];
 }
 
 function readJsonSafe(filePath) {
@@ -219,6 +226,24 @@ export function collectUsageBuckets(targets, { minTimestampMs, maxTimestampMs, r
   return { buckets, scannedDbs, eventsCount: uniqueEvents.size };
 }
 
+function parseTimestampMs(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value < 1e12 ? value * 1000 : value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  if (value && typeof value === "object" && value.seconds !== undefined && value.seconds !== null) {
+    const seconds = Number(value.seconds);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      const nanos = Number(value.nanos);
+      return seconds * 1000 + (Number.isFinite(nanos) ? Math.floor(nanos / 1_000_000) : 0);
+    }
+  }
+  return null;
+}
+
 function normalizePercentFromEntry(raw) {
   if (!raw || typeof raw !== "object") return null;
   if (typeof raw.remainingPercent === "number" && Number.isFinite(raw.remainingPercent)) {
@@ -227,7 +252,8 @@ function normalizePercentFromEntry(raw) {
   if (typeof raw.remaining_pct === "number" && Number.isFinite(raw.remaining_pct)) {
     return Math.max(0, Math.min(100, raw.remaining_pct));
   }
-  const frac = raw.remaining_fraction ?? raw.remainingFraction ?? raw.fraction ?? raw.lastRemainingFraction;
+  const protoFrac = raw.remaining?.case === "remainingFraction" ? raw.remaining.value : undefined;
+  const frac = protoFrac ?? raw.remaining_fraction ?? raw.remainingFraction ?? raw.fraction ?? raw.lastRemainingFraction;
   if (typeof frac === "number" && Number.isFinite(frac)) {
     return Math.max(0, Math.min(100, frac <= 1 ? frac * 100 : frac));
   }
@@ -238,94 +264,150 @@ function normalizePercentFromEntry(raw) {
   return null;
 }
 
-export function parseQuotaSnapshotsFromBridge(data, nowMs) {
-  if (!data || typeof data !== "object") return [];
-  const rawTs = typeof data.sampledAt === "string"
-    ? Date.parse(data.sampledAt)
-    : typeof data.ts === "number"
-      ? (data.ts < 1e12 ? data.ts * 1000 : data.ts)
-      : nowMs;
-  if (!Number.isFinite(rawTs) || nowMs - rawTs > QUOTA_FILE_MAX_AGE_MS || rawTs > nowMs + 120_000) {
-    return [];
+function resolveExplicitWindowKind(raw, key = "") {
+  const win = String(raw?.windowKind || raw?.window || "").trim().toLowerCase();
+  if (win === "5h") return "5h";
+  if (win === "weekly" || win === "week" || win === "7d") return "weekly";
+  const kl = String(key || "").toLowerCase();
+  if (kl.includes("weekly") || kl.includes("week") || kl.includes("7d")) return "weekly";
+  if (kl.includes("5h")) return "5h";
+  return null;
+}
+
+function resolveModelPoolFromEntry(raw, key = "") {
+  const rawPool = String(raw?.modelPool || raw?.pool || "").trim().toLowerCase();
+  if (rawPool === "gemini" || rawPool === "argon") return rawPool;
+  if (rawPool === "claude") return null;
+  return poolOfQuotaKey(key);
+}
+
+function normalizeQuotaCandidate(key, raw, fallbackTs, nowMs, maxAgeMs) {
+  if (!raw || typeof raw !== "object" || raw.disabled === true) return null;
+  const entryTs = parseTimestampMs(raw.sampledAt ?? raw.sampledAtMs ?? raw.ts ?? raw.updatedAt ?? raw.lastAt) ?? fallbackTs;
+  if (!Number.isFinite(entryTs) || nowMs - entryTs > maxAgeMs || entryTs > nowMs + 120_000) {
+    return null;
+  }
+  const modelPool = resolveModelPoolFromEntry(raw, key);
+  if (!modelPool || modelPool === "claude") return null;
+  const remPct = normalizePercentFromEntry(raw);
+  if (remPct === null) return null;
+
+  let resetMs =
+    parseTimestampMs(raw.resetAt) ??
+    parseTimestampMs(raw.reset_time) ??
+    parseTimestampMs(raw.resetTime) ??
+    parseTimestampMs(raw.resetTimeMs);
+  if (resetMs === null && typeof raw.reset_in_seconds === "number" && Number.isFinite(raw.reset_in_seconds) && raw.reset_in_seconds > 0) {
+    resetMs = entryTs + raw.reset_in_seconds * 1000;
   }
 
-  const out = new Map();
-  const addEntry = (key, raw) => {
-    if (!raw || typeof raw !== "object" || raw.disabled === true) return;
-    const modelPool = raw.modelPool || poolOfQuotaKey(key);
-    if (!modelPool || modelPool === "claude") return;
-    const remPct = normalizePercentFromEntry(raw);
-    if (remPct === null) return;
-    let resetMs = null;
-    if (typeof raw.resetAt === "string" && Number.isFinite(Date.parse(raw.resetAt))) {
-      resetMs = Date.parse(raw.resetAt);
-    } else if (typeof raw.reset_time === "string" && Number.isFinite(Date.parse(raw.reset_time))) {
-      resetMs = Date.parse(raw.reset_time);
-    } else if (typeof raw.resetTimeMs === "number" && Number.isFinite(raw.resetTimeMs)) {
-      resetMs = raw.resetTimeMs;
-    } else if (typeof raw.reset_in_seconds === "number" && Number.isFinite(raw.reset_in_seconds)) {
-      resetMs = rawTs + raw.reset_in_seconds * 1000;
+  const explicitWindow = resolveExplicitWindowKind(raw, key);
+  if (resetMs === null) {
+    // Untouched 100% windows (e.g. agy-cost-quota-state.json resetTimeMs: 0) have no active reset countdown yet.
+    if (remPct >= 99.95 && explicitWindow) {
+      resetMs = entryTs + WINDOW_DURATION_MS[explicitWindow];
+    } else {
+      return null;
     }
-    if (!Number.isFinite(resetMs)) return;
-    const resetSec = (resetMs - rawTs) / 1000;
-    const kl = String(key || "").toLowerCase();
-    const windowKind = raw.windowKind === "5h" || raw.windowKind === "weekly"
-      ? raw.windowKind
-      : (kl.includes("weekly") || kl.includes("week") || kl.includes("7d") || resetSec > 90_000 ? "weekly" : "5h");
-    const dedupeKey = `${modelPool}:${windowKind}`;
-    const candidate = {
+  }
+  if (!Number.isFinite(resetMs) || resetMs <= nowMs || resetMs > nowMs + 14 * 24 * 60 * 60 * 1000) {
+    return null;
+  }
+
+  const resetSec = (resetMs - entryTs) / 1000;
+  const windowKind = explicitWindow ?? (resetSec > 90_000 ? "weekly" : "5h");
+  return {
+    sampledAtMs: entryTs,
+    snap: {
       modelPool,
       windowKind,
       remainingPercent: Math.round(remPct * 100) / 100,
       resetAt: new Date(resetMs).toISOString(),
-    };
-    const prev = out.get(dedupeKey);
-    if (!prev || candidate.remainingPercent < prev.remainingPercent) {
-      out.set(dedupeKey, candidate);
-    }
+    },
+  };
+}
+
+function mergeQuotaCandidate(out, candidate) {
+  if (!candidate) return;
+  const key = `${candidate.snap.modelPool}:${candidate.snap.windowKind}`;
+  const prev = out.get(key);
+  if (
+    !prev ||
+    candidate.sampledAtMs > prev.sampledAtMs ||
+    (candidate.sampledAtMs === prev.sampledAtMs && candidate.snap.remainingPercent < prev.snap.remainingPercent)
+  ) {
+    out.set(key, candidate);
+  }
+}
+
+export function parseQuotaSnapshotsFromBridge(data, nowMs) {
+  return [...parseQuotaCandidatesFromBridge(data, nowMs).values()].map((item) => item.snap);
+}
+
+function parseQuotaCandidatesFromBridge(data, nowMs) {
+  const out = new Map();
+  if (!data || typeof data !== "object") return out;
+  const fallbackTs = parseTimestampMs(data.sampledAt ?? data.sampledAtMs ?? data.ts ?? data.updatedAt) ?? nowMs;
+  if (!Number.isFinite(fallbackTs) || nowMs - fallbackTs > QUOTA_FILE_MAX_AGE_MS || fallbackTs > nowMs + 120_000) {
+    return out;
+  }
+
+  const add = (key, raw) => {
+    mergeQuotaCandidate(out, normalizeQuotaCandidate(key, raw, fallbackTs, nowMs, QUOTA_FILE_MAX_AGE_MS));
   };
 
   if (Array.isArray(data.quota)) {
-    for (const item of data.quota) addEntry(item?.key || item?.id || "", item);
+    for (const item of data.quota) add(item?.key || item?.bucketId || item?.id || "", item);
   } else if (data.quota && typeof data.quota === "object") {
-    for (const [k, v] of Object.entries(data.quota)) addEntry(k, v);
+    for (const [k, v] of Object.entries(data.quota)) add(k, v);
   }
-  return [...out.values()];
+  if (Array.isArray(data.buckets)) {
+    for (const item of data.buckets) add(item?.bucketId || item?.key || item?.id || "", item);
+  }
+  return out;
 }
 
-function collectPowertoolsQuota(targets, nowMs) {
+export function collectPowertoolsQuota(targets, nowMs) {
+  return [...collectPowertoolsQuotaCandidates(targets, nowMs).values()].map((item) => item.snap);
+}
+
+function collectPowertoolsQuotaCandidates(targets, nowMs) {
   const out = new Map();
-  for (const { source, dir } of targets) {
-    if (source !== "desktop") continue;
-    const samplesPath = join(dir, "plugin_data", "agy-powertools", "quota-samples.json");
-    const samples = readJsonSafe(samplesPath);
-    if (!Array.isArray(samples)) continue;
-    for (const s of samples) {
-      if (!s || s.active === false || typeof s.id !== "string" || !Number.isFinite(s.resetTimeMs)) continue;
-      if (s.resetTimeMs <= nowMs) continue;
-      const lastAt = Number(s.lastAt || s.updatedAt || 0);
-      if (lastAt > 0 && nowMs - lastAt > QUOTA_FILE_MAX_AGE_MS * 4) continue;
-      const modelPool = poolOfQuotaKey(s.id);
-      if (!modelPool) continue;
-      const remPct = normalizePercentFromEntry(s);
-      if (remPct === null) continue;
-      const windowKind = /weekly|week|7d/i.test(s.id) || (s.resetTimeMs - nowMs) > 90_000_000 ? "weekly" : "5h";
-      const key = `${modelPool}:${windowKind}`;
-      const prev = out.get(key);
-      if (!prev || lastAt > prev.lastAt) {
-        out.set(key, {
-          lastAt,
-          snap: {
-            modelPool,
-            windowKind,
-            remainingPercent: Math.round(remPct * 100) / 100,
-            resetAt: new Date(s.resetTimeMs).toISOString(),
-          },
-        });
+  const maxAgeMs = QUOTA_FILE_MAX_AGE_MS * 2;
+  for (const { dir } of targets) {
+    const ptDir = join(dir, "plugin_data", "agy-powertools");
+
+    const accountsData = readJsonSafe(join(ptDir, "accounts.json"));
+    const accountList = Array.isArray(accountsData?.accounts) ? accountsData.accounts : [];
+    const activeAccount =
+      (accountsData?.activeId ? accountList.find((a) => a?.id === accountsData.activeId) : null) ||
+      accountList
+        .filter((a) => Array.isArray(a?.groups) && a.groups.length > 0)
+        .sort((a, b) => (Number(b?.syncedAtMs) || 0) - (Number(a?.syncedAtMs) || 0))[0] ||
+      null;
+    if (activeAccount && Array.isArray(activeAccount.groups)) {
+      const accountTs = parseTimestampMs(activeAccount.syncedAtMs ?? activeAccount.updatedAt) ?? nowMs;
+      for (const group of activeAccount.groups) {
+        const displayName = String(group?.displayName || "");
+        for (const bucket of Array.isArray(group?.buckets) ? group.buckets : []) {
+          const combinedKey = `${displayName} ${String(bucket?.bucketId || bucket?.id || "")}`.trim();
+          mergeQuotaCandidate(out, normalizeQuotaCandidate(combinedKey, bucket, accountTs, nowMs, maxAgeMs));
+        }
+      }
+    }
+
+    const samples = readJsonSafe(join(ptDir, "quota-samples.json"));
+    if (Array.isArray(samples)) {
+      for (const s of samples) {
+        if (!s || s.active === false) continue;
+        const sampleKey = typeof s.bucketId === "string" ? s.bucketId : typeof s.id === "string" ? s.id : "";
+        if (!sampleKey) continue;
+        const sampleTs = parseTimestampMs(s.lastAt ?? s.updatedAt ?? s.sampledAtMs) ?? nowMs;
+        mergeQuotaCandidate(out, normalizeQuotaCandidate(sampleKey, s, sampleTs, nowMs, maxAgeMs));
       }
     }
   }
-  return [...out.values()].map((item) => item.snap);
+  return out;
 }
 
 async function readHiddenToken(promptText) {
@@ -411,14 +493,16 @@ async function runSync(config, configPath, flags) {
   const source = ["cli", "desktop", "both"].includes(flags.source) ? flags.source : (config.source || "both");
   const targets = resolveAntigravityTargets(source);
 
-  const quotaFile = flags["quota-file"] || config.quotaFile || defaultQuotaBridgePath();
-  const bridgeQuota = parseQuotaSnapshotsFromBridge(readJsonSafe(quotaFile), nowMs);
-  const ptQuota = collectPowertoolsQuota(targets, nowMs);
-
-  const mergedQuotaMap = new Map();
-  for (const snap of ptQuota) mergedQuotaMap.set(`${snap.modelPool}:${snap.windowKind}`, snap);
-  for (const snap of bridgeQuota) mergedQuotaMap.set(`${snap.modelPool}:${snap.windowKind}`, snap);
-  const quota = [...mergedQuotaMap.values()];
+  const explicitQuotaFile = flags["quota-file"] || config.quotaFile;
+  const bridgePaths = explicitQuotaFile ? [explicitQuotaFile] : defaultQuotaBridgePaths();
+  const mergedQuotaMap = collectPowertoolsQuotaCandidates(targets, nowMs);
+  for (const quotaFile of bridgePaths) {
+    const candidates = parseQuotaCandidatesFromBridge(readJsonSafe(quotaFile), nowMs);
+    for (const candidate of candidates.values()) {
+      mergeQuotaCandidate(mergedQuotaMap, candidate);
+    }
+  }
+  const quota = [...mergedQuotaMap.values()].map((item) => item.snap);
   const hasArgonPool = quota.some((q) => q.modelPool === "argon");
 
   const pricingDir = join(dirname(configPath), "pricing-cache");

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -589,5 +589,117 @@ describe("shared quota pricing & attribution", () => {
     });
     const teamMonth = await (await getTeamUsage(req("/api/team-usage?period=month&date=2026-12-05", { cookie: otherCookie }))).json();
     expect(teamMonth.users.find((u: { label: string }) => u.label === "独享成员").gemini).not.toHaveProperty("dates");
+  });
+
+  it("parses agy-cost-quota-state.json, agy-powertools accounts/samples, and keeps refreshed 100% windows visible", async () => {
+    const syncMod = await import("../../scripts/agy-quota-sync/sync.mjs");
+    const nowMs = Date.parse("2026-12-06T02:15:30.000Z");
+
+    // 1. agy-cost-check /tmp/agy-cost-quota-state.json format (including resetTimeMs: 0 untouched 100% bucket)
+    const agyCostState = {
+      sampledAtMs: nowMs - 10_000,
+      buckets: [
+        { pool: "claude", window: "5h", bucketId: "3p-5h", remainingFraction: 1.0, resetTimeMs: 0, sampledAtMs: nowMs - 10_000 },
+        { pool: "gemini", window: "5h", bucketId: "gemini-5h", remainingFraction: 1.0, resetTimeMs: 0, sampledAtMs: nowMs - 10_000 },
+        { pool: "gemini", window: "weekly", bucketId: "gemini-weekly", remainingFraction: 0.875, resetTimeMs: nowMs + 6 * 86_400_000, sampledAtMs: nowMs - 10_000 },
+      ],
+    };
+    const bridgeSnaps = syncMod.parseQuotaSnapshotsFromBridge(agyCostState, nowMs);
+    expect(bridgeSnaps).toHaveLength(2);
+    expect(bridgeSnaps.find((s: { windowKind: string }) => s.windowKind === "5h")).toMatchObject({
+      modelPool: "gemini",
+      windowKind: "5h",
+      remainingPercent: 100,
+    });
+    expect(Date.parse(bridgeSnaps.find((s: { windowKind: string }) => s.windowKind === "5h").resetAt)).toBeGreaterThan(nowMs);
+    expect(bridgeSnaps.find((s: { windowKind: string }) => s.windowKind === "weekly")).toMatchObject({
+      modelPool: "gemini",
+      windowKind: "weekly",
+      remainingPercent: 87.5,
+    });
+
+    // 2. agy-powertools accounts.json + quota-samples.json (with bucketId)
+    const ptDir = join(directory, "desktop-data", "plugin_data", "agy-powertools");
+    mkdirSync(ptDir, { recursive: true });
+    writeFileSync(join(ptDir, "accounts.json"), JSON.stringify({
+      activeId: "acc-1",
+      accounts: [{
+        id: "acc-1",
+        syncedAtMs: nowMs - 20_000,
+        groups: [{
+          displayName: "Gemini",
+          buckets: [{
+            bucketId: "gemini-5h",
+            window: "5h",
+            remaining: { case: "remainingFraction", value: 0.65 },
+            resetTime: { seconds: Math.floor((nowMs + 3 * 3600_000) / 1000), nanos: 0 },
+          }],
+        }],
+      }],
+    }));
+    writeFileSync(join(ptDir, "quota-samples.json"), JSON.stringify([
+      {
+        bucketId: "gemini-weekly",
+        active: true,
+        remainingFraction: 0.9,
+        resetTimeMs: nowMs + 5 * 86_400_000,
+        lastAt: nowMs - 15_000,
+      },
+    ]));
+    const ptSnaps = syncMod.collectPowertoolsQuota([{ source: "desktop", dir: join(directory, "desktop-data") }], nowMs);
+    expect(ptSnaps).toHaveLength(2);
+    expect(ptSnaps.find((s: { windowKind: string }) => s.windowKind === "5h")?.remainingPercent).toBe(65);
+    expect(ptSnaps.find((s: { windowKind: string }) => s.windowKind === "weekly")?.remainingPercent).toBe(90);
+
+    // 3. Server upsert: refreshing a consumed or just-expired cycle to 100% within tolerance must keep it active
+    vi.setSystemTime(new Date("2026-12-06T02:00:00.000Z"));
+    await setLogin("refresh_user", password);
+    const cookie = await cookieFor("refresh_user");
+    const { poolId } = await (await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie,
+      body: { action: "create_pool", name: "Gemini 共享刷新测试" },
+    }))).json();
+    const { token } = await (await mutateSharedQuota(req("/api/shared-quota", {
+      method: "POST",
+      cookie,
+      body: { action: "issue_token", poolId },
+    }))).json();
+
+    // First report: 5h window at 40% remaining, resets at 02:10Z
+    await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: {
+        version: 1,
+        deviceId: "linux-box",
+        sampledAt: "2026-12-06T02:00:00.000Z",
+        quota: [
+          { modelPool: "gemini", windowKind: "5h", remainingPercent: 40, resetAt: "2026-12-06T02:10:00.000Z" },
+        ],
+        buckets: [],
+      },
+    }));
+
+    // At 02:12Z (past 02:10Z), user refreshes to 100% with resetAt at 02:20Z (within 15m tolerance of 02:10Z)
+    vi.setSystemTime(new Date("2026-12-06T02:12:00.000Z"));
+    await postReport(req("/api/shared-quota/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: {
+        version: 1,
+        deviceId: "linux-box",
+        sampledAt: "2026-12-06T02:12:00.000Z",
+        quota: [
+          { modelPool: "gemini", windowKind: "5h", remainingPercent: 100, resetAt: "2026-12-06T02:20:00.000Z" },
+        ],
+        buckets: [],
+      },
+    }));
+
+    const home = await (await overview(req("/api/overview", { cookie }))).json();
+    expect(home.sharedQuotas[0].active5h).not.toBeNull();
+    expect(home.sharedQuotas[0].active5h.remainingPercent).toBe(100);
+    expect(home.sharedQuotas[0].active5h.resetAt).toBe("2026-12-06T02:20:00.000Z");
   });
 });

@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 7,
+    version: "0.1.6",
+    publishedAt: "2026-12-06T10:22:00+08:00",
+    title: "修复 Gemini 额度刷新后网页不显示的问题",
+    changes: [
+      { title: "同步客户端自动识别本机额度快照", description: "同步包新增支持读取 agy-cost-check 与桌面端 agy-powertools 的实时额度快照，重新下载或更新 sync.mjs 后即可自动上报 5 小时与周剩余额度。" },
+      { title: "修复满额刷新后的周期显示", description: "额度主动刷新或重置回 100% 时，服务端会保留最新重置时间，避免当前周期被误判过期而不显示。" },
+    ],
+  },
+  {
     id: 6,
     version: "0.1.5",
     publishedAt: "2026-12-05T20:36:48+08:00",

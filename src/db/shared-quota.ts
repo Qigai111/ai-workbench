@@ -271,10 +271,14 @@ function upsertQuotaCycleSnapshot(
   const matched = recent.find((row) => Math.abs(Number(row.reset_at_ms) - resetAtMs) <= tolerance);
   if (matched) {
     if (sampledAtMs < Number(matched.sampled_at_ms)) return false;
-    const nextResetMs = remainingPct < 99.95 ? resetAtMs : Number(matched.reset_at_ms);
-    const nextStartMs = remainingPct < 99.95
-      ? computeCycleStartMs(snap.windowKind, remainingPct, nextResetMs, sampledAtMs)
-      : Number(matched.cycle_start_ms);
+    const keepMatchedReset =
+      remainingPct >= 99.95 &&
+      Number(matched.remaining_pct) >= 99.95 &&
+      Number(matched.reset_at_ms) > sampledAtMs;
+    const nextResetMs = keepMatchedReset ? Number(matched.reset_at_ms) : resetAtMs;
+    const nextStartMs = keepMatchedReset
+      ? Number(matched.cycle_start_ms)
+      : computeCycleStartMs(snap.windowKind, remainingPct, nextResetMs, sampledAtMs);
     db.prepare(`
       UPDATE shared_quota_cycles
       SET cycle_start_ms = ?, reset_at_ms = ?, remaining_pct = ?, used_pct = ?,
