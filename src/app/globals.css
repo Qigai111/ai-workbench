@@ -320,6 +320,12 @@ html:has(.modal[open]) { overflow: hidden; }
 .release-note h3 { margin-top: 4px; }
 .release-note ul { display: grid; gap: 12px; margin: 14px 0 0; padding-inline-start: 20px; }
 .release-note li p { margin-top: 4px; color: var(--muted); line-height: 1.55; }
+.deploy-update-banner { position: fixed; right: 20px; bottom: 20px; z-index: 35; display: flex; align-items: center; gap: 12px; max-width: min(460px, calc(100vw - 32px)); padding: 12px 14px; border-radius: var(--radius-lg); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: var(--shadow); }
+.deploy-update-icon { flex: 0 0 auto; color: var(--cyan); }
+.deploy-update-copy { display: grid; gap: 2px; min-width: 0; font-size: 13.5px; line-height: 1.4; }
+.deploy-update-copy strong { color: var(--text); font-weight: 600; }
+.deploy-update-copy span { color: var(--muted); }
+.deploy-update-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .form { padding: 22px; display: grid; gap: 16px; }
 .form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .form-options { border-top: 1px solid var(--line); }

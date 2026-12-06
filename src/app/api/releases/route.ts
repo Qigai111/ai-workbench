@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { acknowledgeRelease, readReleaseId } from "@/db/release-reads";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
@@ -7,8 +9,22 @@ import { workspaceId } from "@/lib/workspace";
 
 // Keep the date field for browser tabs still running the previous release.
 const notes = releaseNotes.map((note) => ({ ...note, date: note.publishedAt.slice(0, 10) }));
+const releaseCommitPath = join(process.cwd(), ".release-commit");
 
-export const GET = withWorkspace(() => Response.json({ releaseId: latestReleaseId, readId: readReleaseId(workspaceId()), notes }));
+function currentDeployId(): string {
+  try {
+    const raw = readFileSync(releaseCommitPath, "utf8").trim();
+    if (/^[0-9a-f]{7,40}$/i.test(raw)) return raw.slice(0, 7).toLowerCase();
+  } catch {
+    // Development or test environments without .release-commit fall back to latestReleaseId.
+  }
+  return `r${latestReleaseId}`;
+}
+
+export const GET = withWorkspace(() => Response.json(
+  { releaseId: latestReleaseId, readId: readReleaseId(workspaceId()), notes },
+  { headers: { "X-AIW-Deploy-Id": currentDeployId() } },
+));
 
 export const POST = withWorkspace(async (request) => {
   try { assertSameOrigin(request); } catch { return Response.json({ error: "请求来源无效" }, { status: 403 }); }

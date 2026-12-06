@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 11,
+    version: "0.1.10",
+    publishedAt: "2026-12-06T13:02:00+08:00",
+    title: "升级站点更新推送机制、Codex 定时任务改用原生 COM 接口",
+    changes: [
+      { title: "自动感知线上新版本与热修并支持一键刷新", description: "浏览器切回窗口即时检查线上最新版本：有新版本公告时点「知道了并刷新页面」自动加载最新前端代码；线上发布热修时右下角自动弹出轻量刷新提示，不再需要手动按 Ctrl+F5。" },
+      { title: "Codex Windows 后台定时任务改用原生 COM 接口", description: "彻底绕开 PowerShell 5.1 的 ScheduledTasks 参数集冲突，无需管理员权限即可稳定注册每 15 分钟后台同步任务，支持笔记本电池运行。" },
+    ],
+  },
+  {
     id: 10,
     version: "0.1.9",
     publishedAt: "2026-12-06T12:41:00+08:00",
