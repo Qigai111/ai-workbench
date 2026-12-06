@@ -2,6 +2,8 @@
 
 「AI 榜单与比价」页里的「本站调用」标签，把全体成员在 Sub2API 中转站、Codex 与 Gemini 上的模型调用汇总成一张榜单，回答“团队最近在用什么模型、各用了多少”。
 
+![本站模型调用榜：统一排行行、近 7 天趋势与悬停提示](../screenshots/site-model-usage.png)
+
 ## 入口
 
 - 页面：`/discover/rankings?tab=usage`
