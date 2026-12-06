@@ -8,6 +8,15 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 13,
+    version: "0.1.12",
+    publishedAt: "2026-12-06T17:04:00+08:00",
+    title: "工作台新增可选「反重力光标交互」彩蛋（感谢 Reagan17-hub 贡献）",
+    changes: [
+      { title: "可选 Antigravity 反重力鼠标交互", description: "默认关闭、按需懒加载，不影响日常使用与手机端。桌面端可在页面底部点击「光标交互」或按 Alt + G 开启体验，支持 4 种物理场、3 套二阶弹簧手感、多种光环配色与明暗模式自适应（由成员 Reagan17-hub 通过 PR #3 贡献）。" },
+    ],
+  },
+  {
     id: 12,
     version: "0.1.11",
     publishedAt: "2026-12-06T13:07:00+08:00",
