@@ -43,6 +43,12 @@ export function AntigravityCursorMount() {
     let loading = false;
     let controller: AntigravityCursorController | null = null;
     let latestPrefs = loadCursorPreferences();
+    let lastPointer: { x: number; y: number } | null = null;
+
+    const recordPointer = (event: PointerEvent) => {
+      if (event.pointerType === "touch" || event.pointerType === "pen") return;
+      lastPointer = { x: event.clientX, y: event.clientY };
+    };
 
     async function syncEngine(prefs: AntigravityCursorPreferences) {
       latestPrefs = prefs;
@@ -71,6 +77,7 @@ export function AntigravityCursorMount() {
           autoDetectElements: true,
           magneticPull: true,
           tiltCards: true,
+          initialPosition: lastPointer,
         });
       } finally {
         loading = false;
@@ -103,10 +110,12 @@ export function AntigravityCursorMount() {
       saveCursorPreferences(updated);
     };
 
+    window.addEventListener("pointerdown", recordPointer, { passive: true, capture: true });
     window.addEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       disposed = true;
+      window.removeEventListener("pointerdown", recordPointer, true);
       window.removeEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
       window.removeEventListener("keydown", onKeyDown);
       if (controller) {

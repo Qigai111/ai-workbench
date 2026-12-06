@@ -62,6 +62,7 @@ export interface AntigravityCursorOptions extends Partial<AntigravityCursorPrefe
   coreSize?: number;
   zIndex?: number;
   respectReducedMotion?: boolean;
+  initialPosition?: { x: number; y: number } | null;
   onTelemetry?: ((info: AntigravityCursorTelemetry) => void) | null;
 }
 
@@ -86,6 +87,7 @@ interface ResolvedOptions extends AntigravityCursorPreferences {
   coreSize: number;
   zIndex: number;
   respectReducedMotion: boolean;
+  initialPosition: { x: number; y: number } | null;
   onTelemetry: ((info: AntigravityCursorTelemetry) => void) | null;
 }
 
@@ -100,8 +102,11 @@ const DEFAULT_OPTIONS: ResolvedOptions = {
   coreSize: 6,
   zIndex: 2147483647,
   respectReducedMotion: true,
+  initialPosition: null,
   onTelemetry: null,
 };
+
+const HIDE_NATIVE_CLASS = "ag-cursor-hide-native";
 
 const DISABLED_SELECTOR = ':disabled, [aria-disabled="true"], [data-ag-cursor="disabled"]';
 const INTERACTIVE_SELECTOR = [
@@ -371,19 +376,23 @@ export class AntigravityCursorController {
     this.height = window.innerHeight;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    this.pointer.x = this.pointer.prevX = this.core.x = this.width * 0.5;
-    this.pointer.y = this.pointer.prevY = this.core.y = this.height * 0.5;
+    const initX = this.options.initialPosition?.x ?? this.width * 0.5;
+    const initY = this.options.initialPosition?.y ?? this.height * 0.5;
+    this.pointer.x = this.pointer.prevX = this.core.x = initX;
+    this.pointer.y = this.pointer.prevY = this.core.y = initY;
+    this.pointer.inside = Boolean(this.options.initialPosition);
+    this.core.opacity = this.pointer.inside ? 1 : 0;
 
     this.ring = {
-      x: createSpring(this.pointer.x),
-      y: createSpring(this.pointer.y),
+      x: createSpring(initX),
+      y: createSpring(initY),
       w: createSpring(this.options.ringSize),
       h: createSpring(this.options.ringSize),
       radius: createSpring(this.options.ringSize * 0.5),
       rotation: 0,
       scaleX: 1,
       scaleY: 1,
-      opacity: 0,
+      opacity: this.pointer.inside ? 1 : 0,
     };
 
     if ((this.options.respectReducedMotion && prefersReducedMotion()) || !isFinePointerDevice()) {
@@ -392,7 +401,10 @@ export class AntigravityCursorController {
 
     this.mount();
     this.attachEvents();
-    this.applyNativeCursorStyle(this.enabled && this.options.hideNativeCursor);
+    this.syncNativeCursorVisibility();
+    if (this.enabled && this.pointer.inside) {
+      this.wake();
+    }
   }
 
   private resolveIsLight(): boolean {
@@ -404,6 +416,39 @@ export class AntigravityCursorController {
   private mount(): void {
     this.hostStyle = document.createElement("style");
     this.hostStyle.setAttribute("data-ag-cursor-host-style", "");
+    this.hostStyle.textContent = `
+      html.${HIDE_NATIVE_CLASS},
+      html.${HIDE_NATIVE_CLASS} body,
+      html.${HIDE_NATIVE_CLASS} a,
+      html.${HIDE_NATIVE_CLASS} button,
+      html.${HIDE_NATIVE_CLASS} input,
+      html.${HIDE_NATIVE_CLASS} textarea,
+      html.${HIDE_NATIVE_CLASS} select,
+      html.${HIDE_NATIVE_CLASS} [role="button"],
+      html.${HIDE_NATIVE_CLASS} [draggable="true"],
+      html.${HIDE_NATIVE_CLASS} [data-ag-cursor],
+      html.${HIDE_NATIVE_CLASS} [data-ag-magnetic],
+      html.${HIDE_NATIVE_CLASS} [data-ag-tilt],
+      html.${HIDE_NATIVE_CLASS} [data-ag-zoom] {
+        cursor: none !important;
+      }
+      html.${HIDE_NATIVE_CLASS} [data-ag-cursor="native"],
+      html.${HIDE_NATIVE_CLASS} [data-ag-cursor="native"] *,
+      html.${HIDE_NATIVE_CLASS} dialog:modal,
+      html.${HIDE_NATIVE_CLASS} dialog:modal *,
+      html.${HIDE_NATIVE_CLASS} iframe {
+        cursor: auto !important;
+      }
+      html.${HIDE_NATIVE_CLASS} dialog:modal a,
+      html.${HIDE_NATIVE_CLASS} dialog:modal button,
+      html.${HIDE_NATIVE_CLASS} dialog:modal [role="button"] {
+        cursor: pointer !important;
+      }
+      html.${HIDE_NATIVE_CLASS} dialog:modal input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]),
+      html.${HIDE_NATIVE_CLASS} dialog:modal textarea {
+        cursor: text !important;
+      }
+    `;
     document.head.appendChild(this.hostStyle);
 
     this.host = document.createElement("div");
@@ -417,7 +462,7 @@ export class AntigravityCursorController {
       pointerEvents: "none",
       zIndex: String(this.options.zIndex),
       overflow: "hidden",
-      contain: "strict",
+      contain: "layout style",
     });
 
     this.shadow = this.host.attachShadow({ mode: "open" });
@@ -658,21 +703,24 @@ export class AntigravityCursorController {
     this.coreEl.dataset.light = String(this.isLight);
   }
 
-  private applyNativeCursorStyle(hide: boolean): void {
-    if (!this.hostStyle) return;
-    if (hide && this.enabled) {
-      this.hostStyle.textContent = `
-        html, body, a, button, input, textarea, select, [role="button"], [draggable="true"],
-        [data-ag-cursor], [data-ag-magnetic], [data-ag-tilt], [data-ag-zoom] {
-          cursor: none !important;
-        }
-        [data-ag-cursor="native"], [data-ag-cursor="native"] *, iframe {
-          cursor: auto !important;
-        }
-      `;
-    } else {
-      this.hostStyle.textContent = "";
+  private hasTopLayerModal(): boolean {
+    try {
+      return Boolean(document.querySelector("dialog:modal"));
+    } catch {
+      return Boolean(document.querySelector("dialog[open]"));
     }
+  }
+
+  private syncNativeCursorVisibility(): void {
+    const shouldHide =
+      !this.destroyed &&
+      this.enabled &&
+      this.options.hideNativeCursor &&
+      this.pointer.inside &&
+      !document.hidden &&
+      !this.hasTopLayerModal() &&
+      this.hover?.type !== "hide";
+    document.documentElement.classList.toggle(HIDE_NATIVE_CLASS, shouldHide);
   }
 
   private resizeCanvas(): void {
@@ -702,12 +750,16 @@ export class AntigravityCursorController {
 
   private attachEvents(): void {
     window.addEventListener("pointermove", this.onPointerMove, { passive: true });
+    window.addEventListener("mousemove", this.onMouseMoveFallback, { passive: true });
     window.addEventListener("pointerdown", this.onPointerDown, { passive: true });
     window.addEventListener("pointerup", this.onPointerUp, { passive: true });
     window.addEventListener("pointercancel", this.onPointerUp, { passive: true });
     document.addEventListener("pointerleave", this.onPointerLeave, { passive: true });
     document.addEventListener("pointerenter", this.onPointerEnter, { passive: true });
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
     window.addEventListener("blur", this.onPointerLeave, { passive: true });
+    window.addEventListener("pagehide", this.onPointerLeave, { passive: true });
+    window.addEventListener("pageshow", this.onPageShow, { passive: true });
     window.addEventListener("scroll", this.onScroll, { passive: true, capture: true });
     window.addEventListener("resize", this.onResize, { passive: true });
 
@@ -719,12 +771,16 @@ export class AntigravityCursorController {
 
   private detachEvents(): void {
     window.removeEventListener("pointermove", this.onPointerMove);
+    window.removeEventListener("mousemove", this.onMouseMoveFallback);
     window.removeEventListener("pointerdown", this.onPointerDown);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
     document.removeEventListener("pointerleave", this.onPointerLeave);
     document.removeEventListener("pointerenter", this.onPointerEnter);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
     window.removeEventListener("blur", this.onPointerLeave);
+    window.removeEventListener("pagehide", this.onPointerLeave);
+    window.removeEventListener("pageshow", this.onPageShow);
     window.removeEventListener("scroll", this.onScroll, true);
     window.removeEventListener("resize", this.onResize);
     this.mql?.removeEventListener?.("change", this.onColorSchemeChange);
@@ -773,8 +829,27 @@ export class AntigravityCursorController {
     this.wake();
   };
 
+  private onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.onPointerLeave();
+    } else {
+      this.syncNativeCursorVisibility();
+    }
+  };
+
+  private onPageShow = (): void => {
+    this.resizeCanvas();
+    this.buildAmbientField();
+    if (this.options.theme === "auto") {
+      this.isLight = this.resolveIsLight();
+      this.syncVisualVars();
+    }
+    this.syncNativeCursorVisibility();
+    this.wake();
+  };
+
   private onPointerEnter = (e: PointerEvent): void => {
-    if (!this.enabled || e.pointerType !== "mouse") return;
+    if (!this.enabled || e.pointerType === "touch" || e.pointerType === "pen") return;
     this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
     this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
     this.ring.x.v = e.clientX;
@@ -782,6 +857,7 @@ export class AntigravityCursorController {
     this.ring.x.vel = 0;
     this.ring.y.vel = 0;
     this.pointer.inside = true;
+    this.syncNativeCursorVisibility();
     this.wake();
   };
 
@@ -792,12 +868,19 @@ export class AntigravityCursorController {
     this.hover = null;
     this.releaseAllMagnetic();
     this.resetActiveTilt();
+    this.syncNativeCursorVisibility();
     this.wake();
   };
 
   private inspectTarget(rawTarget: EventTarget | null, clientX: number, clientY: number): HoverState | null {
     if (!(rawTarget instanceof Element)) return null;
     if (rawTarget === document.documentElement || rawTarget === document.body) return null;
+
+    // 原生 showModal() 弹窗位于浏览器 Top Layer（高于任何 z-index），自动退让给系统原生指针
+    const modalDialog = rawTarget.closest("dialog[open]") as HTMLElement | null;
+    if (modalDialog) {
+      return { type: "hide", el: modalDialog, label: "" };
+    }
 
     const disabledEl = rawTarget.closest(DISABLED_SELECTOR) as HTMLElement | null;
     if (disabledEl) {
@@ -876,13 +959,29 @@ export class AntigravityCursorController {
     }
   }
 
+  private onMouseMoveFallback = (e: MouseEvent): void => {
+    if (!this.enabled || this.pointer.inside) return;
+    this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
+    this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
+    this.ring.x.v = e.clientX;
+    this.ring.y.v = e.clientY;
+    this.ring.x.vel = 0;
+    this.ring.y.vel = 0;
+    this.pointer.inside = true;
+    this.hover = this.inspectTarget(e.target, e.clientX, e.clientY);
+    this.syncNativeCursorVisibility();
+    this.wake();
+  };
+
   private onPointerMove = (e: PointerEvent): void => {
-    if (!this.enabled || e.pointerType !== "mouse") return;
+    if (!this.enabled || e.pointerType === "touch" || e.pointerType === "pen") return;
     if (!this.pointer.inside) {
       this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
       this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
       this.ring.x.v = e.clientX;
       this.ring.y.v = e.clientY;
+      this.ring.x.vel = 0;
+      this.ring.y.vel = 0;
       this.pointer.inside = true;
     }
     this.pointer.x = e.clientX;
@@ -911,6 +1010,7 @@ export class AntigravityCursorController {
       }
     }
     this.hover = nextHover;
+    this.syncNativeCursorVisibility();
 
     if (this.options.tiltCards && nextHover?.type === "card") {
       const el = nextHover.el;
@@ -946,7 +1046,16 @@ export class AntigravityCursorController {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (!this.enabled || e.pointerType !== "mouse" || e.button !== 0) return;
+    if (!this.enabled || e.pointerType === "touch" || e.pointerType === "pen" || e.button !== 0) return;
+    if (!this.pointer.inside) {
+      this.pointer.x = this.pointer.prevX = this.core.x = e.clientX;
+      this.pointer.y = this.pointer.prevY = this.core.y = e.clientY;
+      this.ring.x.v = e.clientX;
+      this.ring.y.v = e.clientY;
+      this.pointer.inside = true;
+      this.hover = this.inspectTarget(e.target, e.clientX, e.clientY);
+      this.syncNativeCursorVisibility();
+    }
     this.pointer.x = e.clientX;
     this.pointer.y = e.clientY;
     this.pointer.down = true;
@@ -1126,8 +1235,17 @@ export class AntigravityCursorController {
       }
     }
 
-    const hiddenByTarget = this.hover?.type === "hide";
-    const showCursor = this.enabled && ptr.inside && !hiddenByTarget;
+    // 路由切换或弹窗关闭后若悬停节点已卸载，立刻清理悬停态避免异常滞留
+    if (this.hover && !this.hover.el.isConnected) {
+      this.hover = null;
+      this.syncNativeCursorVisibility();
+    }
+
+    const hiddenByTarget = this.hover?.type === "hide" || this.hasTopLayerModal();
+    const showCursor = this.enabled && ptr.inside && !document.hidden && !hiddenByTarget;
+    if (hiddenByTarget) {
+      this.syncNativeCursorVisibility();
+    }
 
     core.x += (ptr.x - core.x) * 0.62 * dt;
     core.y += (ptr.y - core.y) * 0.62 * dt;
@@ -1488,7 +1606,7 @@ export class AntigravityCursorController {
   public setEnabled(flag: boolean): void {
     const canEnable = (!this.options.respectReducedMotion || !prefersReducedMotion()) && isFinePointerDevice();
     this.enabled = Boolean(flag) && canEnable;
-    this.applyNativeCursorStyle(this.enabled && this.options.hideNativeCursor);
+    this.syncNativeCursorVisibility();
     if (!this.enabled) {
       this.releaseAllMagnetic();
       this.resetActiveTilt();
@@ -1506,6 +1624,7 @@ export class AntigravityCursorController {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    document.documentElement.classList.remove(HIDE_NATIVE_CLASS);
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.detachEvents();
     this.releaseAllMagnetic();
