@@ -60,7 +60,7 @@ export function SharedQuotaCard({ pool, weeklyResetNow }: { pool: HomeSharedQuot
   const isSolo = pool.memberCount <= 1;
   const incomplete = !isSolo && Boolean((pool.active5h && !pool.active5h.isComplete) || (pool.activeWeekly && !pool.activeWeekly.isComplete));
   return (
-    <article className="resource-card" aria-label={`${isSolo ? "个人 Gemini 额度" : "共享额度"} ${pool.poolName}`}>
+    <article className="resource-card" aria-label={`${isSolo ? "个人 Gemini 额度" : "共享额度"} ${pool.poolName}`} data-ag-spotlight="">
       <div className="resource-top">
         <div>
           <h3 className="resource-name">{pool.poolName}</h3>

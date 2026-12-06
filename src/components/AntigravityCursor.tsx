@@ -313,7 +313,7 @@ export function AntigravityCursorSettingsSection() {
             />
           </div>
 
-          <div className={styles.playground}>
+          <div className={styles.playground} data-ag-spotlight="">
             <div className={styles.playgroundHead}>
               <strong>即时手感试玩</strong>
               <span>

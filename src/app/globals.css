@@ -1156,3 +1156,34 @@ select:focus {
   white-space: nowrap;
   border-width: 0;
 }
+
+/* Antigravity 反重力光标联动表面聚光灯（仅在用户开启光标时生效，默认关闭零影响） */
+html.ag-cursor-enabled [data-ag-spotlight],
+html.ag-cursor-enabled [data-ag-tilt] {
+  position: relative;
+}
+
+html.ag-cursor-enabled [data-ag-spotlight] {
+  overflow: hidden;
+}
+
+html.ag-cursor-enabled [data-ag-spotlight]::after,
+html.ag-cursor-enabled [data-ag-tilt]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--ag-spot-opacity, 0);
+  transition: opacity 0.24s ease;
+  background: radial-gradient(
+    240px circle at var(--ag-mx, 50%) var(--ag-my, 50%),
+    color-mix(in srgb, var(--ag-accent, var(--cyan)) 10%, transparent),
+    transparent 68%
+  );
+}
+
+html.ag-cursor-enabled [data-ag-tilt] {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+  will-change: transform;
+}

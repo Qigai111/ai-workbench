@@ -41,10 +41,11 @@
 
 | 属性 | 说明 |
 | --- | --- |
-| `data-ag-magnetic="0.24"` | 开启磁吸微位移（数值控制吸附幅度，默认 `0.24`） |
-| `data-ag-tilt` | 为卡片开启微重力 3D 倾角，并实时写入 `--ag-mx` / `--ag-my` / `--ag-spot-opacity` 聚光灯变量 |
+| `data-ag-spotlight` | 为业务卡片开启柔和径向表面聚光灯（不倾斜、不遮挡内部按钮吸附，已接入首页总览、趋势、排行、额度/钱包卡与 AI 发现新闻卡） |
+| `data-ag-magnetic="0.24"` | 开启磁吸微位移（数值控制吸附幅度，默认 `0.24`，已接入顶栏品牌与核心快捷按钮） |
+| `data-ag-tilt` | 为展示型卡片开启微重力 3D 倾角与聚光灯（支持 `data-ag-tilt-max` 限制最大倾角，已接入团队领奖台 TOP-1/2/3） |
 | `data-ag-zoom` | 悬停展开光学取景准星镜 |
-| `data-ag-label="查看"` | 悬停时在光标旁浮出微胶囊标签 |
+| `data-ag-label="查看"` | 悬停时在光标旁浮出微胶囊标签（已接入额度刷新按钮与领奖台名次标） |
 | `data-ag-cursor="text \| drag \| zoom \| pointer \| disabled \| native \| hide"` | 强制指定语义态，或局部恢复系统默认指针（`native` / `hide`） |
 
 ## 涉及文件

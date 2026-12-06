@@ -53,7 +53,7 @@ function Trend({ report, hasSub2Api }: { report: PeriodOverview; hasSub2Api: boo
   };
   const peakBadge = activeMetric === "actualCost" ? "最高实扣" : activeMetric === "tokens" ? "最高 Tokens" : "最高请求";
 
-  return <section className={styles.trend} aria-label="用量趋势">
+  return <section className={styles.trend} aria-label="用量趋势" data-ag-spotlight="">
     <div className={styles.sectionHead}>
       <h2><ChartColumnIncreasing size={17} aria-hidden="true" />{report.period === "day" ? "最近 7 天" : usagePeriods[report.period]}用量趋势</h2>
       <div className={styles.inlineControls}>
@@ -167,7 +167,7 @@ function AccountRanking({ report, hasSub2Api }: { report: PeriodOverview; hasSub
     : report.accountUsage[activeMetric]) ?? [];
   const title = `${usagePeriods[report.period]}账户排行`;
 
-  return <section className={styles.rankPanel} aria-label={title}>
+  return <section className={styles.rankPanel} aria-label={title} data-ag-spotlight="">
     <div className={styles.sectionHead}>
       <h2><WalletCards size={17} aria-hidden="true" />{title}</h2>
       <span>前 5 名</span>
@@ -217,7 +217,7 @@ function ModelRanking({ report, hasSub2Api }: { report: PeriodOverview; hasSub2A
   const title = `${usagePeriods[report.period]}模型排行`;
   const hasSyncGap = hasSub2Api && report.coverage.reported < report.coverage.tracked;
 
-  return <section className={styles.rankPanel} aria-label={title}>
+  return <section className={styles.rankPanel} aria-label={title} data-ag-spotlight="">
     <div className={styles.sectionHead}>
       <h2><Layers3 size={17} aria-hidden="true" />{title}</h2>
       <span>前 5 名</span>
@@ -292,7 +292,7 @@ export function UsageOverview({ usage, billing, resources }: { usage: UsageSumma
     <div className={styles.primary}>
       {hasAnyUsage ? (
         <div className={styles.activity}>
-          <section className={styles.hero} aria-label="用量总览">
+          <section className={styles.hero} aria-label="用量总览" data-ag-spotlight="">
             <div className={styles.sectionHead}>
               <h2>{usagePeriods[period]}用量总览</h2>
               <div className={styles.periods} role="group" aria-label="总览周期">

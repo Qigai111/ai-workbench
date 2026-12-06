@@ -107,6 +107,7 @@ const DEFAULT_OPTIONS: ResolvedOptions = {
 };
 
 const HIDE_NATIVE_CLASS = "ag-cursor-hide-native";
+const ENABLED_CLASS = "ag-cursor-enabled";
 
 const DISABLED_SELECTOR = ':disabled, [aria-disabled="true"], [data-ag-cursor="disabled"]';
 const INTERACTIVE_SELECTOR = [
@@ -350,7 +351,8 @@ export class AntigravityCursorController {
 
   private hover: HoverState | null = null;
   private magneticMap = new Map<HTMLElement, MagneticEntry>();
-  private activeTiltEl: HTMLElement | null = null;
+  private activeSurfaceEl: HTMLElement | null = null;
+  private activeSurfaceTilt = false;
 
   private fieldDots: FieldNode[] = [];
   private shockwaves: Shockwave[] = [];
@@ -701,6 +703,7 @@ export class AntigravityCursorController {
     const cs = this.options.coreSize;
     this.layerEl.style.setProperty("--ag-primary", this.options.color);
     this.layerEl.style.setProperty("--ag-secondary", this.options.secondaryColor);
+    document.documentElement.style.setProperty("--ag-accent", this.options.color);
     this.coreEl.style.width = `${cs}px`;
     this.coreEl.style.height = `${cs}px`;
     this.coreEl.style.marginLeft = `${-cs * 0.5}px`;
@@ -717,9 +720,10 @@ export class AntigravityCursorController {
   }
 
   private syncNativeCursorVisibility(): void {
+    const isActive = !this.destroyed && this.enabled;
+    document.documentElement.classList.toggle(ENABLED_CLASS, isActive);
     const shouldHide =
-      !this.destroyed &&
-      this.enabled &&
+      isActive &&
       this.options.hideNativeCursor &&
       this.pointer.inside &&
       !document.hidden &&
@@ -832,7 +836,7 @@ export class AntigravityCursorController {
       this.hover = null;
       this.snapLeaveAt = 0;
     }
-    this.resetActiveTilt();
+    this.resetActiveSurface();
     this.pointer.scrollKick = clamp(this.pointer.scrollKick + 0.55, 0, 1);
     this.wake();
   };
@@ -875,7 +879,7 @@ export class AntigravityCursorController {
     this.pointer.charge = 0;
     this.pointer.allowVortex = false;
     this.releaseAllMagnetic();
-    this.resetActiveTilt();
+    this.resetActiveSurface();
     this.syncNativeCursorVisibility();
     this.wake();
   }
@@ -900,7 +904,7 @@ export class AntigravityCursorController {
     this.hover = null;
     this.snapLeaveAt = 0;
     this.releaseAllMagnetic();
-    this.resetActiveTilt();
+    this.resetActiveSurface();
     this.syncNativeCursorVisibility();
     this.wake();
   };
@@ -920,7 +924,8 @@ export class AntigravityCursorController {
       return { type: "disabled", el: disabledEl, label: disabledEl.getAttribute("data-ag-label") ?? "" };
     }
 
-    const explicit = rawTarget.closest("[data-ag-cursor], [data-ag-magnetic], [data-ag-tilt], [data-ag-zoom]") as HTMLElement | null;
+    // 1. 优先识别显式控件指令（但不让外层卡片截断内部按钮/链接的精准吸附）
+    const explicit = rawTarget.closest("[data-ag-cursor], [data-ag-magnetic], [data-ag-zoom]") as HTMLElement | null;
     if (explicit) {
       const modeAttr = explicit.getAttribute("data-ag-cursor");
       const label = explicit.getAttribute("data-ag-label") ?? "";
@@ -929,7 +934,7 @@ export class AntigravityCursorController {
       if (modeAttr === "zoom" || explicit.hasAttribute("data-ag-zoom")) return { type: "zoom", el: explicit, label };
       if (modeAttr === "drag") return { type: "drag", el: explicit, label };
       if (modeAttr === "text") return { type: "text", el: explicit, label, beamH: measureTextBeamHeight(explicit) };
-      if (explicit.hasAttribute("data-ag-tilt") || modeAttr === "card") return { type: "card", el: explicit, label };
+      if (modeAttr === "card") return { type: "card", el: explicit, label };
       if (explicit.hasAttribute("data-ag-magnetic") || modeAttr === "magnetic") {
         return { type: "snap", el: explicit, label, magnetic: true, external: isExt };
       }
@@ -950,7 +955,7 @@ export class AntigravityCursorController {
     }
 
     const interactive = rawTarget.closest(INTERACTIVE_SELECTOR) as HTMLElement | null;
-    if (interactive) {
+    if (interactive && !interactive.hasAttribute("data-ag-tilt")) {
       if (interactive.matches('input[type="range"]')) {
         return { type: "drag", el: interactive, label: "" };
       }
@@ -969,6 +974,12 @@ export class AntigravityCursorController {
       return { type: "pointer", el: interactive, label, external: isExt };
     }
 
+    // 悬停在 3D 展示卡片空白区（非内部按钮/文字）时，展示卡片微角标与专属标签
+    const tiltCard = rawTarget.closest("[data-ag-tilt]") as HTMLElement | null;
+    if (tiltCard) {
+      return { type: "card", el: tiltCard, label: tiltCard.getAttribute("data-ag-label") ?? "" };
+    }
+
     const textHost = rawTarget.closest(TEXT_CONTENT_SELECTOR);
     if (textHost && isPointOverActualText(clientX, clientY, textHost)) {
       return { type: "text", el: rawTarget as HTMLElement, label: "", beamH: measureTextBeamHeight(rawTarget) };
@@ -977,12 +988,46 @@ export class AntigravityCursorController {
     return null;
   }
 
-  private resetActiveTilt(): void {
-    if (this.activeTiltEl) {
-      this.activeTiltEl.style.transform = "";
-      this.activeTiltEl.style.setProperty("--ag-spot-opacity", "0");
-      this.activeTiltEl = null;
+  private resetActiveSurface(): void {
+    if (this.activeSurfaceEl) {
+      if (this.activeSurfaceTilt) {
+        this.activeSurfaceEl.style.transform = "";
+      }
+      this.activeSurfaceEl.style.setProperty("--ag-spot-opacity", "0");
+      this.activeSurfaceEl = null;
+      this.activeSurfaceTilt = false;
     }
+  }
+
+  private updateActiveSurface(rawTarget: EventTarget | null, clientX: number, clientY: number): void {
+    const surface =
+      rawTarget instanceof Element
+        ? (rawTarget.closest("[data-ag-tilt], [data-ag-spotlight]") as HTMLElement | null)
+        : null;
+
+    if (this.activeSurfaceEl && this.activeSurfaceEl !== surface) {
+      this.resetActiveSurface();
+    }
+
+    if (!surface) return;
+
+    const r = surface.getBoundingClientRect();
+    const lx = clientX - r.left;
+    const ly = clientY - r.top;
+    surface.style.setProperty("--ag-mx", `${lx.toFixed(1)}px`);
+    surface.style.setProperty("--ag-my", `${ly.toFixed(1)}px`);
+    surface.style.setProperty("--ag-spot-opacity", "1");
+
+    const wantsTilt = this.options.tiltCards && surface.hasAttribute("data-ag-tilt");
+    if (wantsTilt) {
+      const nx = lx / Math.max(1, r.width) - 0.5;
+      const ny = ly / Math.max(1, r.height) - 0.5;
+      const maxDeg = parseFloat(surface.getAttribute("data-ag-tilt-max") ?? "") || 8;
+      surface.style.transform = `perspective(800px) rotateX(${(-ny * maxDeg).toFixed(2)}deg) rotateY(${(nx * maxDeg).toFixed(2)}deg) translateY(-3px)`;
+    }
+
+    this.activeSurfaceEl = surface;
+    this.activeSurfaceTilt = wantsTilt;
   }
 
   private releaseAllMagnetic(): void {
@@ -1033,15 +1078,15 @@ export class AntigravityCursorController {
     const nextEl = nextHover?.el ?? null;
 
     if (prevEl !== nextEl) {
-      if (this.activeTiltEl && this.activeTiltEl !== nextEl) {
-        this.resetActiveTilt();
-      }
       if (prevEl && this.magneticMap.has(prevEl)) {
         const st = this.magneticMap.get(prevEl)!;
         st.tx = 0;
         st.ty = 0;
       }
     }
+
+    // 独立更新卡片聚光灯 / 3D 微倾角，不阻塞卡片内部按钮的精准吸附
+    this.updateActiveSurface(e.target, e.clientX, e.clientY);
 
     // 离开按钮进入微小空隙时保留 40ms 缓冲，使横向划过一排按钮/标签时无缝滑移不闪圆
     if (nextHover === null && this.hover?.type === "snap" && this.hover.el.isConnected) {
@@ -1053,21 +1098,6 @@ export class AntigravityCursorController {
       this.hover = nextHover;
     }
     this.syncNativeCursorVisibility();
-
-    if (this.options.tiltCards && nextHover?.type === "card") {
-      const el = nextHover.el;
-      const r = el.getBoundingClientRect();
-      const lx = e.clientX - r.left;
-      const ly = e.clientY - r.top;
-      const nx = lx / Math.max(1, r.width) - 0.5;
-      const ny = ly / Math.max(1, r.height) - 0.5;
-      const maxDeg = parseFloat(el.getAttribute("data-ag-tilt-max") ?? "") || 10;
-      el.style.setProperty("--ag-mx", `${lx.toFixed(1)}px`);
-      el.style.setProperty("--ag-my", `${ly.toFixed(1)}px`);
-      el.style.setProperty("--ag-spot-opacity", "1");
-      el.style.transform = `perspective(720px) rotateX(${(-ny * maxDeg).toFixed(2)}deg) rotateY(${(nx * maxDeg).toFixed(2)}deg) translateY(-4px)`;
-      this.activeTiltEl = el;
-    }
 
     if (this.options.magneticPull && nextHover?.magnetic) {
       const el = nextHover.el;
@@ -1674,7 +1704,7 @@ export class AntigravityCursorController {
     this.syncNativeCursorVisibility();
     if (!this.enabled) {
       this.releaseAllMagnetic();
-      this.resetActiveTilt();
+      this.resetActiveSurface();
       this.ringEl.style.opacity = "0";
       this.coreEl.style.opacity = "0";
       this.badgeEl.style.opacity = "0";
@@ -1689,11 +1719,12 @@ export class AntigravityCursorController {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    document.documentElement.classList.remove(HIDE_NATIVE_CLASS);
+    document.documentElement.classList.remove(HIDE_NATIVE_CLASS, ENABLED_CLASS);
+    document.documentElement.style.removeProperty("--ag-accent");
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.detachEvents();
     this.releaseAllMagnetic();
-    this.resetActiveTilt();
+    this.resetActiveSurface();
     this.host.remove();
     this.hostStyle.remove();
   }

@@ -139,7 +139,7 @@ export default function HomePage() {
                 <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} weeklyResetNow={now} />
               ))}
               {data.personalCodex && (
-                <article className="resource-card" aria-label="个人 Codex 额度">
+                <article className="resource-card" aria-label="个人 Codex 额度" data-ag-spotlight="">
                   <div className="resource-top">
                     <div>
                       <h3 className="resource-name">个人 Codex 额度</h3>
@@ -173,7 +173,7 @@ export default function HomePage() {
                 const leadAccount = item.accounts[0];
                 const isBusy = item.accounts.some((acc) => refreshing.has(acc.id));
                 return (
-                  <article key={item.key} className="resource-card resource-wallet-compact" aria-label={`${item.host} 共享钱包`}>
+                  <article key={item.key} className="resource-card resource-wallet-compact" aria-label={`${item.host} 共享钱包`} data-ag-spotlight="">
                     <div className="resource-top">
                       <div>
                         <h3 className="resource-name">{item.host}</h3>
@@ -182,6 +182,7 @@ export default function HomePage() {
                       <button
                         type="button"
                         className="icon-button"
+                        data-ag-label="刷新"
                         onClick={() => void refreshAccount(leadAccount)}
                         title={isBusy ? "正在刷新" : "刷新余额"}
                         aria-label={`刷新 ${item.host} 余额`}
@@ -224,14 +225,14 @@ export default function HomePage() {
     <div className="topbar"><div><h1>AI 工作台</h1><p className="topbar-copy">{dateText}</p></div><Link className="text-link" href="/ai/usage">查看用量明细 <ArrowUpRight size={14} /></Link></div>
     {error && <div className="notice page-error" role="alert">{error}</div>}
     {data.usage ? <UsageOverview usage={data.usage} billing={billing} resources={resources} /> : !error && <PageSkeleton />}
-    <section className={discoverStyles.homeDiscoverBar} aria-label="AI 发现速览">
+    <section className={discoverStyles.homeDiscoverBar} aria-label="AI 发现速览" data-ag-spotlight="">
       <div className={discoverStyles.cardHead}>
         <div>
           <h2><Compass size={17} style={{ display: "inline", verticalAlign: "-3px", marginRight: 6, color: "var(--cyan)" }} aria-hidden="true" />AI 发现</h2>
           <p className={discoverStyles.cardSub}>不知道该选哪款 AI 或哪种用法？或想逛最新模型动态与 Skill 仓库，从这里直达。</p>
         </div>
         <div className={discoverStyles.actionRow}>
-          <Link className="button small primary" href="/discover?wizard=1">开始 AI 选型</Link>
+          <Link className="button small primary" href="/discover?wizard=1" data-ag-magnetic="0.18">开始 AI 选型</Link>
           <Link className="button small" href="/discover/rankings">AI 榜单与比价</Link>
           <Link className="button small" href="/discover/news">AI 早报与渠道</Link>
           <Link className="button small" href="/discover/skills">Skill 仓库</Link>
@@ -240,7 +241,7 @@ export default function HomePage() {
       {(data.latestNews?.length ?? 0) > 0 && (
         <div className={discoverStyles.homeNewsGrid}>
           {data.latestNews!.map((item) => (
-            <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer" className={discoverStyles.homeNewsCard}>
+            <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer" className={discoverStyles.homeNewsCard} data-ag-spotlight="">
               <span className="secondary-text">{item.sourceName} · {item.section}</span>
               <strong>{item.titleZh || item.title}</strong>
               {item.summary && <p>{item.summary}</p>}
