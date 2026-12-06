@@ -30,13 +30,26 @@ export default function CodexConnectorPage() {
   const [sshTarget, setSshTarget] = useState("");
   const now = new Date().getTime();
 
+  function buildRunnerCommand(args: string) {
+    const findScript = [
+      `$dirs = @((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}', "$HOME\\Downloads", "$HOME\\Desktop", 'D:\\Downloads', 'D:\\Download', 'E:\\Downloads', 'E:\\Download', (Get-Location).Path) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique`,
+      `$file = $dirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter 'ai-workbench-codex-quota*.ps1' -File -ErrorAction SilentlyContinue } | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName`,
+      `if (-not $file) { $file = (Read-Host 'Drag ai-workbench-codex-quota.ps1 here and press Enter').Trim([char[]]'"'' ') }`,
+      `if ($file -and (Test-Path -LiteralPath $file -PathType Leaf)) {`,
+      `  Unblock-File -LiteralPath $file -ErrorAction Stop`,
+      `  powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file ${args}`,
+      `} else { Write-Warning 'Script not found. Download ai-workbench-codex-quota.ps1 first.' }`,
+    ];
+    return findScript.join("\n");
+  }
+
   function setupCommand(mode: ConnectorMode) {
     if (!validOrigin) return "";
-    return `$file = "$HOME\\Downloads\\ai-workbench-codex-quota.ps1"\nif (Test-Path -LiteralPath $file -PathType Leaf) {\n  Unblock-File -LiteralPath $file -ErrorAction Stop\n  powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file -Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'\n} else { Write-Warning 'Save ai-workbench-codex-quota.ps1 in Downloads first.' }`;
+    return buildRunnerCommand(`-Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'`);
   }
 
   function upgradeTaskCommand(mode: ConnectorMode) {
-    return `$file = "$HOME\\Downloads\\ai-workbench-codex-quota.ps1"\nif (Test-Path -LiteralPath $file -PathType Leaf) {\n  Unblock-File -LiteralPath $file -ErrorAction Stop\n  powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file -Action install-task -Mode ${mode}\n} else { Write-Warning 'Save ai-workbench-codex-quota.ps1 in Downloads first.' }`;
+    return buildRunnerCommand(`-Action install-task -Mode ${mode}`);
   }
 
   async function manage(mode: ConnectorMode, action: "issue" | "revoke") {
@@ -128,7 +141,7 @@ export default function CodexConnectorPage() {
             <div className="connector-guide-body">
             <a className="button small" href={`${endpoint}/download`}>下载 Windows 配置程序</a>
             <ol>
-              <li>把下载的文件保存到 Windows「下载」文件夹，并保留文件名 <code>ai-workbench-codex-quota.ps1</code>。</li>
+              <li>点击上方按钮下载脚本。命令会自动从系统下载目录、<code>Downloads</code>、<code>D/E:\Download(s)</code> 及桌面查找最新的 <code>ai-workbench-codex-quota*.ps1</code>（即使带 <code>(1)</code> 也能自动识别）；若保存在其它目录，运行后按提示将文件拖入窗口回车即可。</li>
               <li>在运行 Codex 的 Windows 电脑上打开 PowerShell，运行下面整段命令。需安装官方 Codex CLI，见<a className="text-link" href="https://developers.openai.com/codex/cli" target="_blank" rel="noreferrer">官方安装说明</a>。</li>
               <li>首次配对提示输入密钥时，回到本页生成并复制上传密钥，再粘贴到隐藏输入提示。</li>
               <li>配置完成后会自动注册 <strong>每 15 分钟后台计划任务</strong>，持续同步 5 小时/7 天额度与本地会话用量（不消耗模型额度，无需再手敲 <code>$aiw-codex-quota</code>）。</li>
