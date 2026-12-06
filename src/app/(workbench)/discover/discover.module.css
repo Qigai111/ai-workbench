@@ -498,16 +498,6 @@
   gap: 18px 28px;
 }
 
-@media screen and (prefers-color-scheme: dark) {
-  .aiBox {
-    background: linear-gradient(180deg, var(--accent-soft) 0%, var(--panel) 100%);
-  }
-
-  .advisorHero {
-    background: linear-gradient(135deg, var(--accent-soft) 0%, var(--panel) 62%, var(--panel-soft) 100%);
-  }
-}
-
 .advisorHeroCopy {
   display: grid;
   gap: 8px;
