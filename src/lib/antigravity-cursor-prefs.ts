@@ -47,6 +47,8 @@ export const CURSOR_COLOR_PRESETS = [
   { id: "nebula", label: "星云紫蓝", color: "#6366f1", secondaryColor: "#38bdf8" },
   { id: "aurora", label: "极光青", color: "#0891b2", secondaryColor: "#34d399" },
   { id: "amber", label: "暖琥珀", color: "#b45309", secondaryColor: "#f59e0b" },
+  { id: "rose", label: "流霞绯红", color: "#be185d", secondaryColor: "#fb7185" },
+  { id: "obsidian", label: "曜石流银", color: "#334155", secondaryColor: "#94a3b8" },
 ] as const;
 
 export const CURSOR_PREFS_STORAGE_KEY = "ai-workbench:antigravity-cursor:v1";

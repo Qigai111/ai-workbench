@@ -1157,20 +1157,47 @@ select:focus {
   border-width: 0;
 }
 
-/* Antigravity 全页卡片 4° 微重力悬浮与径向聚光灯（仅开启光标且启用卡片微悬浮开关时生效） */
+/* Antigravity 全页卡片 4° 微重力悬浮、1px 光学边缘扫光与双色径向聚光灯（由引擎 120fps 平滑驱动） */
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"],
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-spotlight],
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-tilt] {
   position: relative;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
 }
 
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"] {
   will-change: transform;
+  /* 阻止 .resource-card 等元素的 CSS transform 过渡与 120fps JS 物理插值互相拉扯 */
+  transition-property: box-shadow, border-color, background-color;
 }
 
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-spotlight] {
   overflow: hidden;
+}
+
+/* 1px 局部跟随光学边框高光（Linear / Stripe 质感，排除自带 ::before 的视觉容器） */
+html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"]:not(.hero):not(.analytics-plot)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  opacity: calc(var(--ag-spot-opacity, 0) * var(--ag-intensity, 1));
+  background: radial-gradient(
+    220px circle at var(--ag-mx, 50%) var(--ag-my, 50%),
+    color-mix(in srgb, var(--ag-accent, var(--cyan)) 52%, transparent),
+    color-mix(in srgb, var(--ag-secondary-accent, var(--accent-bar)) 24%, transparent) 46%,
+    transparent 74%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
 }
 
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"]::after,
@@ -1183,10 +1210,10 @@ html.ag-cursor-enabled.ag-cursor-levitate [data-ag-tilt]::after {
   pointer-events: none;
   z-index: 1;
   opacity: calc(var(--ag-spot-opacity, 0) * var(--ag-intensity, 1));
-  transition: opacity 0.24s ease;
   background: radial-gradient(
-    240px circle at var(--ag-mx, 50%) var(--ag-my, 50%),
-    color-mix(in srgb, var(--ag-accent, var(--cyan)) 11%, transparent),
-    transparent 68%
+    280px circle at var(--ag-mx, 50%) var(--ag-my, 50%),
+    color-mix(in srgb, var(--ag-accent, var(--cyan)) 12%, transparent) 0%,
+    color-mix(in srgb, var(--ag-secondary-accent, var(--accent-bar)) 6%, transparent) 38%,
+    transparent 70%
   );
 }

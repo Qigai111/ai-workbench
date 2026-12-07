@@ -163,6 +163,27 @@ export function clamp(v: number, min: number, max: number): number {
 }
 
 /**
+ * 按当前交互态解析外环位置弹簧参数：
+ * - text 态隐藏中心点，激光竖线本身即落点，提高刚度与阻尼保证字符间定位零迟滞、无过冲
+ * - snap 态略微提速，使连续划过工具栏按钮时跟手不拖尾
+ */
+export function resolveRingSpring(ringState: string, feel: FeelParams): { stiff: number; damp: number } {
+  if (ringState === "text") {
+    return {
+      stiff: clamp(Math.max(0.5, feel.posStiff * 1.9), 0.5, 0.56),
+      damp: 0.36,
+    };
+  }
+  if (ringState === "snap") {
+    return {
+      stiff: Math.min(0.42, feel.posStiff * 1.35),
+      damp: feel.posDamp,
+    };
+  }
+  return { stiff: feel.posStiff, damp: feel.posDamp };
+}
+
+/**
  * 判断指针坐标是否仍严格处于浏览器视口内部（用于过滤 Edge/Chromium 假 pointerleave 事件）。
  */
 export function isPointerInsideViewport(x: number, y: number, width: number, height: number): boolean {
@@ -205,6 +226,40 @@ export function formatCardBadge(raw: string | null | undefined): string {
     .trim();
   if (!cleaned) return "";
   return cleaned.length > 10 ? `${cleaned.slice(0, 9)}…` : cleaned;
+}
+
+/**
+ * 计算悬浮微标胶囊坐标：靠视口右缘自动向左翻转，靠顶缘自动向下翻转，避免裁切出屏。
+ */
+export function computeBadgePosition(
+  x: number,
+  y: number,
+  badgeW: number,
+  badgeH: number,
+  viewportW: number,
+  viewportH: number,
+): { x: number; y: number } {
+  const pad = 8;
+  const gapX = 16;
+  const gapY = 12;
+  let bx = x + gapX;
+  if (bx + badgeW > viewportW - pad) {
+    bx = x - badgeW - gapX;
+  }
+  let by = y - badgeH - gapY;
+  if (by < pad) {
+    by = y + 18;
+  }
+  return {
+    x: clamp(bx, pad, Math.max(pad, viewportW - badgeW - pad)),
+    y: clamp(by, pad, Math.max(pad, viewportH - badgeH - pad)),
+  };
+}
+
+function hasFocusedEditable(container: HTMLElement): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !container.contains(active)) return false;
+  return active.matches("input, textarea, select, [contenteditable='true'], [contenteditable='']");
 }
 
 function isStyledCardSurface(el: HTMLElement): boolean {
@@ -346,6 +401,7 @@ interface HoverState {
   magnetic?: boolean;
   external?: boolean;
   beamH?: number;
+  borderRadius?: number;
 }
 
 interface FieldNode {
@@ -387,11 +443,31 @@ interface DelayedPulse {
   power: number;
 }
 
+interface TrailPoint {
+  x: number;
+  y: number;
+  life: number;
+}
+
 interface MagneticEntry {
   tx: number;
   ty: number;
   sx: SpringChannel;
   sy: SpringChannel;
+}
+
+interface SurfaceMotion {
+  rx: number;
+  ry: number;
+  lift: number;
+  spot: number;
+  trx: number;
+  try: number;
+  tlift: number;
+  tspot: number;
+  mx: number;
+  my: number;
+  active: boolean;
 }
 
 export class AntigravityCursorController {
@@ -434,6 +510,8 @@ export class AntigravityCursorController {
 
   private lastRingState = "default";
   private snapLeaveAt = 0;
+  private scrollRehitTimer: number | null = null;
+  private textSelecting = false;
   private nativeHidden = false;
   private enabledClassApplied = false;
   private levitateClassApplied = false;
@@ -455,12 +533,14 @@ export class AntigravityCursorController {
   private hover: HoverState | null = null;
   private magneticMap = new Map<HTMLElement, MagneticEntry>();
   private activeSurfaceEl: HTMLElement | null = null;
-  private activeSurfaceTilt = false;
+  private surfaceMap = new Map<HTMLElement, SurfaceMotion>();
+  private badge = { x: 0, y: 0, opacity: 0, scale: 0.9, initialized: false, w: 72, h: 22 };
 
   private fieldDots: FieldNode[] = [];
   private shockwaves: Shockwave[] = [];
   private particles: Particle[] = [];
   private delayedPulses: DelayedPulse[] = [];
+  private trail: TrailPoint[] = [];
 
   private hostStyle!: HTMLStyleElement;
   private host!: HTMLDivElement;
@@ -576,28 +656,97 @@ export class AntigravityCursorController {
           position: fixed;
           top: 0;
           left: 0;
-          border: 1.25px solid color-mix(in srgb, var(--ag-primary) 80%, transparent);
+          border: 1.25px solid color-mix(in srgb, var(--ag-primary) 76%, transparent);
           box-shadow:
-            0 0 10px color-mix(in srgb, var(--ag-primary) 18%, transparent),
-            inset 0 0 6px color-mix(in srgb, var(--ag-primary) 5%, transparent);
+            0 0 12px color-mix(in srgb, var(--ag-primary) 22%, transparent),
+            0 0 22px color-mix(in srgb, var(--ag-secondary) 12%, transparent),
+            inset 0 1px 0 rgba(255, 255, 255, 0.3),
+            inset 0 0 8px color-mix(in srgb, var(--ag-primary) 7%, transparent);
           will-change: transform, width, height, border-radius, opacity;
           opacity: 0;
           transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
         }
+        /* 星环轨道默认态：增加一层光学镜片渐变偏振边光，随移动轴角流转 */
+        .ag-ring[data-state="default"][data-style="orbital"]::before {
+          content: "";
+          position: absolute;
+          inset: -1.5px;
+          padding: 1.5px;
+          border-radius: inherit;
+          background: conic-gradient(
+            from -45deg,
+            rgba(255, 255, 255, 0.78) 0deg,
+            var(--ag-primary) 65deg,
+            color-mix(in srgb, var(--ag-secondary) 55%, transparent) 165deg,
+            transparent 245deg,
+            color-mix(in srgb, var(--ag-primary) 45%, transparent) 320deg,
+            rgba(255, 255, 255, 0.78) 360deg
+          );
+          -webkit-mask:
+            linear-gradient(#fff 0 0) content-box,
+            linear-gradient(#fff 0 0);
+          -webkit-mask-composite: xor;
+          mask:
+            linear-gradient(#fff 0 0) content-box,
+            linear-gradient(#fff 0 0);
+          mask-composite: exclude;
+          opacity: 0.92;
+        }
+        .ag-ring[data-state="vortex"] {
+          border-style: dashed;
+          border-width: 1.6px;
+          border-color: color-mix(in srgb, var(--ag-secondary) 85%, #ffffff);
+          background: radial-gradient(
+            circle,
+            color-mix(in srgb, var(--ag-primary) 24%, transparent) 0%,
+            color-mix(in srgb, var(--ag-secondary) 10%, transparent) 62%,
+            transparent 100%
+          );
+          box-shadow:
+            0 0 22px color-mix(in srgb, var(--ag-primary) 48%, transparent),
+            0 0 36px color-mix(in srgb, var(--ag-secondary) 28%, transparent);
+        }
         .ag-ring[data-state="text"] {
           border-width: 0;
-          background: linear-gradient(180deg, transparent 0%, var(--ag-primary) 18%, var(--ag-primary) 82%, transparent 100%);
+          background: linear-gradient(
+            180deg,
+            transparent 0%,
+            color-mix(in srgb, var(--ag-secondary) 85%, #ffffff) 14%,
+            var(--ag-primary) 50%,
+            color-mix(in srgb, var(--ag-secondary) 85%, #ffffff) 86%,
+            transparent 100%
+          );
           box-shadow:
-            0 0 0 0.75px rgba(255, 255, 255, 0.45),
-            0 0 10px color-mix(in srgb, var(--ag-primary) 72%, transparent);
+            0 0 0 0.75px rgba(255, 255, 255, 0.52),
+            0 0 12px color-mix(in srgb, var(--ag-primary) 76%, transparent),
+            0 0 20px color-mix(in srgb, var(--ag-secondary) 42%, transparent);
         }
         .ag-ring[data-state="snap"] {
-          border-width: 1.5px;
-          border-color: color-mix(in srgb, var(--ag-primary) 92%, #ffffff);
-          background: color-mix(in srgb, var(--ag-primary) 5%, transparent);
+          border-width: 1.4px;
+          border-color: color-mix(in srgb, var(--ag-primary) 88%, #ffffff);
+          background: linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--ag-primary) 8%, transparent) 0%,
+            color-mix(in srgb, var(--ag-secondary) 5%, transparent) 100%
+          );
           box-shadow:
-            0 0 16px color-mix(in srgb, var(--ag-primary) 22%, transparent),
-            inset 0 0 8px color-mix(in srgb, var(--ag-primary) 6%, transparent);
+            0 4px 18px color-mix(in srgb, var(--ag-primary) 20%, transparent),
+            0 0 12px color-mix(in srgb, var(--ag-secondary) 14%, transparent),
+            inset 0 1px 0 rgba(255, 255, 255, 0.42),
+            inset 0 0 10px color-mix(in srgb, var(--ag-primary) 6%, transparent);
+          backdrop-filter: saturate(1.12);
+          -webkit-backdrop-filter: saturate(1.12);
+        }
+        .ag-ring[data-state="card"] {
+          border-color: color-mix(in srgb, var(--ag-primary) 62%, var(--ag-secondary));
+          background: radial-gradient(
+            circle at 30% 25%,
+            rgba(255, 255, 255, 0.16),
+            color-mix(in srgb, var(--ag-primary) 4%, transparent) 72%
+          );
+          box-shadow:
+            0 0 16px color-mix(in srgb, var(--ag-primary) 18%, transparent),
+            inset 0 1px 0 rgba(255, 255, 255, 0.32);
         }
         .ag-ring[data-state="drag"],
         .ag-ring[data-state="dragging"] {
@@ -607,9 +756,14 @@ export class AntigravityCursorController {
         }
         .ag-ring[data-state="zoom"] {
           border-width: 1.5px;
-          background: color-mix(in srgb, var(--ag-primary) 7%, transparent);
-          backdrop-filter: brightness(1.05);
-          -webkit-backdrop-filter: brightness(1.05);
+          border-color: color-mix(in srgb, var(--ag-primary) 85%, var(--ag-secondary));
+          background: radial-gradient(
+            circle at 32% 28%,
+            rgba(255, 255, 255, 0.22),
+            color-mix(in srgb, var(--ag-primary) 8%, transparent) 70%
+          );
+          backdrop-filter: brightness(1.06) saturate(1.12);
+          -webkit-backdrop-filter: brightness(1.06) saturate(1.12);
         }
         .ag-ring[data-state="disabled"] {
           border-color: rgba(148, 163, 184, 0.78);
@@ -618,8 +772,13 @@ export class AntigravityCursorController {
         }
         .ag-ring[data-state="default"][data-style="dot"] {
           border-width: 0;
-          background: color-mix(in srgb, var(--ag-primary) 18%, transparent);
-          box-shadow: 0 0 12px color-mix(in srgb, var(--ag-primary) 28%, transparent);
+          background: radial-gradient(
+            circle at 38% 34%,
+            color-mix(in srgb, var(--ag-secondary) 36%, transparent) 0%,
+            color-mix(in srgb, var(--ag-primary) 20%, transparent) 58%,
+            transparent 100%
+          );
+          box-shadow: 0 0 16px color-mix(in srgb, var(--ag-primary) 30%, transparent);
         }
         /* 精密准星风格的四向微刻度线（仅自由巡航态显现） */
         .ag-ticks {
@@ -658,6 +817,7 @@ export class AntigravityCursorController {
           border-color: var(--ag-primary);
           border-style: solid;
           border-width: 0;
+          filter: drop-shadow(0 0 3px color-mix(in srgb, var(--ag-primary) 55%, transparent));
         }
         .ag-corner.tl { top: 0; left: 0; border-top-width: 1.75px; border-left-width: 1.75px; border-top-left-radius: 3px; }
         .ag-corner.tr { top: 0; right: 0; border-top-width: 1.75px; border-right-width: 1.75px; border-top-right-radius: 3px; }
@@ -687,10 +847,10 @@ export class AntigravityCursorController {
           position: absolute;
           top: -8px;
           right: -8px;
-          width: 16px;
-          height: 16px;
+          width: 17px;
+          height: 17px;
           border-radius: 9999px;
-          background: var(--ag-primary);
+          background: linear-gradient(135deg, var(--ag-primary) 0%, var(--ag-secondary) 100%);
           color: #ffffff;
           font-family: -apple-system, BlinkMacSystemFont, sans-serif;
           font-size: 10px;
@@ -698,7 +858,8 @@ export class AntigravityCursorController {
           display: flex;
           align-items: center;
           justify-content: center;
-          box-shadow: 0 2px 8px color-mix(in srgb, var(--ag-primary) 45%, transparent);
+          border: 1px solid rgba(255, 255, 255, 0.45);
+          box-shadow: 0 3px 10px color-mix(in srgb, var(--ag-primary) 48%, transparent);
           opacity: 0;
           transform: scale(0.5);
           transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -734,39 +895,77 @@ export class AntigravityCursorController {
           top: 0;
           left: 0;
           border-radius: 9999px;
-          background: var(--ag-primary);
+          background: radial-gradient(
+            circle at 34% 30%,
+            rgba(255, 255, 255, 0.96) 0%,
+            color-mix(in srgb, var(--ag-secondary) 75%, #ffffff) 32%,
+            var(--ag-primary) 100%
+          );
           box-shadow:
-            0 0 0 1.25px rgba(255, 255, 255, 0.9),
-            0 0 10px color-mix(in srgb, var(--ag-primary) 72%, transparent);
+            0 0 0 1.25px rgba(255, 255, 255, 0.92),
+            0 0 11px color-mix(in srgb, var(--ag-primary) 75%, transparent),
+            0 0 20px color-mix(in srgb, var(--ag-secondary) 35%, transparent);
           will-change: transform, opacity;
           opacity: 0;
         }
         .ag-core[data-light="true"] {
           box-shadow:
-            0 0 0 1.35px rgba(255, 255, 255, 0.92),
-            0 0 0 2.25px color-mix(in srgb, var(--ag-primary) 28%, transparent),
-            0 0 8px color-mix(in srgb, var(--ag-primary) 55%, transparent);
+            0 0 0 1.35px rgba(255, 255, 255, 0.96),
+            0 0 0 2.5px color-mix(in srgb, var(--ag-primary) 26%, transparent),
+            0 2px 10px color-mix(in srgb, var(--ag-primary) 52%, transparent);
         }
         .ag-badge {
           position: fixed;
           top: 0;
           left: 0;
-          padding: 3px 8px;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 10px 4px 8px;
           border-radius: 9999px;
-          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-          font-size: 10.5px;
+          font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+          font-size: 11px;
           font-weight: 600;
-          letter-spacing: 0.05em;
+          letter-spacing: 0.02em;
           line-height: 1.25;
-          color: #ffffff;
-          background: color-mix(in srgb, var(--ag-primary) 94%, #0f172a);
+          color: #f8fafc;
+          background: linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--ag-primary) 76%, rgba(15, 23, 42, 0.88)) 0%,
+            color-mix(in srgb, var(--ag-secondary) 58%, rgba(15, 23, 42, 0.9)) 100%
+          );
+          backdrop-filter: blur(12px) saturate(1.4);
+          -webkit-backdrop-filter: blur(12px) saturate(1.4);
           border: 1px solid rgba(255, 255, 255, 0.24);
-          box-shadow: 0 6px 18px color-mix(in srgb, var(--ag-primary) 34%, transparent);
+          box-shadow:
+            0 8px 22px -6px color-mix(in srgb, var(--ag-primary) 42%, rgba(15, 23, 42, 0.4)),
+            inset 0 1px 0 rgba(255, 255, 255, 0.28);
           white-space: nowrap;
           opacity: 0;
           transform: translate3d(-999px, -999px, 0) scale(0.86);
-          transition: opacity 0.16s ease;
           will-change: transform, opacity;
+        }
+        .ag-badge[data-light="true"] {
+          color: color-mix(in srgb, var(--ag-primary) 78%, #0f172a);
+          background: color-mix(in srgb, #ffffff 82%, var(--ag-primary) 8%);
+          border: 1px solid color-mix(in srgb, var(--ag-primary) 26%, rgba(255, 255, 255, 0.8));
+          box-shadow:
+            0 8px 22px -8px color-mix(in srgb, var(--ag-primary) 34%, rgba(15, 23, 42, 0.16)),
+            0 1px 2px rgba(15, 23, 42, 0.06),
+            inset 0 1px 0 rgba(255, 255, 255, 0.85);
+        }
+        .ag-badge::before {
+          content: "";
+          width: 5px;
+          height: 5px;
+          border-radius: 9999px;
+          flex-shrink: 0;
+          background: linear-gradient(135deg, #ffffff 0%, var(--ag-secondary) 100%);
+          box-shadow: 0 0 6px var(--ag-secondary);
+        }
+        .ag-badge[data-light="true"]::before {
+          background: linear-gradient(135deg, var(--ag-primary) 0%, var(--ag-secondary) 100%);
+          box-shadow: 0 0 6px color-mix(in srgb, var(--ag-primary) 55%, transparent);
         }
       </style>
       <div class="ag-layer">
@@ -830,12 +1029,14 @@ export class AntigravityCursorController {
     this.layerEl.style.setProperty("--ag-primary", this.options.color);
     this.layerEl.style.setProperty("--ag-secondary", this.options.secondaryColor);
     document.documentElement.style.setProperty("--ag-accent", this.options.color);
+    document.documentElement.style.setProperty("--ag-secondary-accent", this.options.secondaryColor);
     document.documentElement.style.setProperty("--ag-intensity", String(this.options.intensity));
     this.coreEl.style.width = `${cs}px`;
     this.coreEl.style.height = `${cs}px`;
     this.coreEl.style.marginLeft = `${-cs * 0.5}px`;
     this.coreEl.style.marginTop = `${-cs * 0.5}px`;
     this.coreEl.dataset.light = String(this.isLight);
+    this.badgeEl.dataset.light = String(this.isLight);
   }
 
   private hasTopLayerModal(): boolean {
@@ -908,6 +1109,8 @@ export class AntigravityCursorController {
     window.addEventListener("pagehide", this.onPointerLeave, { passive: true });
     window.addEventListener("pageshow", this.onPageShow, { passive: true });
     window.addEventListener("close", this.onDialogClose, true);
+    document.addEventListener("focusin", this.onFocusChange, true);
+    document.addEventListener("focusout", this.onFocusChange, true);
     window.addEventListener("scroll", this.onScroll, { passive: true, capture: true });
     window.addEventListener("resize", this.onResize, { passive: true });
 
@@ -930,8 +1133,14 @@ export class AntigravityCursorController {
     window.removeEventListener("pagehide", this.onPointerLeave);
     window.removeEventListener("pageshow", this.onPageShow);
     window.removeEventListener("close", this.onDialogClose, true);
+    document.removeEventListener("focusin", this.onFocusChange, true);
+    document.removeEventListener("focusout", this.onFocusChange, true);
     window.removeEventListener("scroll", this.onScroll, true);
     window.removeEventListener("resize", this.onResize);
+    if (this.scrollRehitTimer !== null) {
+      window.clearTimeout(this.scrollRehitTimer);
+      this.scrollRehitTimer = null;
+    }
     this.mql?.removeEventListener?.("change", this.onColorSchemeChange);
   }
 
@@ -968,14 +1177,54 @@ export class AntigravityCursorController {
     this.wake();
   };
 
+  private onFocusChange = (): void => {
+    if (!this.enabled || !this.activeSurfaceEl) return;
+    const st = this.surfaceMap.get(this.activeSurfaceEl);
+    if (!st) return;
+    if (hasFocusedEditable(this.activeSurfaceEl)) {
+      // 点击或 Tab 聚焦卡片内输入框时立即平滑归零 3D 倾角，无需等待下一次鼠标移动
+      st.trx = 0;
+      st.try = 0;
+      st.tlift = 0;
+      this.wake();
+    }
+  };
+
+  private rehitUnderPointer(): void {
+    if (this.destroyed || !this.enabled || !this.pointer.inside || this.pointer.down) return;
+    if (!isPointerInsideViewport(this.pointer.x, this.pointer.y, this.width, this.height)) return;
+    const target = document.elementFromPoint(this.pointer.x, this.pointer.y);
+    if (!target) return;
+    const prevEl = this.hover?.el ?? null;
+    const nextHover = this.inspectTarget(target, this.pointer.x, this.pointer.y);
+    if (prevEl && prevEl !== nextHover?.el && this.magneticMap.has(prevEl)) {
+      const st = this.magneticMap.get(prevEl)!;
+      st.tx = 0;
+      st.ty = 0;
+    }
+    this.hover = nextHover;
+    this.snapLeaveAt = 0;
+    this.updateActiveSurface(target, this.pointer.x, this.pointer.y);
+    this.syncNativeCursorVisibility();
+    this.wake();
+  }
+
   private onScroll = (): void => {
     if (!this.enabled) return;
-    if (this.hover?.type === "snap") {
+    if (this.hover && this.hover.type !== "drag") {
       this.hover = null;
       this.snapLeaveAt = 0;
     }
-    this.resetActiveSurface();
+    this.releaseAllMagnetic();
+    this.releaseActiveSurface();
     this.pointer.scrollKick = clamp(this.pointer.scrollKick + 0.55, 0, 1);
+    if (this.scrollRehitTimer !== null) {
+      window.clearTimeout(this.scrollRehitTimer);
+    }
+    this.scrollRehitTimer = window.setTimeout(() => {
+      this.scrollRehitTimer = null;
+      this.rehitUnderPointer();
+    }, 75);
     this.wake();
   };
 
@@ -1013,11 +1262,17 @@ export class AntigravityCursorController {
   public onRouteChange(): void {
     this.hover = null;
     this.snapLeaveAt = 0;
+    this.textSelecting = false;
+    if (this.scrollRehitTimer !== null) {
+      window.clearTimeout(this.scrollRehitTimer);
+      this.scrollRehitTimer = null;
+    }
     this.pointer.down = false;
     this.pointer.charge = 0;
     this.pointer.allowVortex = false;
+    this.trail.length = 0;
     this.releaseAllMagnetic();
-    this.resetActiveSurface();
+    this.clearAllSurfacesImmediate();
     if (this.options.theme === "auto") {
       this.isLight = this.resolveIsLight();
       this.syncVisualVars();
@@ -1050,10 +1305,16 @@ export class AntigravityCursorController {
     this.pointer.inside = false;
     this.pointer.down = false;
     this.pointer.charge = 0;
+    this.textSelecting = false;
     this.hover = null;
     this.snapLeaveAt = 0;
+    this.trail.length = 0;
+    if (this.scrollRehitTimer !== null) {
+      window.clearTimeout(this.scrollRehitTimer);
+      this.scrollRehitTimer = null;
+    }
     this.releaseAllMagnetic();
-    this.resetActiveSurface();
+    this.releaseActiveSurface();
     this.syncNativeCursorVisibility();
     this.wake();
   };
@@ -1085,7 +1346,14 @@ export class AntigravityCursorController {
       if (modeAttr === "text") return { type: "text", el: explicit, label, beamH: measureTextBeamHeight(explicit) };
       if (modeAttr === "card") return { type: "card", el: explicit, label };
       if (explicit.hasAttribute("data-ag-magnetic") || modeAttr === "magnetic") {
-        return { type: "snap", el: explicit, label, magnetic: true, external: isExt };
+        return {
+          type: "snap",
+          el: explicit,
+          label,
+          magnetic: true,
+          external: isExt,
+          borderRadius: this.readBorderRadius(explicit),
+        };
       }
       if (modeAttr === "pointer") return { type: "pointer", el: explicit, label, external: isExt };
     }
@@ -1118,6 +1386,7 @@ export class AntigravityCursorController {
           label,
           magnetic: interactive.hasAttribute("data-ag-magnetic"),
           external: isExt,
+          borderRadius: this.readBorderRadius(interactive),
         };
       }
       return { type: "pointer", el: interactive, label, external: isExt };
@@ -1162,28 +1431,40 @@ export class AntigravityCursorController {
     return null;
   }
 
-  private resetActiveSurface(): void {
+  private releaseActiveSurface(): void {
     if (this.activeSurfaceEl) {
-      if (this.activeSurfaceTilt) {
-        this.activeSurfaceEl.style.transform = "";
+      const st = this.surfaceMap.get(this.activeSurfaceEl);
+      if (st) {
+        st.trx = 0;
+        st.try = 0;
+        st.tlift = 0;
+        st.tspot = 0;
+        st.active = false;
       }
-      this.activeSurfaceEl.style.setProperty("--ag-spot-opacity", "0");
-      this.activeSurfaceEl.removeAttribute("data-ag-surface");
       this.activeSurfaceEl = null;
-      this.activeSurfaceTilt = false;
     }
+  }
+
+  private clearAllSurfacesImmediate(): void {
+    for (const [el] of this.surfaceMap) {
+      el.style.transform = "";
+      el.style.setProperty("--ag-spot-opacity", "0");
+      el.removeAttribute("data-ag-surface");
+    }
+    this.surfaceMap.clear();
+    this.activeSurfaceEl = null;
   }
 
   private updateActiveSurface(rawTarget: EventTarget | null, clientX: number, clientY: number): void {
     if (!this.options.enableCardLevitation) {
-      this.resetActiveSurface();
+      this.releaseActiveSurface();
       return;
     }
 
     const surface = this.findCardSurface(rawTarget);
 
     if (this.activeSurfaceEl && this.activeSurfaceEl !== surface) {
-      this.resetActiveSurface();
+      this.releaseActiveSurface();
     }
 
     if (!surface) return;
@@ -1191,20 +1472,44 @@ export class AntigravityCursorController {
     const r = surface.getBoundingClientRect();
     const lx = clientX - r.left;
     const ly = clientY - r.top;
-    surface.setAttribute("data-ag-surface", "active");
-    surface.style.setProperty("--ag-mx", `${lx.toFixed(1)}px`);
-    surface.style.setProperty("--ag-my", `${ly.toFixed(1)}px`);
-    surface.style.setProperty("--ag-spot-opacity", "1");
+    let st = this.surfaceMap.get(surface);
+    if (!st) {
+      st = { rx: 0, ry: 0, lift: 0, spot: 0, trx: 0, try: 0, tlift: 0, tspot: 0, mx: lx, my: ly, active: true };
+      this.surfaceMap.set(surface, st);
+    }
 
-    const wantsTilt = this.options.tiltCards;
+    surface.setAttribute("data-ag-surface", "active");
+    st.mx = lx;
+    st.my = ly;
+    st.tspot = 1;
+    st.active = true;
+
+    // 卡片内表单聚焦或正在拖拽框选文字时暂停 3D 倾角，仅保留静谧聚光灯，避免打字/选字晃动
+    const wantsTilt = this.options.tiltCards && !this.textSelecting && !hasFocusedEditable(surface);
     if (wantsTilt) {
       const maxDeg = parseFloat(surface.getAttribute("data-ag-tilt-max") ?? "") || DEFAULT_CARD_TILT_DEG;
       const { rotateX, rotateY, liftY } = computeCardTilt(lx, ly, r.width, r.height, maxDeg);
-      surface.style.transform = `perspective(900px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) translateY(${liftY}px)`;
+      st.trx = rotateX;
+      st.try = rotateY;
+      st.tlift = liftY;
+    } else {
+      st.trx = 0;
+      st.try = 0;
+      st.tlift = 0;
     }
 
     this.activeSurfaceEl = surface;
-    this.activeSurfaceTilt = wantsTilt;
+  }
+
+  private readBorderRadius(el: HTMLElement): number {
+    if (this.hover?.el === el && this.hover.borderRadius !== undefined) {
+      return this.hover.borderRadius;
+    }
+    try {
+      return parseFloat(getComputedStyle(el).borderTopLeftRadius) || 10;
+    } catch {
+      return 10;
+    }
   }
 
   private releaseAllMagnetic(): void {
@@ -1242,15 +1547,25 @@ export class AntigravityCursorController {
     this.pointer.x = e.clientX;
     this.pointer.y = e.clientY;
 
-    if (this.pointer.down && this.pointer.allowVortex) {
+    if (this.pointer.down) {
       const dragDist = Math.hypot(e.clientX - this.pointer.downX, e.clientY - this.pointer.downY);
-      const sel = window.getSelection?.()?.toString();
-      if (dragDist > 16 || (sel && sel.length > 0)) {
+      const hasSelection = Boolean(window.getSelection?.()?.toString().length);
+      if (hasSelection && dragDist > 4) {
+        this.textSelecting = true;
+      }
+      if (this.pointer.allowVortex && (dragDist > 16 || hasSelection)) {
         this.pointer.allowVortex = false;
       }
     }
 
-    const nextHover = this.inspectTarget(e.target, e.clientX, e.clientY);
+    const nextHover = this.textSelecting
+      ? {
+          type: "text" as const,
+          el: (e.target instanceof HTMLElement ? e.target : document.body),
+          label: "",
+          beamH: this.hover?.beamH ?? (e.target instanceof Element ? measureTextBeamHeight(e.target) : 22),
+        }
+      : this.inspectTarget(e.target, e.clientX, e.clientY);
     const prevEl = this.hover?.el ?? null;
     const nextEl = nextHover?.el ?? null;
 
@@ -1312,6 +1627,7 @@ export class AntigravityCursorController {
     this.pointer.downX = e.clientX;
     this.pointer.downY = e.clientY;
     this.pointer.peakFlashed = false;
+    this.textSelecting = this.hover?.type === "text";
 
     if (this.hover?.type === "snap") {
       this.pointer.snapBounce = 1;
@@ -1365,6 +1681,10 @@ export class AntigravityCursorController {
     }
     this.pointer.down = false;
     this.pointer.allowVortex = false;
+    if (this.textSelecting) {
+      this.textSelecting = false;
+      queueMicrotask(() => this.rehitUnderPointer());
+    }
     this.wake();
   };
 
@@ -1465,6 +1785,21 @@ export class AntigravityCursorController {
       if (ptr.speed > speedThreshold) {
         this.spawnParticle(ptr.x, ptr.y, ptr.vx, ptr.vy, false);
       }
+      if (ptr.speed > 1.2 && !this.textSelecting) {
+        const prevPt = this.trail[this.trail.length - 1];
+        if (!prevPt || Math.hypot(ptr.x - prevPt.x, ptr.y - prevPt.y) > 2.5) {
+          this.trail.push({ x: ptr.x, y: ptr.y, life: 1 });
+          if (this.trail.length > 14) {
+            this.trail.shift();
+          }
+        }
+      }
+    }
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      this.trail[i].life -= 0.095 * dt;
+      if (this.trail[i].life <= 0) {
+        this.trail.splice(i, 1);
+      }
     }
 
     let magneticActive = false;
@@ -1484,6 +1819,48 @@ export class AntigravityCursorController {
       } else {
         el.style.transform = "";
         this.magneticMap.delete(el);
+      }
+    }
+
+    // 120fps 平滑驱动所有活跃与离场卡片的 3D 倾角与聚光灯（彻底消除离开时的生硬回弹）
+    let surfaceMoving = false;
+    const surfLerp = clamp(0.18 * dt, 0.05, 0.45);
+    const spotLerp = clamp(0.2 * dt, 0.05, 0.5);
+    for (const [el, st] of this.surfaceMap) {
+      if (!el.isConnected) {
+        this.surfaceMap.delete(el);
+        if (this.activeSurfaceEl === el) this.activeSurfaceEl = null;
+        continue;
+      }
+      st.rx += (st.trx - st.rx) * surfLerp;
+      st.ry += (st.try - st.ry) * surfLerp;
+      st.lift += (st.tlift - st.lift) * surfLerp;
+      st.spot += (st.tspot - st.spot) * spotLerp;
+
+      el.style.setProperty("--ag-mx", `${st.mx.toFixed(1)}px`);
+      el.style.setProperty("--ag-my", `${st.my.toFixed(1)}px`);
+      el.style.setProperty("--ag-spot-opacity", st.spot.toFixed(3));
+
+      const hasTilt = Math.abs(st.rx) > 0.02 || Math.abs(st.ry) > 0.02 || Math.abs(st.lift) > 0.04;
+      if (hasTilt) {
+        el.style.transform = `perspective(900px) rotateX(${st.rx.toFixed(2)}deg) rotateY(${st.ry.toFixed(2)}deg) translateY(${st.lift.toFixed(2)}px)`;
+      } else {
+        el.style.transform = "";
+      }
+
+      const settling =
+        Math.abs(st.trx - st.rx) > 0.02 ||
+        Math.abs(st.try - st.ry) > 0.02 ||
+        Math.abs(st.tlift - st.lift) > 0.04 ||
+        Math.abs(st.tspot - st.spot) > 0.01;
+
+      if (settling) {
+        surfaceMoving = true;
+      } else if (!st.active && !hasTilt && st.spot < 0.01) {
+        el.style.transform = "";
+        el.style.setProperty("--ag-spot-opacity", "0");
+        el.removeAttribute("data-ag-surface");
+        this.surfaceMap.delete(el);
       }
     }
 
@@ -1536,8 +1913,7 @@ export class AntigravityCursorController {
       ringState = "snap";
       isExternal = Boolean(this.hover.external);
       const rect = this.hover.el.getBoundingClientRect();
-      const cs = getComputedStyle(this.hover.el);
-      const br = parseFloat(cs.borderTopLeftRadius) || 10;
+      const br = this.hover.borderRadius ?? 10;
       const bouncePad = ptr.snapBounce * 4;
       const isCompactControl = rect.width < 36 || rect.height < 26;
       const cx = rect.left + rect.width * 0.5;
@@ -1611,10 +1987,10 @@ export class AntigravityCursorController {
       targetSY *= 0.86;
     }
 
-    // 滚动时保持光标清晰可见，不再突兀淡出
-    const posStiff = ringState === "snap" ? Math.min(0.42, feel.posStiff * 1.35) : feel.posStiff;
-    stepSpring(ring.x, targetX, posStiff, feel.posDamp, dt);
-    stepSpring(ring.y, targetY, posStiff, feel.posDamp, dt);
+    // 不同交互态匹配最优弹簧参数（text 态高刚度无过冲保证字符间精准落点）
+    const { stiff: posStiff, damp: posDamp } = resolveRingSpring(ringState, feel);
+    stepSpring(ring.x, targetX, posStiff, posDamp, dt);
+    stepSpring(ring.y, targetY, posStiff, posDamp, dt);
     stepSpring(ring.w, targetW, feel.sizeStiff, feel.sizeDamp, dt);
     stepSpring(ring.h, targetH, feel.sizeStiff, feel.sizeDamp, dt);
     stepSpring(ring.radius, targetR, feel.sizeStiff, feel.sizeDamp, dt);
@@ -1630,6 +2006,19 @@ export class AntigravityCursorController {
     while (dRot > 180) dRot -= 360;
     while (dRot < -180) dRot += 360;
     ring.rotation += dRot * 0.24 * dt;
+
+    // 高速扫过页面时自动抑制卡片微标闪现；减速/停驻时先量尺寸再写样式，避免帧内强制重排
+    const suppressCardBadge = this.hover?.type === "card" && ptr.speed > 12;
+    const label = showCursor && !suppressCardBadge && this.hover?.label ? this.hover.label : "";
+    const targetBadgeOpacity = label ? 1 : 0;
+    const targetBadgeScale = label ? 1 : 0.9;
+    if (label && this.badgeEl.textContent !== label) {
+      this.badgeEl.textContent = label;
+      const bw = this.badgeEl.offsetWidth;
+      const bh = this.badgeEl.offsetHeight;
+      if (bw > 0) this.badge.w = bw;
+      if (bh > 0) this.badge.h = bh;
+    }
 
     const safeW = Math.max(2, ring.w.v);
     const safeH = Math.max(2, ring.h.v);
@@ -1658,13 +2047,20 @@ export class AntigravityCursorController {
     this.coreEl.style.opacity = core.opacity.toFixed(3);
     this.coreEl.style.transform = `translate3d(${core.x.toFixed(2)}px, ${core.y.toFixed(2)}px, 0) scale(${core.scale.toFixed(3)})`;
 
-    const label = showCursor && this.hover?.label ? this.hover.label : "";
-    if (label) {
-      if (this.badgeEl.textContent !== label) this.badgeEl.textContent = label;
-      this.badgeEl.style.opacity = "1";
-      this.badgeEl.style.transform = `translate3d(${(core.x + 18).toFixed(1)}px, ${(core.y - 28).toFixed(1)}px, 0) scale(1)`;
+    const desiredBadge = computeBadgePosition(core.x, core.y, this.badge.w, this.badge.h, this.width, this.height);
+    if (!this.badge.initialized || this.badge.opacity < 0.02) {
+      this.badge.x = desiredBadge.x;
+      this.badge.y = desiredBadge.y;
+      this.badge.initialized = true;
     } else {
-      this.badgeEl.style.opacity = "0";
+      this.badge.x += (desiredBadge.x - this.badge.x) * clamp(0.28 * dt, 0.08, 0.55);
+      this.badge.y += (desiredBadge.y - this.badge.y) * clamp(0.28 * dt, 0.08, 0.55);
+    }
+    this.badge.opacity += (targetBadgeOpacity - this.badge.opacity) * clamp(0.26 * dt, 0.08, 0.5);
+    this.badge.scale += (targetBadgeScale - this.badge.scale) * clamp(0.26 * dt, 0.08, 0.5);
+    this.badgeEl.style.opacity = this.badge.opacity.toFixed(3);
+    if (this.badge.opacity > 0.01) {
+      this.badgeEl.style.transform = `translate3d(${this.badge.x.toFixed(1)}px, ${this.badge.y.toFixed(1)}px, 0) scale(${this.badge.scale.toFixed(3)})`;
     }
 
     this.currentState = !showCursor ? "STANDBY" : ringState.toUpperCase();
@@ -1679,16 +2075,61 @@ export class AntigravityCursorController {
     let fieldMoving = false;
 
     if (showCursor && this.options.mode !== "minimal") {
-      const auraR = 82 + ptr.charge * 72;
+      const auraR = 90 + ptr.charge * 76;
       const grad = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, auraR);
       ctx.save();
-      ctx.globalAlpha = clamp((this.isLight ? 0.065 + ptr.charge * 0.09 : 0.11 + ptr.charge * 0.13) * this.options.intensity, 0, 0.35);
+      ctx.globalAlpha = clamp((this.isLight ? 0.07 + ptr.charge * 0.09 : 0.12 + ptr.charge * 0.14) * this.options.intensity, 0, 0.36);
       grad.addColorStop(0, this.options.color);
+      grad.addColorStop(0.55, this.options.secondaryColor);
       grad.addColorStop(1, "transparent");
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(core.x, core.y, auraR, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    }
+
+    // 丝绸二次贝塞尔流光尾迹（双层柔晕 + 锐利丝芯，无缝衔接到核心光点，静止自动淡出）
+    if (this.options.enableParticles && this.trail.length > 2 && this.options.mode !== "minimal") {
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const baseAlpha = (this.isLight ? 0.34 : 0.54) * this.options.intensity;
+      const pts: { x: number; y: number; life: number }[] = showCursor
+        ? [...this.trail, { x: core.x, y: core.y, life: 1 }]
+        : this.trail;
+      const total = pts.length - 1;
+      for (let i = 1; i < pts.length; i++) {
+        const pPrev = pts[i - 1];
+        const pCurr = pts[i];
+        const pNext = pts[Math.min(i + 1, pts.length - 1)];
+        const midX = (pCurr.x + pNext.x) * 0.5;
+        const midY = (pCurr.y + pNext.y) * 0.5;
+        const startX = i === 1 ? pPrev.x : (pPrev.x + pCurr.x) * 0.5;
+        const startY = i === 1 ? pPrev.y : (pPrev.y + pCurr.y) * 0.5;
+        const ratio = i / total;
+        const alpha = clamp(pCurr.life * ratio * ratio * baseAlpha, 0, 0.68);
+        if (alpha < 0.01) continue;
+        const strokeColor = ratio > 0.52 ? this.options.color : this.options.secondaryColor;
+        const coreWidth = Math.max(0.6, ratio * 2.2 * pCurr.life);
+
+        // 外层柔光氛围带
+        ctx.strokeStyle = strokeColor;
+        ctx.globalAlpha = alpha * 0.24;
+        ctx.lineWidth = coreWidth * 2.7;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo(pCurr.x, pCurr.y, midX, midY);
+        ctx.stroke();
+
+        // 内层丝绸光芯
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = coreWidth;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo(pCurr.x, pCurr.y, midX, midY);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -1700,9 +2141,18 @@ export class AntigravityCursorController {
         this.shockwaves.splice(i, 1);
         continue;
       }
+      const strokeColor = sw.secondary ? this.options.secondaryColor : this.options.color;
+      const alpha = clamp(sw.alpha * (this.isLight ? 0.48 : 0.72) * this.options.intensity, 0, 0.92);
       ctx.save();
-      ctx.strokeStyle = sw.secondary ? this.options.secondaryColor : this.options.color;
-      ctx.globalAlpha = clamp(sw.alpha * (this.isLight ? 0.45 : 0.68) * this.options.intensity, 0, 0.92);
+      // 外层柔光扩散环 + 内层清脆锐环
+      ctx.strokeStyle = strokeColor;
+      ctx.globalAlpha = alpha * 0.28;
+      ctx.lineWidth = (sw.secondary ? 1.1 : 1.4 + sw.power * 0.5) + 4;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha;
       ctx.lineWidth = sw.secondary ? 1.1 : 1.4 + sw.power * 0.5;
       ctx.beginPath();
       ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
@@ -1815,10 +2265,17 @@ export class AntigravityCursorController {
           this.particles.splice(i, 1);
           continue;
         }
-        ctx.fillStyle = p.secondary ? this.options.secondaryColor : this.options.color;
-        ctx.globalAlpha = clamp(p.life * (this.isLight ? 0.58 : 0.84) * this.options.intensity, 0, 0.95);
+        const particleColor = p.secondary ? this.options.secondaryColor : this.options.color;
+        const pAlpha = clamp(p.life * (this.isLight ? 0.6 : 0.86) * this.options.intensity, 0, 0.95);
+        const radius = p.size * p.life;
+        ctx.fillStyle = particleColor;
+        ctx.globalAlpha = pAlpha * 0.25;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, radius * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = pAlpha;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
@@ -1844,10 +2301,13 @@ export class AntigravityCursorController {
       springSettled &&
       Math.abs(ring.scaleX - targetSX) < 0.005 &&
       Math.abs(ring.opacity - targetRingOpacity) < 0.01 &&
+      Math.abs(this.badge.opacity - targetBadgeOpacity) < 0.01 &&
       this.shockwaves.length === 0 &&
       this.delayedPulses.length === 0 &&
       this.particles.length === 0 &&
+      this.trail.length === 0 &&
       !magneticActive &&
+      !surfaceMoving &&
       !fieldMoving;
 
     if (isSettled) {
@@ -1881,7 +2341,7 @@ export class AntigravityCursorController {
     this.options.enableVortex = prefs.enableVortex;
     this.options.enableCardLevitation = prefs.enableCardLevitation;
     if (!prefs.enableCardLevitation) {
-      this.resetActiveSurface();
+      this.releaseActiveSurface();
       if (this.hover?.type === "card") {
         this.hover = null;
       }
@@ -1902,7 +2362,7 @@ export class AntigravityCursorController {
     this.syncNativeCursorVisibility();
     if (!this.enabled) {
       this.releaseAllMagnetic();
-      this.resetActiveSurface();
+      this.clearAllSurfacesImmediate();
       this.ringEl.style.opacity = "0";
       this.coreEl.style.opacity = "0";
       this.badgeEl.style.opacity = "0";
@@ -1922,11 +2382,12 @@ export class AntigravityCursorController {
     this.enabledClassApplied = false;
     this.levitateClassApplied = false;
     document.documentElement.style.removeProperty("--ag-accent");
+    document.documentElement.style.removeProperty("--ag-secondary-accent");
     document.documentElement.style.removeProperty("--ag-intensity");
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.detachEvents();
     this.releaseAllMagnetic();
-    this.resetActiveSurface();
+    this.clearAllSurfacesImmediate();
     this.host.remove();
     this.hostStyle.remove();
   }
