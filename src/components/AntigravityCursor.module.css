@@ -1,186 +1,475 @@
-.panel {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+/* 全宽横跨 .profile-layout 双列，为光学工作台提供舒展呼吸感 */
+.cursorSection {
+  grid-column: 1 / -1;
 }
 
-.row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.row:last-of-type {
-  padding-bottom: 0;
-  border-bottom: none;
-}
-
-.labelGroup {
+.headerCopy {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
-.labelGroup strong {
-  font-size: 14px;
-  color: var(--text);
+.headerTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 
-.labelGroup span {
-  font-size: 12.5px;
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
   color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
 }
 
-/* Tactile pill switch */
-.switch {
-  position: relative;
-  width: 42px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid var(--line-strong);
+.statusPillDot {
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
-  background: var(--panel-strong);
+  background: var(--line-strong);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.statusPillOn {
+  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 38%, var(--line));
+  background: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 10%, var(--panel));
+  color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 85%, var(--text));
+}
+
+.statusPillOn .statusPillDot {
+  background: var(--cursor-preview-a, var(--cyan));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 70%, transparent);
+}
+
+.headerIconBadge {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
-  transition: background-color 0.18s ease, border-color 0.18s ease;
+  color: var(--cursor-preview-a, var(--cyan));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 12%, var(--panel)) 0%,
+    color-mix(in srgb, var(--cursor-preview-b, var(--accent-bar)) 14%, var(--panel-soft)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 24%, var(--line));
 }
 
-.switchOn {
-  background: var(--cyan);
-  border-color: var(--cyan);
+/* 主体容器补足与 .form 一致的呼吸感内边距 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px 22px 22px;
 }
 
-.switchThumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgb(18 46 39 / 22%);
-  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.switchOn .switchThumb {
-  transform: translateX(18px);
-}
-
-.configBody {
+/* 顶部总控与一键场景预设卡片 */
+.masterCard {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: linear-gradient(
+    135deg,
+    var(--panel-soft) 0%,
+    color-mix(in srgb, var(--panel) 88%, var(--panel-soft)) 100%
+  );
+  transition: border-color 0.22s ease, background 0.22s ease, box-shadow 0.22s ease;
+}
+
+.masterCardActive {
+  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 34%, var(--line));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 7%, var(--panel)) 0%,
+    color-mix(in srgb, var(--cursor-preview-b, var(--accent-bar)) 5%, var(--panel-soft)) 100%
+  );
+  box-shadow: 0 8px 24px -18px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 40%, transparent);
+}
+
+.masterMain {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.presetStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding-top: 12px;
+  border-top: 1px dashed color-mix(in srgb, var(--line-strong) 72%, transparent);
+}
+
+.presetLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.presetButtons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.presetBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  text-align: left;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.presetBtn strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.presetBtn span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.presetBtn:hover {
+  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 55%, var(--line));
+  background: var(--panel);
+}
+
+.presetBtnActive {
+  border-color: var(--cursor-preview-a, var(--cyan));
+  background: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 9%, var(--panel));
+  box-shadow: 0 2px 10px -4px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 36%, transparent);
+}
+
+.presetBtnActive strong {
+  color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 85%, var(--text));
+}
+
+/* 主体双栏工作台 */
+.studioGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 16px;
+  align-items: start;
   transition: opacity 0.2s ease;
 }
 
 .configBodyMuted {
-  opacity: 0.56;
+  opacity: 0.62;
 }
 
-.chips {
+.controlsColumn,
+.stageColumn {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 }
 
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 13px;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
+.groupCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
   background: var(--panel-soft);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
-}
-
-.chip:hover {
-  border-color: var(--cyan);
-  background: var(--panel);
-}
-
-.chipActive {
-  border-color: var(--cyan);
-  background: var(--accent-soft);
-  color: var(--forest);
-  font-weight: 600;
-  box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--cyan) 32%, transparent);
-}
-
-.styleIcon {
-  color: var(--muted);
-  flex-shrink: 0;
-  transition: color 0.16s ease;
-}
-
-.chipActive .styleIcon {
-  color: var(--cyan);
-}
-
-.swatchDot {
-  width: 12px;
-  height: 12px;
-  border-radius: 999px;
-  flex-shrink: 0;
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  box-shadow: 0 1px 4px rgb(15 23 42 / 22%);
 }
 
 .section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 .sectionTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+/* 外观 3 列卡片 */
+.styleGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.styleCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 11px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.styleCard:hover {
+  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 55%, var(--line));
+}
+
+.styleCardActive {
+  border-color: var(--cursor-preview-a, var(--cyan));
+  background: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 8%, var(--panel));
+  box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 42%, transparent);
+}
+
+.stylePreview {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.styleCardActive .stylePreview {
+  color: var(--cursor-preview-a, var(--cyan));
+  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 42%, var(--line));
+  background: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 12%, var(--panel));
+}
+
+.styleIcon {
+  flex-shrink: 0;
+}
+
+.styleCardLabel {
   font-size: 13px;
+  font-weight: 500;
+}
+
+.styleCardActive .styleCardLabel {
+  font-weight: 600;
+  color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 82%, var(--text));
+}
+
+/* 物理场 2x2 描述卡片 */
+.modeGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.modeCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  text-align: left;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.modeCard strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.modeCard span {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.modeCard:hover {
+  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 55%, var(--line));
+}
+
+.modeCardActive {
+  border-color: var(--cursor-preview-a, var(--cyan));
+  background: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 8%, var(--panel));
+  box-shadow: 0 3px 10px -5px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 38%, transparent);
+}
+
+.modeCardActive strong {
+  color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 82%, var(--text));
+}
+
+/* 二阶弹簧手感分段控制器 */
+.feelSegment {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.feelBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 7px 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.feelBtn strong {
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--muted);
 }
 
+.feelBtn span {
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.feelBtn:hover strong {
+  color: var(--text);
+}
+
+.feelBtnActive {
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 30%, var(--line));
+  box-shadow: 0 1px 4px rgb(18 46 39 / 10%);
+}
+
+.feelBtnActive strong {
+  color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 82%, var(--text));
+}
+
+/* 光环双色光谱 3x2 网格 */
+.paletteGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.paletteCard {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.paletteCard:hover {
+  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 55%, var(--line));
+}
+
+.paletteCardActive {
+  border-color: var(--cursor-preview-a, var(--cyan));
+  background: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 9%, var(--panel));
+  box-shadow: 0 2px 10px -4px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 38%, transparent);
+  font-weight: 600;
+}
+
+.paletteName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swatchDot {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  border: 1.5px solid color-mix(in srgb, var(--panel) 85%, #ffffff);
+  box-shadow: 0 1px 5px rgb(15 23 42 / 24%);
+}
+
+/* 精细滑块与实时进度填充轨道 */
 .sliderGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .sliderField {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 11px 13px;
   border-radius: var(--radius-md);
   border: 1px solid var(--line);
-  background: var(--panel-soft);
+  background: var(--panel);
 }
 
 .sliderHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--text);
+  font-weight: 500;
 }
 
 .sliderHead strong {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 10%, var(--panel-soft));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12.5px;
-  color: var(--cyan);
+  font-size: 12px;
+  color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 85%, var(--text));
 }
 
 .range {
   width: 100%;
   height: 6px;
-  margin: 4px 0 2px;
+  margin: 2px 0;
   border-radius: 999px;
   appearance: none;
   -webkit-appearance: none;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--cyan) 32%, var(--panel-strong)), var(--panel-strong));
+  background: linear-gradient(
+    90deg,
+    var(--cursor-preview-a, var(--cyan)) 0%,
+    var(--cursor-preview-b, var(--accent-bar)) var(--range-pct, 50%),
+    var(--panel-strong) var(--range-pct, 50%),
+    var(--panel-strong) 100%
+  );
   outline: none;
 }
 
@@ -190,40 +479,41 @@
   width: 16px;
   height: 16px;
   border-radius: 999px;
-  background: var(--cyan);
-  border: 2px solid var(--panel);
-  box-shadow: 0 1px 5px color-mix(in srgb, var(--cyan) 42%, rgb(15 23 42 / 24%));
+  background: var(--cursor-preview-a, var(--cyan));
+  border: 2.5px solid var(--panel);
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 48%, rgb(15 23 42 / 24%));
   transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.16s ease;
 }
 
 .range:hover::-webkit-slider-thumb {
-  transform: scale(1.12);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--cyan) 56%, rgb(15 23 42 / 28%));
+  transform: scale(1.14);
+  box-shadow: 0 2px 9px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 60%, rgb(15 23 42 / 28%));
 }
 
 .range::-moz-range-thumb {
   width: 16px;
   height: 16px;
   border-radius: 999px;
-  background: var(--cyan);
-  border: 2px solid var(--panel);
-  box-shadow: 0 1px 5px color-mix(in srgb, var(--cyan) 42%, rgb(15 23 42 / 24%));
+  background: var(--cursor-preview-a, var(--cyan));
+  border: 2.5px solid var(--panel);
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 48%, rgb(15 23 42 / 24%));
   transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.16s ease;
 }
 
-/* Inline tactile optical playground stage */
+/* 右侧大画幅光学试玩台 */
 .playground {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 15px 16px;
+  gap: 14px;
+  padding: 16px 18px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--accent-line);
+  border: 1px solid color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 26%, var(--line));
   background-color: var(--panel-soft);
   background-image:
-    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--cursor-preview-b, var(--cyan)) 10%, transparent), transparent 46%),
-    radial-gradient(color-mix(in srgb, var(--line-strong) 55%, transparent) 1px, transparent 1px);
-  background-size: 100% 100%, 16px 16px;
+    radial-gradient(circle at 96% 4%, color-mix(in srgb, var(--cursor-preview-b, var(--cyan)) 14%, transparent), transparent 48%),
+    radial-gradient(circle at 6% 96%, color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 9%, transparent), transparent 45%),
+    radial-gradient(color-mix(in srgb, var(--line-strong) 58%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 16px 16px;
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--panel) 72%, transparent);
 }
 
@@ -241,7 +531,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: var(--forest);
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -250,15 +540,16 @@
   height: 8px;
   border-radius: 999px;
   background: linear-gradient(135deg, var(--cursor-preview-a, var(--cyan)), var(--cursor-preview-b, var(--accent-bar)));
-  box-shadow: 0 0 8px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 55%, transparent);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 62%, transparent);
 }
 
 .playgroundMeta {
-  padding: 2px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel) 84%, transparent);
-  font-size: 12px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--muted);
 }
 
@@ -266,21 +557,21 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 
 .sampleText {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--text);
-  padding: 5px 10px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   border: 1px solid var(--line);
 }
 
 .previewGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -288,47 +579,155 @@
 .previewZoomCard {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 12px 14px;
+  gap: 4px;
+  padding: 13px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   box-shadow: var(--card-shadow);
 }
 
 .previewZoomCard {
   border-style: dashed;
-  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 34%, var(--line));
+  border-color: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 38%, var(--line));
   background: linear-gradient(
     145deg,
-    color-mix(in srgb, var(--panel) 92%, transparent) 0%,
-    color-mix(in srgb, var(--cursor-preview-b, var(--cyan)) 7%, var(--panel)) 100%
+    color-mix(in srgb, var(--panel) 94%, transparent) 0%,
+    color-mix(in srgb, var(--cursor-preview-b, var(--cyan)) 8%, var(--panel)) 100%
   );
 }
 
 .previewCard strong,
 .previewZoomCard strong {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--text);
 }
 
 .previewCard span,
 .previewZoomCard span {
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--muted);
+}
+
+/* 行为开关卡片列表 */
+.toggleList {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  overflow: hidden;
+}
+
+.toggleItem {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+}
+
+.toggleItem + .toggleItem {
+  border-top: 1px solid var(--line);
+}
+
+.toggleIcon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--cursor-preview-a, var(--cyan));
+  background: color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 9%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 20%, var(--line));
+}
+
+.labelGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.labelGroup strong {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.labelGroup span {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* Tactile pill switch */
+.switch {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel-strong);
+  flex-shrink: 0;
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.switchOn {
+  background: linear-gradient(135deg, var(--cursor-preview-a, var(--cyan)), var(--cursor-preview-b, var(--accent-bar)));
+  border-color: var(--cursor-preview-a, var(--cyan));
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 48%, transparent);
+}
+
+.switchThumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgb(18 46 39 / 24%);
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.switchOn .switchThumb {
+  transform: translateX(20px);
+}
+
+/* 底部快捷键与恢复默认整合条 */
+.footerBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 15px;
+  border-radius: var(--radius-md);
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
 }
 
 .shortcuts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--panel-soft);
-  border: 1px solid var(--line);
+  gap: 8px 14px;
   font-size: 12.5px;
   color: var(--muted);
+}
+
+.shortcutLabel {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.shortcutItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .kbd {
@@ -344,4 +743,28 @@
   font-weight: 600;
   line-height: 1.4;
   box-shadow: 0 1px 0 var(--line-strong);
+}
+
+@media (max-width: 980px) {
+  .studioGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .panel {
+    padding: 16px;
+    gap: 14px;
+  }
+
+  .presetButtons,
+  .paletteGrid,
+  .sliderGrid,
+  .previewGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .modeGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

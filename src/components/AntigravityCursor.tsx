@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePathname } from "next/navigation";
-import { Sparkles } from "lucide-react";
+import { EyeOff, Layers, RotateCcw, Sparkles, Wand2 } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
 import type { AntigravityCursorController } from "@/lib/antigravity-cursor";
 import {
@@ -31,10 +31,23 @@ const MODE_LABELS: Record<AntigravityCursorMode, string> = {
   minimal: "纯净光标",
 };
 
+const MODE_DESCRIPTIONS: Record<AntigravityCursorMode, string> = {
+  orbit: "轻盈流光尾迹与微粒环绕",
+  repel: "指针推开周围星场点阵",
+  attract: "粒子向指针聚拢形成透镜",
+  minimal: "零粒子干扰，仅留精准光环",
+};
+
 const FEEL_LABELS: Record<AntigravityCursorFeel, string> = {
   silk: "丝滑失重",
   crisp: "利落精密",
   float: "深空漫游",
+};
+
+const FEEL_HINTS: Record<AntigravityCursorFeel, string> = {
+  silk: "平衡柔顺",
+  crisp: "跟手极速",
+  float: "舒缓漂浮",
 };
 
 const STYLE_LABELS: Record<AntigravityCursorStyle, string> = {
@@ -42,6 +55,62 @@ const STYLE_LABELS: Record<AntigravityCursorStyle, string> = {
   reticle: "精密准星",
   dot: "极简光点",
 };
+
+const SCENE_PRESETS: readonly {
+  id: string;
+  label: string;
+  hint: string;
+  patch: Partial<AntigravityCursorPreferences>;
+}[] = [
+  {
+    id: "focus",
+    label: "静谧办公",
+    hint: "克制利落 · 零粒子",
+    patch: {
+      enabled: true,
+      style: "dot",
+      mode: "minimal",
+      feel: "crisp",
+      ringSize: 28,
+      intensity: 0.8,
+      enableParticles: false,
+      enableVortex: false,
+      enableCardLevitation: true,
+    },
+  },
+  {
+    id: "editorial",
+    label: "星轨灵动",
+    hint: "工作台推荐平衡态",
+    patch: {
+      enabled: true,
+      style: "orbital",
+      mode: "orbit",
+      feel: "silk",
+      ringSize: 32,
+      intensity: 1,
+      enableParticles: true,
+      enableVortex: true,
+      enableCardLevitation: true,
+    },
+  },
+  {
+    id: "gravity",
+    label: "反重力场",
+    hint: "星场交互 · 沉浸动效",
+    patch: {
+      enabled: true,
+      style: "reticle",
+      mode: "repel",
+      feel: "float",
+      ringSize: 36,
+      intensity: 1.2,
+      enableParticles: true,
+      enableVortex: true,
+      enableCardLevitation: true,
+    },
+  },
+];
 
 function StyleGlyph({ style }: { style: AntigravityCursorStyle }) {
   if (style === "reticle") {
@@ -274,260 +343,325 @@ export function AntigravityCursorSettingsSection() {
     prefs.enableVortex === DEFAULT_CURSOR_PREFS.enableVortex &&
     prefs.enableCardLevitation === DEFAULT_CURSOR_PREFS.enableCardLevitation;
 
+  const ringPct = Math.round(((prefs.ringSize - 22) / (46 - 22)) * 100);
+  const intensityPct = Math.round(((prefs.intensity - 0.4) / (1.4 - 0.4)) * 100);
+  const accentVars = {
+    "--cursor-preview-a": prefs.color,
+    "--cursor-preview-b": prefs.secondaryColor,
+  } as CSSProperties;
+
   return (
-    <section className="panel" aria-labelledby="cursor-heading">
+    <section className={`panel ${styles.cursorSection}`} aria-labelledby="cursor-heading" style={accentVars}>
       <div className="panel-header">
-        <div>
-          <h2 id="cursor-heading">光标交互</h2>
-          <p>Antigravity 反重力鼠标交互，默认关闭，开启后按需加载且仅作用于工作台。</p>
+        <div className={styles.headerCopy}>
+          <div className={styles.headerTitleRow}>
+            <h2 id="cursor-heading">光标交互</h2>
+            <span className={`${styles.statusPill} ${prefs.enabled ? styles.statusPillOn : ""}`}>
+              <span className={styles.statusPillDot} />
+              {prefs.enabled ? "已开启" : "未开启"}
+            </span>
+          </div>
+          <p>Antigravity 反重力光学鼠标交互，仅保存在当前浏览器，静止 0% CPU 休眠，触控屏与弹窗内自动退让。</p>
         </div>
-        <Sparkles size={21} aria-hidden="true" />
+        <div className={styles.headerIconBadge} aria-hidden="true">
+          <Sparkles size={19} />
+        </div>
       </div>
 
       <div className={styles.panel}>
-        <div className={styles.row}>
-          <span className={styles.labelGroup}>
-            <strong>启用反重力光标</strong>
-            <span>仅保存在当前浏览器；Shadow DOM 隔离，静止 0% CPU 休眠，触控屏与弹窗内自动退让</span>
-          </span>
-          <SwitchToggle
-            checked={prefs.enabled}
-            label="启用反重力光标"
-            onToggle={() => update({ enabled: !prefs.enabled })}
-          />
+        {/* 顶部总控与一键场景预设 */}
+        <div className={`${styles.masterCard} ${prefs.enabled ? styles.masterCardActive : ""}`}>
+          <div className={styles.masterMain}>
+            <div className={styles.labelGroup}>
+              <strong>启用反重力光标</strong>
+              <span>开启后在工作台全页生效，关闭即彻底销毁 Shadow DOM 与事件监听</span>
+            </div>
+            <SwitchToggle
+              checked={prefs.enabled}
+              label="启用反重力光标"
+              onToggle={() => update({ enabled: !prefs.enabled })}
+            />
+          </div>
+          <div className={styles.presetStrip}>
+            <span className={styles.presetLabel}>一键方案</span>
+            <div className={styles.presetButtons}>
+              {SCENE_PRESETS.map((scene) => {
+                const isActive =
+                  prefs.enabled &&
+                  prefs.style === scene.patch.style &&
+                  prefs.mode === scene.patch.mode &&
+                  prefs.feel === scene.patch.feel;
+                return (
+                  <button
+                    key={scene.id}
+                    type="button"
+                    className={`${styles.presetBtn} ${isActive ? styles.presetBtnActive : ""}`}
+                    onClick={() => update(scene.patch)}
+                  >
+                    <strong>{scene.label}</strong>
+                    <span>{scene.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        <div className={`${styles.configBody} ${prefs.enabled ? "" : styles.configBodyMuted}`}>
-          <div className={styles.section}>
-            <span className={styles.sectionTitle}>光标外观</span>
-            <div className={styles.chips}>
-              {ANTIGRAVITY_STYLES.map((style) => (
-                <button
-                  key={style}
-                  type="button"
-                  className={`${styles.chip} ${prefs.style === style ? styles.chipActive : ""}`}
-                  onClick={() => update({ style })}
-                >
-                  <StyleGlyph style={style} />
-                  <span>{STYLE_LABELS[style]}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+        {/* 主体双栏工作台：左侧精细调参，右侧光学试玩台 + 开关组 */}
+        <div className={`${styles.studioGrid} ${prefs.enabled ? "" : styles.configBodyMuted}`}>
+          <div className={styles.controlsColumn}>
+            <div className={styles.groupCard}>
+              <div className={styles.section}>
+                <span className={styles.sectionTitle}>光标外观</span>
+                <div className={styles.styleGrid}>
+                  {ANTIGRAVITY_STYLES.map((style) => (
+                    <button
+                      key={style}
+                      type="button"
+                      className={`${styles.styleCard} ${prefs.style === style ? styles.styleCardActive : ""}`}
+                      onClick={() => update({ style })}
+                    >
+                      <span className={styles.stylePreview}>
+                        <StyleGlyph style={style} />
+                      </span>
+                      <span className={styles.styleCardLabel}>{STYLE_LABELS[style]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <div className={styles.section}>
-            <span className={styles.sectionTitle}>物理场模式</span>
-            <div className={styles.chips}>
-              {ANTIGRAVITY_MODES.map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  className={`${styles.chip} ${prefs.mode === mode ? styles.chipActive : ""}`}
-                  onClick={() => update({ mode })}
-                >
-                  {MODE_LABELS[mode]}
-                </button>
-              ))}
-            </div>
-          </div>
+              <div className={styles.section}>
+                <span className={styles.sectionTitle}>物理场模式</span>
+                <div className={styles.modeGrid}>
+                  {ANTIGRAVITY_MODES.map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={`${styles.modeCard} ${prefs.mode === mode ? styles.modeCardActive : ""}`}
+                      onClick={() => update({ mode })}
+                    >
+                      <strong>{MODE_LABELS[mode]}</strong>
+                      <span>{MODE_DESCRIPTIONS[mode]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <div className={styles.section}>
-            <span className={styles.sectionTitle}>二阶弹簧手感</span>
-            <div className={styles.chips}>
-              {ANTIGRAVITY_FEELS.map((feel) => (
-                <button
-                  key={feel}
-                  type="button"
-                  className={`${styles.chip} ${prefs.feel === feel ? styles.chipActive : ""}`}
-                  onClick={() => update({ feel })}
-                >
-                  {FEEL_LABELS[feel]}
-                </button>
-              ))}
+              <div className={styles.section}>
+                <span className={styles.sectionTitle}>二阶弹簧手感</span>
+                <div className={styles.feelSegment}>
+                  {ANTIGRAVITY_FEELS.map((feel) => (
+                    <button
+                      key={feel}
+                      type="button"
+                      className={`${styles.feelBtn} ${prefs.feel === feel ? styles.feelBtnActive : ""}`}
+                      onClick={() => update({ feel })}
+                    >
+                      <strong>{FEEL_LABELS[feel]}</strong>
+                      <span>{FEEL_HINTS[feel]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
 
-          <div className={styles.section}>
-            <span className={styles.sectionTitle}>光环配色</span>
-            <div className={styles.chips}>
-              {CURSOR_COLOR_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`${styles.chip} ${prefs.color === preset.color ? styles.chipActive : ""}`}
-                  onClick={() => update({ color: preset.color, secondaryColor: preset.secondaryColor })}
-                >
-                  <span
-                    className={styles.swatchDot}
-                    style={{
-                      background: `linear-gradient(135deg, ${preset.color} 0%, ${preset.secondaryColor} 100%)`,
-                    }}
+            <div className={styles.groupCard}>
+              <div className={styles.section}>
+                <span className={styles.sectionTitle}>光环双色光谱</span>
+                <div className={styles.paletteGrid}>
+                  {CURSOR_COLOR_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`${styles.paletteCard} ${prefs.color === preset.color ? styles.paletteCardActive : ""}`}
+                      onClick={() => update({ color: preset.color, secondaryColor: preset.secondaryColor })}
+                    >
+                      <span
+                        className={styles.swatchDot}
+                        style={{
+                          background: `linear-gradient(135deg, ${preset.color} 0%, ${preset.secondaryColor} 100%)`,
+                        }}
+                      />
+                      <span className={styles.paletteName}>{preset.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className={styles.sliderGrid}>
+                <label className={styles.sliderField}>
+                  <span className={styles.sliderHead}>
+                    <span>光环尺寸</span>
+                    <strong>{prefs.ringSize}px</strong>
+                  </span>
+                  <input
+                    type="range"
+                    className={styles.range}
+                    style={{ "--range-pct": `${ringPct}%` } as CSSProperties}
+                    min={22}
+                    max={46}
+                    step={2}
+                    value={prefs.ringSize}
+                    onChange={(e) => update({ ringSize: Number(e.target.value) })}
                   />
-                  <span>{preset.label}</span>
+                </label>
+                <label className={styles.sliderField}>
+                  <span className={styles.sliderHead}>
+                    <span>动效强度</span>
+                    <strong>{Math.round(prefs.intensity * 100)}%</strong>
+                  </span>
+                  <input
+                    type="range"
+                    className={styles.range}
+                    style={{ "--range-pct": `${intensityPct}%` } as CSSProperties}
+                    min={0.4}
+                    max={1.4}
+                    step={0.1}
+                    value={prefs.intensity}
+                    onChange={(e) => update({ intensity: Number(e.target.value) })}
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div className={styles.stageColumn}>
+            <div className={styles.playground} data-ag-spotlight="" data-ag-label="光效试玩台">
+              <div className={styles.playgroundHead}>
+                <strong className={styles.playgroundTitle}>
+                  <span className={styles.liveDot} />
+                  即时光学试玩台
+                </strong>
+                <span className={styles.playgroundMeta}>
+                  {prefs.enabled
+                    ? `${STYLE_LABELS[prefs.style]} · ${MODE_LABELS[prefs.mode]} · ${FEEL_LABELS[prefs.feel]}`
+                    : "点击下方按钮或开启总开关即可体验"}
+                </span>
+              </div>
+              <div className={styles.playgroundRow}>
+                <button
+                  type="button"
+                  className="button small primary"
+                  data-ag-magnetic="0.24"
+                  data-ag-label="双层脉冲"
+                  onClick={(event) => {
+                    if (!prefs.enabled) {
+                      update({ enabled: true });
+                      return;
+                    }
+                    window.dispatchEvent(
+                      new CustomEvent(PULSE_EVENT, {
+                        detail: { x: event.clientX, y: event.clientY, power: 1.4, harmonic: true },
+                      }),
+                    );
+                  }}
+                >
+                  {prefs.enabled ? "点击释放双层脉冲" : "一键开启并体验"}
                 </button>
-              ))}
-            </div>
-          </div>
-
-          <div className={styles.sliderGrid}>
-            <label className={styles.sliderField}>
-              <span className={styles.sliderHead}>
-                <span>光环尺寸</span>
-                <strong>{prefs.ringSize}px</strong>
-              </span>
-              <input
-                type="range"
-                className={styles.range}
-                min={22}
-                max={46}
-                step={2}
-                value={prefs.ringSize}
-                onChange={(e) => update({ ringSize: Number(e.target.value) })}
-              />
-            </label>
-            <label className={styles.sliderField}>
-              <span className={styles.sliderHead}>
-                <span>动效强度</span>
-                <strong>{Math.round(prefs.intensity * 100)}%</strong>
-              </span>
-              <input
-                type="range"
-                className={styles.range}
-                min={0.4}
-                max={1.4}
-                step={0.1}
-                value={prefs.intensity}
-                onChange={(e) => update({ intensity: Number(e.target.value) })}
-              />
-            </label>
-          </div>
-
-          <div className={styles.row}>
-            <span className={styles.labelGroup}>
-              <strong>隐藏系统默认指针</strong>
-              <span>关闭后保留系统箭头并与轨道环叠加显示</span>
-            </span>
-            <SwitchToggle
-              checked={prefs.hideNativeCursor}
-              label="隐藏系统默认指针"
-              onToggle={() => update({ hideNativeCursor: !prefs.hideNativeCursor })}
-            />
-          </div>
-
-          <div className={styles.row}>
-            <span className={styles.labelGroup}>
-              <strong>全页卡片微重力悬浮与聚光灯</strong>
-              <span>全站业务卡片启用 4° 克制 3D 微悬浮、径向聚光灯与悬浮微标</span>
-            </span>
-            <SwitchToggle
-              checked={prefs.enableCardLevitation}
-              label="全页卡片微重力悬浮与聚光灯"
-              onToggle={() => update({ enableCardLevitation: !prefs.enableCardLevitation })}
-            />
-          </div>
-
-          <div className={styles.row}>
-            <span className={styles.labelGroup}>
-              <strong>星尘尾迹与长按蓄力脉冲</strong>
-              <span>仅在空白区长按触发，框选文字与输入时自动抑制</span>
-            </span>
-            <SwitchToggle
-              checked={prefs.enableParticles && prefs.enableVortex}
-              label="星尘尾迹与长按蓄力脉冲"
-              onToggle={() => {
-                const next = !(prefs.enableParticles && prefs.enableVortex);
-                update({ enableParticles: next, enableVortex: next });
-              }}
-            />
-          </div>
-
-          <div
-            className={styles.playground}
-            data-ag-spotlight=""
-            data-ag-label="光效试玩台"
-            style={
-              {
-                "--cursor-preview-a": prefs.color,
-                "--cursor-preview-b": prefs.secondaryColor,
-              } as CSSProperties
-            }
-          >
-            <div className={styles.playgroundHead}>
-              <strong className={styles.playgroundTitle}>
-                <span className={styles.liveDot} />
-                即时光学试玩台
-              </strong>
-              <span className={styles.playgroundMeta}>
-                {prefs.enabled
-                  ? `${STYLE_LABELS[prefs.style]} · ${MODE_LABELS[prefs.mode]} · ${FEEL_LABELS[prefs.feel]}`
-                  : "开启上方开关后可在此试手感"}
-              </span>
-            </div>
-            <div className={styles.playgroundRow}>
-              <button
-                type="button"
-                className="button small primary"
-                data-ag-magnetic="0.24"
-                data-ag-label="双层脉冲"
-                onClick={(event) => {
-                  if (!prefs.enabled) {
-                    update({ enabled: true });
-                    return;
-                  }
-                  window.dispatchEvent(
-                    new CustomEvent(PULSE_EVENT, {
-                      detail: { x: event.clientX, y: event.clientY, power: 1.4, harmonic: true },
-                    }),
-                  );
-                }}
-              >
-                {prefs.enabled ? "点击释放双层脉冲" : "一键开启并体验"}
-              </button>
-              <span className={styles.sampleText} data-ag-cursor="text">
-                划过这段文字感受激光游标
-              </span>
-              <a
-                href="https://github.com/glong888/ai-workbench"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="button small"
-              >
-                外链微标示例
-              </a>
-              <button type="button" className="button small" disabled>
-                禁用态示例
-              </button>
-            </div>
-            <div className={styles.previewGrid}>
-              <div className={styles.previewCard} data-ag-tilt="" data-ag-spotlight="" data-ag-label="微悬浮预览">
-                <strong>4° 微重力光学卡片</strong>
-                <span>划过卡片边缘体验 1px 扫光边框、双色聚光灯与磨砂微标</span>
+                <span className={styles.sampleText} data-ag-cursor="text">
+                  划过这段文字感受激光游标
+                </span>
+                <a
+                  href="https://github.com/glong888/ai-workbench"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="button small"
+                >
+                  外链微标示例
+                </a>
+                <button type="button" className="button small" disabled>
+                  禁用态示例
+                </button>
               </div>
-              <div className={styles.previewZoomCard} data-ag-zoom="" data-ag-label="光学取景">
-                <strong>光学取景镜 & 长按蓄力</strong>
-                <span>悬停切换取景放大镜，或在空白处长按释放奇点脉冲</span>
+              <div className={styles.previewGrid}>
+                <div className={styles.previewCard} data-ag-tilt="" data-ag-spotlight="" data-ag-label="微悬浮预览">
+                  <strong>4° 微重力光学卡片</strong>
+                  <span>划过卡片边缘体验 1px 扫光边框、双色聚光灯与磨砂微标</span>
+                </div>
+                <div className={styles.previewZoomCard} data-ag-zoom="" data-ag-label="光学取景">
+                  <strong>光学取景镜 & 长按蓄力</strong>
+                  <span>悬停切换取景放大镜，或在空白处长按释放奇点脉冲</span>
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.toggleList}>
+              <div className={styles.toggleItem}>
+                <span className={styles.toggleIcon} aria-hidden="true">
+                  <EyeOff size={16} />
+                </span>
+                <span className={styles.labelGroup}>
+                  <strong>隐藏系统默认指针</strong>
+                  <span>关闭后保留系统箭头并与轨道环叠加显示</span>
+                </span>
+                <SwitchToggle
+                  checked={prefs.hideNativeCursor}
+                  label="隐藏系统默认指针"
+                  onToggle={() => update({ hideNativeCursor: !prefs.hideNativeCursor })}
+                />
+              </div>
+
+              <div className={styles.toggleItem}>
+                <span className={styles.toggleIcon} aria-hidden="true">
+                  <Layers size={16} />
+                </span>
+                <span className={styles.labelGroup}>
+                  <strong>全页卡片微重力悬浮与扫光</strong>
+                  <span>全站业务卡片启用 4° 克制微悬浮、1px 边缘扫光与聚光灯</span>
+                </span>
+                <SwitchToggle
+                  checked={prefs.enableCardLevitation}
+                  label="全页卡片微重力悬浮与扫光"
+                  onToggle={() => update({ enableCardLevitation: !prefs.enableCardLevitation })}
+                />
+              </div>
+
+              <div className={styles.toggleItem}>
+                <span className={styles.toggleIcon} aria-hidden="true">
+                  <Wand2 size={16} />
+                </span>
+                <span className={styles.labelGroup}>
+                  <strong>流光尾迹与长按蓄力脉冲</strong>
+                  <span>仅在空白区长按触发，框选文字与表单输入时自动抑制</span>
+                </span>
+                <SwitchToggle
+                  checked={prefs.enableParticles && prefs.enableVortex}
+                  label="流光尾迹与长按蓄力脉冲"
+                  onToggle={() => {
+                    const next = !(prefs.enableParticles && prefs.enableVortex);
+                    update({ enableParticles: next, enableVortex: next });
+                  }}
+                />
               </div>
             </div>
           </div>
         </div>
 
-        <div className={styles.shortcuts}>
-          <span>快捷键：</span>
-          <kbd className={styles.kbd}>Alt + G</kbd>
-          <span>开关</span>
-          <kbd className={styles.kbd}>Alt + M</kbd>
-          <span>切换物理场</span>
-          <kbd className={styles.kbd}>Alt + F</kbd>
-          <span>切换手感</span>
-        </div>
+        {/* 底部快捷键提示 + 恢复默认 */}
+        <div className={styles.footerBar}>
+          <div className={styles.shortcuts}>
+            <span className={styles.shortcutLabel}>快捷操作</span>
+            <span className={styles.shortcutItem}>
+              <kbd className={styles.kbd}>Alt + G</kbd>
+              <span>开关</span>
+            </span>
+            <span className={styles.shortcutItem}>
+              <kbd className={styles.kbd}>Alt + M</kbd>
+              <span>物理场</span>
+            </span>
+            <span className={styles.shortcutItem}>
+              <kbd className={styles.kbd}>Alt + F</kbd>
+              <span>手感</span>
+            </span>
+          </div>
 
-        <div className="form-actions">
           <button
             type="button"
-            className="button"
+            className="button small"
             disabled={isDefault}
             onClick={() => update(DEFAULT_CURSOR_PREFS)}
           >
+            <RotateCcw size={14} aria-hidden="true" />
             恢复默认（关闭）
           </button>
         </div>
