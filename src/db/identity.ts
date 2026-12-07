@@ -133,7 +133,16 @@ export function updateMemberProfile(userId: number, { teamAlias, notificationEma
   }
   if (clean !== undefined && /^成员\s*\d+$/u.test(clean.normalize("NFKC"))) throw new Error("这个格式保留给匿名成员，请换一个代号");
   try {
-    const normalizedEmail = notificationEmail === undefined ? undefined : notificationEmail.trim().toLowerCase();
+    const trimmedEmail = notificationEmail === undefined ? undefined : notificationEmail.trim();
+    const normalizedEmail = trimmedEmail === undefined ? undefined : trimmedEmail.toLowerCase();
+    if (normalizedEmail) {
+      const verifiedOwner = identity().prepare(
+        "SELECT id FROM users WHERE lower(trim(notification_email)) = ? AND email_verified_at IS NOT NULL AND disabled_at IS NULL AND id != ?",
+      ).get(normalizedEmail, userId);
+      if (verifiedOwner) {
+        throw new Error("该邮箱已被其他成员验证绑定，请换用其他邮箱");
+      }
+    }
     const updated = identity().prepare(`UPDATE users SET
       team_alias = COALESCE(?, team_alias),
       email_verified_at = CASE
@@ -145,8 +154,8 @@ export function updateMemberProfile(userId: number, { teamAlias, notificationEma
       clean ?? null,
       Number(normalizedEmail !== undefined),
       normalizedEmail ?? "",
-      Number(normalizedEmail !== undefined),
-      normalizedEmail || null,
+      Number(trimmedEmail !== undefined),
+      trimmedEmail || null,
       userId,
     ) as
       { team_alias: string; notification_email: string | null } | undefined;
@@ -923,9 +932,14 @@ export function issueEmailVerificationCode(input: {
       return { status: "conflict", message: "该邮箱已被其他成员验证绑定，请换用其他邮箱" };
     }
   } else {
-    const matched = db.prepare(
-      "SELECT id FROM users WHERE lower(trim(notification_email)) = ? AND disabled_at IS NULL",
+    const verifiedMatched = db.prepare(
+      "SELECT id FROM users WHERE lower(trim(notification_email)) = ? AND email_verified_at IS NOT NULL AND disabled_at IS NULL",
     ).all(email) as Array<{ id: number }>;
+    const matched = verifiedMatched.length === 1
+      ? verifiedMatched
+      : (db.prepare(
+        "SELECT id FROM users WHERE lower(trim(notification_email)) = ? AND disabled_at IS NULL",
+      ).all(email) as Array<{ id: number }>);
     if (matched.length === 1) {
       targetUserId = Number(matched[0].id);
       shouldDeliver = true;

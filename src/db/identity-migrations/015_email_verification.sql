@@ -1,5 +1,3 @@
-ALTER TABLE users ADD COLUMN email_verified_at TEXT;
-
 CREATE TABLE IF NOT EXISTS email_verification_codes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   purpose TEXT NOT NULL CHECK (purpose IN ('login', 'verify')),

@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 15,
+    version: "0.1.14",
+    publishedAt: "2026-12-07T15:52:00+08:00",
+    title: "登录页新增邮箱验证码登录与头像更改、反重力光标全面升级",
+    changes: [
+      { title: "登录页支持邮箱验证码登录与顺手换头像（Reagan17-hub · PR #8）", description: "支持已绑定邮箱的 6 位验证码登录与登录后原地完成邮箱验证绑定（防枚举、60 秒冷却、单次消费）；同时支持在登录页直接预览并更换头像，认证通过后原子写入。" },
+      { title: "反重力光标 120fps 手感与全宽双栏光学设置台（Reagan17-hub · PR #9）", description: "重构个人设置页「光标交互」为全宽双栏光学工作台，新增 3 套场景方案、6 套双色光谱与实时光学试玩台；卡片离场与激光游标物理平滑升级，并新增 1px 局部跟随扫光边框（默认关闭零侵入）。" },
+    ],
+  },
+  {
     id: 14,
     version: "0.1.13",
     publishedAt: "2026-12-06T18:06:00+08:00",
