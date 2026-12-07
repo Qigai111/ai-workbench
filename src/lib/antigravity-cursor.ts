@@ -443,6 +443,12 @@ interface DelayedPulse {
   power: number;
 }
 
+interface TrailPoint {
+  x: number;
+  y: number;
+  life: number;
+}
+
 interface MagneticEntry {
   tx: number;
   ty: number;
@@ -534,6 +540,7 @@ export class AntigravityCursorController {
   private shockwaves: Shockwave[] = [];
   private particles: Particle[] = [];
   private delayedPulses: DelayedPulse[] = [];
+  private trail: TrailPoint[] = [];
 
   private hostStyle!: HTMLStyleElement;
   private host!: HTMLDivElement;
@@ -649,28 +656,57 @@ export class AntigravityCursorController {
           position: fixed;
           top: 0;
           left: 0;
-          border: 1.25px solid color-mix(in srgb, var(--ag-primary) 80%, transparent);
+          border: 1.25px solid color-mix(in srgb, var(--ag-primary) 78%, transparent);
           box-shadow:
-            0 0 10px color-mix(in srgb, var(--ag-primary) 18%, transparent),
-            inset 0 0 6px color-mix(in srgb, var(--ag-primary) 5%, transparent);
+            0 0 12px color-mix(in srgb, var(--ag-primary) 22%, transparent),
+            0 0 22px color-mix(in srgb, var(--ag-secondary) 12%, transparent),
+            inset 0 1px 0 rgba(255, 255, 255, 0.28),
+            inset 0 0 8px color-mix(in srgb, var(--ag-primary) 7%, transparent);
           will-change: transform, width, height, border-radius, opacity;
           opacity: 0;
           transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
         }
         .ag-ring[data-state="text"] {
           border-width: 0;
-          background: linear-gradient(180deg, transparent 0%, var(--ag-primary) 18%, var(--ag-primary) 82%, transparent 100%);
+          background: linear-gradient(
+            180deg,
+            transparent 0%,
+            color-mix(in srgb, var(--ag-secondary) 85%, #ffffff) 14%,
+            var(--ag-primary) 50%,
+            color-mix(in srgb, var(--ag-secondary) 85%, #ffffff) 86%,
+            transparent 100%
+          );
           box-shadow:
-            0 0 0 0.75px rgba(255, 255, 255, 0.45),
-            0 0 10px color-mix(in srgb, var(--ag-primary) 72%, transparent);
+            0 0 0 0.75px rgba(255, 255, 255, 0.52),
+            0 0 12px color-mix(in srgb, var(--ag-primary) 76%, transparent),
+            0 0 20px color-mix(in srgb, var(--ag-secondary) 42%, transparent);
         }
         .ag-ring[data-state="snap"] {
-          border-width: 1.5px;
-          border-color: color-mix(in srgb, var(--ag-primary) 92%, #ffffff);
-          background: color-mix(in srgb, var(--ag-primary) 5%, transparent);
+          border-width: 1.4px;
+          border-color: color-mix(in srgb, var(--ag-primary) 88%, #ffffff);
+          background: linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--ag-primary) 8%, transparent) 0%,
+            color-mix(in srgb, var(--ag-secondary) 5%, transparent) 100%
+          );
           box-shadow:
-            0 0 16px color-mix(in srgb, var(--ag-primary) 22%, transparent),
-            inset 0 0 8px color-mix(in srgb, var(--ag-primary) 6%, transparent);
+            0 4px 18px color-mix(in srgb, var(--ag-primary) 20%, transparent),
+            0 0 12px color-mix(in srgb, var(--ag-secondary) 14%, transparent),
+            inset 0 1px 0 rgba(255, 255, 255, 0.42),
+            inset 0 0 10px color-mix(in srgb, var(--ag-primary) 6%, transparent);
+          backdrop-filter: saturate(1.12);
+          -webkit-backdrop-filter: saturate(1.12);
+        }
+        .ag-ring[data-state="card"] {
+          border-color: color-mix(in srgb, var(--ag-primary) 62%, var(--ag-secondary));
+          background: radial-gradient(
+            circle at 30% 25%,
+            rgba(255, 255, 255, 0.16),
+            color-mix(in srgb, var(--ag-primary) 4%, transparent) 72%
+          );
+          box-shadow:
+            0 0 16px color-mix(in srgb, var(--ag-primary) 18%, transparent),
+            inset 0 1px 0 rgba(255, 255, 255, 0.32);
         }
         .ag-ring[data-state="drag"],
         .ag-ring[data-state="dragging"] {
@@ -680,9 +716,14 @@ export class AntigravityCursorController {
         }
         .ag-ring[data-state="zoom"] {
           border-width: 1.5px;
-          background: color-mix(in srgb, var(--ag-primary) 7%, transparent);
-          backdrop-filter: brightness(1.05);
-          -webkit-backdrop-filter: brightness(1.05);
+          border-color: color-mix(in srgb, var(--ag-primary) 85%, var(--ag-secondary));
+          background: radial-gradient(
+            circle at 32% 28%,
+            rgba(255, 255, 255, 0.22),
+            color-mix(in srgb, var(--ag-primary) 8%, transparent) 70%
+          );
+          backdrop-filter: brightness(1.06) saturate(1.12);
+          -webkit-backdrop-filter: brightness(1.06) saturate(1.12);
         }
         .ag-ring[data-state="disabled"] {
           border-color: rgba(148, 163, 184, 0.78);
@@ -691,8 +732,13 @@ export class AntigravityCursorController {
         }
         .ag-ring[data-state="default"][data-style="dot"] {
           border-width: 0;
-          background: color-mix(in srgb, var(--ag-primary) 18%, transparent);
-          box-shadow: 0 0 12px color-mix(in srgb, var(--ag-primary) 28%, transparent);
+          background: radial-gradient(
+            circle at 38% 34%,
+            color-mix(in srgb, var(--ag-secondary) 36%, transparent) 0%,
+            color-mix(in srgb, var(--ag-primary) 20%, transparent) 58%,
+            transparent 100%
+          );
+          box-shadow: 0 0 16px color-mix(in srgb, var(--ag-primary) 30%, transparent);
         }
         /* 精密准星风格的四向微刻度线（仅自由巡航态显现） */
         .ag-ticks {
@@ -731,6 +777,7 @@ export class AntigravityCursorController {
           border-color: var(--ag-primary);
           border-style: solid;
           border-width: 0;
+          filter: drop-shadow(0 0 3px color-mix(in srgb, var(--ag-primary) 55%, transparent));
         }
         .ag-corner.tl { top: 0; left: 0; border-top-width: 1.75px; border-left-width: 1.75px; border-top-left-radius: 3px; }
         .ag-corner.tr { top: 0; right: 0; border-top-width: 1.75px; border-right-width: 1.75px; border-top-right-radius: 3px; }
@@ -760,10 +807,10 @@ export class AntigravityCursorController {
           position: absolute;
           top: -8px;
           right: -8px;
-          width: 16px;
-          height: 16px;
+          width: 17px;
+          height: 17px;
           border-radius: 9999px;
-          background: var(--ag-primary);
+          background: linear-gradient(135deg, var(--ag-primary) 0%, var(--ag-secondary) 100%);
           color: #ffffff;
           font-family: -apple-system, BlinkMacSystemFont, sans-serif;
           font-size: 10px;
@@ -771,7 +818,8 @@ export class AntigravityCursorController {
           display: flex;
           align-items: center;
           justify-content: center;
-          box-shadow: 0 2px 8px color-mix(in srgb, var(--ag-primary) 45%, transparent);
+          border: 1px solid rgba(255, 255, 255, 0.45);
+          box-shadow: 0 3px 10px color-mix(in srgb, var(--ag-primary) 48%, transparent);
           opacity: 0;
           transform: scale(0.5);
           transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -807,38 +855,77 @@ export class AntigravityCursorController {
           top: 0;
           left: 0;
           border-radius: 9999px;
-          background: var(--ag-primary);
+          background: radial-gradient(
+            circle at 34% 30%,
+            rgba(255, 255, 255, 0.96) 0%,
+            color-mix(in srgb, var(--ag-secondary) 75%, #ffffff) 32%,
+            var(--ag-primary) 100%
+          );
           box-shadow:
-            0 0 0 1.25px rgba(255, 255, 255, 0.9),
-            0 0 10px color-mix(in srgb, var(--ag-primary) 72%, transparent);
+            0 0 0 1.25px rgba(255, 255, 255, 0.92),
+            0 0 11px color-mix(in srgb, var(--ag-primary) 75%, transparent),
+            0 0 20px color-mix(in srgb, var(--ag-secondary) 35%, transparent);
           will-change: transform, opacity;
           opacity: 0;
         }
         .ag-core[data-light="true"] {
           box-shadow:
-            0 0 0 1.35px rgba(255, 255, 255, 0.92),
-            0 0 0 2.25px color-mix(in srgb, var(--ag-primary) 28%, transparent),
-            0 0 8px color-mix(in srgb, var(--ag-primary) 55%, transparent);
+            0 0 0 1.35px rgba(255, 255, 255, 0.96),
+            0 0 0 2.5px color-mix(in srgb, var(--ag-primary) 26%, transparent),
+            0 2px 10px color-mix(in srgb, var(--ag-primary) 52%, transparent);
         }
         .ag-badge {
           position: fixed;
           top: 0;
           left: 0;
-          padding: 3px 8px;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 10px 4px 8px;
           border-radius: 9999px;
-          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-          font-size: 10.5px;
+          font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+          font-size: 11px;
           font-weight: 600;
-          letter-spacing: 0.05em;
+          letter-spacing: 0.02em;
           line-height: 1.25;
-          color: #ffffff;
-          background: color-mix(in srgb, var(--ag-primary) 94%, #0f172a);
+          color: #f8fafc;
+          background: linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--ag-primary) 76%, rgba(15, 23, 42, 0.88)) 0%,
+            color-mix(in srgb, var(--ag-secondary) 58%, rgba(15, 23, 42, 0.9)) 100%
+          );
+          backdrop-filter: blur(12px) saturate(1.4);
+          -webkit-backdrop-filter: blur(12px) saturate(1.4);
           border: 1px solid rgba(255, 255, 255, 0.24);
-          box-shadow: 0 6px 18px color-mix(in srgb, var(--ag-primary) 34%, transparent);
+          box-shadow:
+            0 8px 22px -6px color-mix(in srgb, var(--ag-primary) 42%, rgba(15, 23, 42, 0.4)),
+            inset 0 1px 0 rgba(255, 255, 255, 0.28);
           white-space: nowrap;
           opacity: 0;
           transform: translate3d(-999px, -999px, 0) scale(0.86);
           will-change: transform, opacity;
+        }
+        .ag-badge[data-light="true"] {
+          color: color-mix(in srgb, var(--ag-primary) 78%, #0f172a);
+          background: color-mix(in srgb, #ffffff 82%, var(--ag-primary) 8%);
+          border: 1px solid color-mix(in srgb, var(--ag-primary) 26%, rgba(255, 255, 255, 0.8));
+          box-shadow:
+            0 8px 22px -8px color-mix(in srgb, var(--ag-primary) 34%, rgba(15, 23, 42, 0.16)),
+            0 1px 2px rgba(15, 23, 42, 0.06),
+            inset 0 1px 0 rgba(255, 255, 255, 0.85);
+        }
+        .ag-badge::before {
+          content: "";
+          width: 5px;
+          height: 5px;
+          border-radius: 9999px;
+          flex-shrink: 0;
+          background: linear-gradient(135deg, #ffffff 0%, var(--ag-secondary) 100%);
+          box-shadow: 0 0 6px var(--ag-secondary);
+        }
+        .ag-badge[data-light="true"]::before {
+          background: linear-gradient(135deg, var(--ag-primary) 0%, var(--ag-secondary) 100%);
+          box-shadow: 0 0 6px color-mix(in srgb, var(--ag-primary) 55%, transparent);
         }
       </style>
       <div class="ag-layer">
@@ -902,12 +989,14 @@ export class AntigravityCursorController {
     this.layerEl.style.setProperty("--ag-primary", this.options.color);
     this.layerEl.style.setProperty("--ag-secondary", this.options.secondaryColor);
     document.documentElement.style.setProperty("--ag-accent", this.options.color);
+    document.documentElement.style.setProperty("--ag-secondary-accent", this.options.secondaryColor);
     document.documentElement.style.setProperty("--ag-intensity", String(this.options.intensity));
     this.coreEl.style.width = `${cs}px`;
     this.coreEl.style.height = `${cs}px`;
     this.coreEl.style.marginLeft = `${-cs * 0.5}px`;
     this.coreEl.style.marginTop = `${-cs * 0.5}px`;
     this.coreEl.dataset.light = String(this.isLight);
+    this.badgeEl.dataset.light = String(this.isLight);
   }
 
   private hasTopLayerModal(): boolean {
@@ -1141,6 +1230,7 @@ export class AntigravityCursorController {
     this.pointer.down = false;
     this.pointer.charge = 0;
     this.pointer.allowVortex = false;
+    this.trail.length = 0;
     this.releaseAllMagnetic();
     this.clearAllSurfacesImmediate();
     if (this.options.theme === "auto") {
@@ -1178,6 +1268,7 @@ export class AntigravityCursorController {
     this.textSelecting = false;
     this.hover = null;
     this.snapLeaveAt = 0;
+    this.trail.length = 0;
     if (this.scrollRehitTimer !== null) {
       window.clearTimeout(this.scrollRehitTimer);
       this.scrollRehitTimer = null;
@@ -1654,6 +1745,21 @@ export class AntigravityCursorController {
       if (ptr.speed > speedThreshold) {
         this.spawnParticle(ptr.x, ptr.y, ptr.vx, ptr.vy, false);
       }
+      if (ptr.speed > 1.2 && !this.textSelecting) {
+        const prevPt = this.trail[this.trail.length - 1];
+        if (!prevPt || Math.hypot(ptr.x - prevPt.x, ptr.y - prevPt.y) > 2.5) {
+          this.trail.push({ x: ptr.x, y: ptr.y, life: 1 });
+          if (this.trail.length > 14) {
+            this.trail.shift();
+          }
+        }
+      }
+    }
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      this.trail[i].life -= 0.095 * dt;
+      if (this.trail[i].life <= 0) {
+        this.trail.splice(i, 1);
+      }
     }
 
     let magneticActive = false;
@@ -1929,16 +2035,40 @@ export class AntigravityCursorController {
     let fieldMoving = false;
 
     if (showCursor && this.options.mode !== "minimal") {
-      const auraR = 82 + ptr.charge * 72;
+      const auraR = 90 + ptr.charge * 76;
       const grad = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, auraR);
       ctx.save();
-      ctx.globalAlpha = clamp((this.isLight ? 0.065 + ptr.charge * 0.09 : 0.11 + ptr.charge * 0.13) * this.options.intensity, 0, 0.35);
+      ctx.globalAlpha = clamp((this.isLight ? 0.07 + ptr.charge * 0.09 : 0.12 + ptr.charge * 0.14) * this.options.intensity, 0, 0.36);
       grad.addColorStop(0, this.options.color);
+      grad.addColorStop(0.55, this.options.secondaryColor);
       grad.addColorStop(1, "transparent");
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(core.x, core.y, auraR, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    }
+
+    // 丝绸渐变流光尾迹（高速划动时轻盈勾勒双色光丝，静止即自动淡出）
+    if (this.options.enableParticles && this.trail.length > 2 && this.options.mode !== "minimal") {
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const baseAlpha = (this.isLight ? 0.34 : 0.52) * this.options.intensity;
+      for (let i = 1; i < this.trail.length; i++) {
+        const p0 = this.trail[i - 1];
+        const p1 = this.trail[i];
+        const ratio = i / (this.trail.length - 1);
+        const alpha = clamp(p1.life * ratio * baseAlpha, 0, 0.65);
+        if (alpha < 0.01) continue;
+        ctx.strokeStyle = ratio > 0.55 ? this.options.color : this.options.secondaryColor;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = Math.max(0.6, ratio * 2.35 * p1.life);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -1950,9 +2080,18 @@ export class AntigravityCursorController {
         this.shockwaves.splice(i, 1);
         continue;
       }
+      const strokeColor = sw.secondary ? this.options.secondaryColor : this.options.color;
+      const alpha = clamp(sw.alpha * (this.isLight ? 0.48 : 0.72) * this.options.intensity, 0, 0.92);
       ctx.save();
-      ctx.strokeStyle = sw.secondary ? this.options.secondaryColor : this.options.color;
-      ctx.globalAlpha = clamp(sw.alpha * (this.isLight ? 0.45 : 0.68) * this.options.intensity, 0, 0.92);
+      // 外层柔光扩散环 + 内层清脆锐环
+      ctx.strokeStyle = strokeColor;
+      ctx.globalAlpha = alpha * 0.28;
+      ctx.lineWidth = (sw.secondary ? 1.1 : 1.4 + sw.power * 0.5) + 4;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha;
       ctx.lineWidth = sw.secondary ? 1.1 : 1.4 + sw.power * 0.5;
       ctx.beginPath();
       ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
@@ -2065,10 +2204,17 @@ export class AntigravityCursorController {
           this.particles.splice(i, 1);
           continue;
         }
-        ctx.fillStyle = p.secondary ? this.options.secondaryColor : this.options.color;
-        ctx.globalAlpha = clamp(p.life * (this.isLight ? 0.58 : 0.84) * this.options.intensity, 0, 0.95);
+        const particleColor = p.secondary ? this.options.secondaryColor : this.options.color;
+        const pAlpha = clamp(p.life * (this.isLight ? 0.6 : 0.86) * this.options.intensity, 0, 0.95);
+        const radius = p.size * p.life;
+        ctx.fillStyle = particleColor;
+        ctx.globalAlpha = pAlpha * 0.25;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, radius * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = pAlpha;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
@@ -2098,6 +2244,7 @@ export class AntigravityCursorController {
       this.shockwaves.length === 0 &&
       this.delayedPulses.length === 0 &&
       this.particles.length === 0 &&
+      this.trail.length === 0 &&
       !magneticActive &&
       !surfaceMoving &&
       !fieldMoving;
@@ -2174,6 +2321,7 @@ export class AntigravityCursorController {
     this.enabledClassApplied = false;
     this.levitateClassApplied = false;
     document.documentElement.style.removeProperty("--ag-accent");
+    document.documentElement.style.removeProperty("--ag-secondary-accent");
     document.documentElement.style.removeProperty("--ag-intensity");
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.detachEvents();

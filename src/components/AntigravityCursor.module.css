@@ -88,19 +88,20 @@
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: 7px;
+  padding: 6px 13px;
   border-radius: 999px;
   border: 1px solid var(--line-strong);
   background: var(--panel-soft);
   color: var(--text);
   font-size: 13px;
   font-weight: 500;
-  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .chip:hover {
   border-color: var(--cyan);
+  background: var(--panel);
 }
 
 .chipActive {
@@ -108,13 +109,26 @@
   background: var(--accent-soft);
   color: var(--forest);
   font-weight: 600;
+  box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--cyan) 32%, transparent);
+}
+
+.styleIcon {
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: color 0.16s ease;
+}
+
+.chipActive .styleIcon {
+  color: var(--cyan);
 }
 
 .swatchDot {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   border-radius: 999px;
   flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 1px 4px rgb(15 23 42 / 22%);
 }
 
 .section {
@@ -164,19 +178,25 @@
   accent-color: var(--cyan);
 }
 
-/* Inline tactile playground strip */
+/* Inline tactile optical playground stage */
 .playground {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  border: 1px dashed var(--accent-line);
-  background: var(--panel-soft);
+  gap: 12px;
+  padding: 15px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--accent-line);
+  background-color: var(--panel-soft);
+  background-image:
+    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--cursor-preview-b, var(--cyan)) 9%, transparent), transparent 46%),
+    radial-gradient(color-mix(in srgb, var(--line-strong) 55%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 16px 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .playgroundHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -184,9 +204,29 @@
   color: var(--muted);
 }
 
-.playgroundHead strong {
+.playgroundTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   color: var(--forest);
   font-weight: 600;
+}
+
+.liveDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--cursor-preview-a, var(--cyan)), var(--cursor-preview-b, var(--accent-bar)));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--cursor-preview-a, var(--cyan)) 55%, transparent);
+}
+
+.playgroundMeta {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .playgroundRow {
@@ -199,10 +239,31 @@
 .sampleText {
   font-size: 13.5px;
   color: var(--text);
-  padding: 4px 8px;
+  padding: 5px 10px;
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
   border: 1px solid var(--line);
+}
+
+.previewCard {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  box-shadow: var(--card-shadow);
+}
+
+.previewCard strong {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.previewCard span {
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .shortcuts {
@@ -216,4 +277,19 @@
   border: 1px solid var(--line);
   font-size: 12.5px;
   color: var(--muted);
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  box-shadow: 0 1px 0 var(--line-strong);
 }

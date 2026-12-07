@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePathname } from "next/navigation";
 import { Sparkles } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
@@ -42,6 +42,32 @@ const STYLE_LABELS: Record<AntigravityCursorStyle, string> = {
   reticle: "精密准星",
   dot: "极简光点",
 };
+
+function StyleGlyph({ style }: { style: AntigravityCursorStyle }) {
+  if (style === "reticle") {
+    return (
+      <svg className={styles.styleIcon} width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="8" cy="8" r="5" stroke="currentColor" strokeWidth="1.3" opacity="0.82" />
+        <path d="M8 1.2V3.6M8 12.4V14.8M1.2 8H3.6M12.4 8H14.8" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+        <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (style === "dot") {
+    return (
+      <svg className={styles.styleIcon} width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.5" fill="currentColor" opacity="0.2" />
+        <circle cx="8" cy="8" r="2.6" fill="currentColor" />
+      </svg>
+    );
+  }
+  return (
+    <svg className={styles.styleIcon} width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.6" stroke="currentColor" strokeWidth="1.3" opacity="0.88" />
+      <circle cx="8" cy="8" r="1.8" fill="currentColor" />
+    </svg>
+  );
+}
 
 const PULSE_EVENT = "ai-workbench:ag-cursor-pulse";
 
@@ -282,7 +308,8 @@ export function AntigravityCursorSettingsSection() {
                   className={`${styles.chip} ${prefs.style === style ? styles.chipActive : ""}`}
                   onClick={() => update({ style })}
                 >
-                  {STYLE_LABELS[style]}
+                  <StyleGlyph style={style} />
+                  <span>{STYLE_LABELS[style]}</span>
                 </button>
               ))}
             </div>
@@ -330,7 +357,12 @@ export function AntigravityCursorSettingsSection() {
                   className={`${styles.chip} ${prefs.color === preset.color ? styles.chipActive : ""}`}
                   onClick={() => update({ color: preset.color, secondaryColor: preset.secondaryColor })}
                 >
-                  <span className={styles.swatchDot} style={{ backgroundColor: preset.color }} />
+                  <span
+                    className={styles.swatchDot}
+                    style={{
+                      background: `linear-gradient(135deg, ${preset.color} 0%, ${preset.secondaryColor} 100%)`,
+                    }}
+                  />
                   <span>{preset.label}</span>
                 </button>
               ))}
@@ -409,12 +441,25 @@ export function AntigravityCursorSettingsSection() {
             />
           </div>
 
-          <div className={styles.playground} data-ag-spotlight="" data-ag-label="试玩区">
+          <div
+            className={styles.playground}
+            data-ag-spotlight=""
+            data-ag-label="光效试玩台"
+            style={
+              {
+                "--cursor-preview-a": prefs.color,
+                "--cursor-preview-b": prefs.secondaryColor,
+              } as CSSProperties
+            }
+          >
             <div className={styles.playgroundHead}>
-              <strong>即时手感试玩</strong>
-              <span>
+              <strong className={styles.playgroundTitle}>
+                <span className={styles.liveDot} />
+                即时光学试玩台
+              </strong>
+              <span className={styles.playgroundMeta}>
                 {prefs.enabled
-                  ? `${MODE_LABELS[prefs.mode]} · ${FEEL_LABELS[prefs.feel]}`
+                  ? `${STYLE_LABELS[prefs.style]} · ${MODE_LABELS[prefs.mode]} · ${FEEL_LABELS[prefs.feel]}`
                   : "开启上方开关后可在此试手感"}
               </span>
             </div>
@@ -423,7 +468,7 @@ export function AntigravityCursorSettingsSection() {
                 type="button"
                 className="button small primary"
                 data-ag-magnetic="0.24"
-                data-ag-label="PULSE"
+                data-ag-label="双层脉冲"
                 onClick={(event) => {
                   if (!prefs.enabled) {
                     update({ enabled: true });
@@ -453,16 +498,20 @@ export function AntigravityCursorSettingsSection() {
                 禁用态示例
               </button>
             </div>
+            <div className={styles.previewCard} data-ag-tilt="" data-ag-spotlight="" data-ag-label="微悬浮预览">
+              <strong>4° 微重力光学卡片</strong>
+              <span>移动指针滑过卡片边缘，感受 1px 扫光边框、双色聚光灯与磨砂微标</span>
+            </div>
           </div>
         </div>
 
         <div className={styles.shortcuts}>
           <span>快捷键：</span>
-          <code>Alt + G</code>
+          <kbd className={styles.kbd}>Alt + G</kbd>
           <span>开关</span>
-          <code>Alt + M</code>
+          <kbd className={styles.kbd}>Alt + M</kbd>
           <span>切换物理场</span>
-          <code>Alt + F</code>
+          <kbd className={styles.kbd}>Alt + F</kbd>
           <span>切换手感</span>
         </div>
 
