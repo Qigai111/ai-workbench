@@ -10,6 +10,7 @@ import {
   isPointerInsideViewport,
   nextFeel,
   nextMode,
+  resolveRingSpring,
   sanitizeCursorPreferences,
   stepSpring,
 } from "@/lib/antigravity-cursor";
@@ -117,5 +118,27 @@ describe("antigravity-cursor engine utilities", () => {
     expect(isPointerInsideViewport(400, -2, 1280, 800)).toBe(false);
     expect(isPointerInsideViewport(400, 800, 1280, 800)).toBe(false);
     expect(isPointerInsideViewport(Number.NaN, 100, 1280, 800)).toBe(false);
+  });
+
+  it("tightens spring dynamics for text beam precision without overshoot", () => {
+    for (const preset of Object.values(FEEL_PRESETS)) {
+      const textSpring = resolveRingSpring("text", preset);
+      const snapSpring = resolveRingSpring("snap", preset);
+      const defaultSpring = resolveRingSpring("default", preset);
+
+      expect(textSpring.stiff).toBeGreaterThan(snapSpring.stiff);
+      expect(textSpring.damp).toBeLessThanOrEqual(0.4);
+      expect(defaultSpring).toEqual({ stiff: preset.posStiff, damp: preset.posDamp });
+
+      // Ensure text cursor settles quickly (< 16 frames) with near-zero overshoot (< 4%)
+      const s = createSpring(0);
+      let maxVal = 0;
+      for (let i = 0; i < 16; i++) {
+        stepSpring(s, 100, textSpring.stiff, textSpring.damp, 1);
+        if (s.v > maxVal) maxVal = s.v;
+      }
+      expect(Math.abs(s.v - 100)).toBeLessThan(1.5);
+      expect(maxVal).toBeLessThan(104);
+    }
   });
 });

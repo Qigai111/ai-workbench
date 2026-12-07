@@ -95,8 +95,13 @@ export function AntigravityCursorMount() {
     let lastPointer: { x: number; y: number } | null = null;
 
     const recordPointer = (event: PointerEvent) => {
-      if (event.pointerType === "touch" || event.pointerType === "pen") return;
-      lastPointer = { x: event.clientX, y: event.clientY };
+      if (controllerRef.current || event.pointerType === "touch" || event.pointerType === "pen") return;
+      if (lastPointer) {
+        lastPointer.x = event.clientX;
+        lastPointer.y = event.clientY;
+      } else {
+        lastPointer = { x: event.clientX, y: event.clientY };
+      }
     };
 
     async function syncEngine(prefs: AntigravityCursorPreferences) {
@@ -177,6 +182,7 @@ export function AntigravityCursorMount() {
     };
 
     window.addEventListener("pointerdown", recordPointer, { passive: true, capture: true });
+    window.addEventListener("pointermove", recordPointer, { passive: true, capture: true });
     window.addEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
     window.addEventListener(PULSE_EVENT, onPulseRequest);
     window.addEventListener("storage", onStorage);
@@ -184,6 +190,7 @@ export function AntigravityCursorMount() {
     return () => {
       disposed = true;
       window.removeEventListener("pointerdown", recordPointer, true);
+      window.removeEventListener("pointermove", recordPointer, true);
       window.removeEventListener(CURSOR_PREFS_EVENT, onPrefsChanged);
       window.removeEventListener(PULSE_EVENT, onPulseRequest);
       window.removeEventListener("storage", onStorage);

@@ -163,6 +163,27 @@ export function clamp(v: number, min: number, max: number): number {
 }
 
 /**
+ * 按当前交互态解析外环位置弹簧参数：
+ * - text 态隐藏中心点，激光竖线本身即落点，提高刚度与阻尼保证字符间定位零迟滞、无过冲
+ * - snap 态略微提速，使连续划过工具栏按钮时跟手不拖尾
+ */
+export function resolveRingSpring(ringState: string, feel: FeelParams): { stiff: number; damp: number } {
+  if (ringState === "text") {
+    return {
+      stiff: clamp(Math.max(0.5, feel.posStiff * 1.9), 0.5, 0.56),
+      damp: 0.36,
+    };
+  }
+  if (ringState === "snap") {
+    return {
+      stiff: Math.min(0.42, feel.posStiff * 1.35),
+      damp: feel.posDamp,
+    };
+  }
+  return { stiff: feel.posStiff, damp: feel.posDamp };
+}
+
+/**
  * 判断指针坐标是否仍严格处于浏览器视口内部（用于过滤 Edge/Chromium 假 pointerleave 事件）。
  */
 export function isPointerInsideViewport(x: number, y: number, width: number, height: number): boolean {
@@ -380,6 +401,7 @@ interface HoverState {
   magnetic?: boolean;
   external?: boolean;
   beamH?: number;
+  borderRadius?: number;
 }
 
 interface FieldNode {
@@ -482,6 +504,8 @@ export class AntigravityCursorController {
 
   private lastRingState = "default";
   private snapLeaveAt = 0;
+  private scrollRehitTimer: number | null = null;
+  private textSelecting = false;
   private nativeHidden = false;
   private enabledClassApplied = false;
   private levitateClassApplied = false;
@@ -814,7 +838,6 @@ export class AntigravityCursorController {
           white-space: nowrap;
           opacity: 0;
           transform: translate3d(-999px, -999px, 0) scale(0.86);
-          transition: opacity 0.16s ease;
           will-change: transform, opacity;
         }
       </style>
@@ -957,6 +980,8 @@ export class AntigravityCursorController {
     window.addEventListener("pagehide", this.onPointerLeave, { passive: true });
     window.addEventListener("pageshow", this.onPageShow, { passive: true });
     window.addEventListener("close", this.onDialogClose, true);
+    document.addEventListener("focusin", this.onFocusChange, true);
+    document.addEventListener("focusout", this.onFocusChange, true);
     window.addEventListener("scroll", this.onScroll, { passive: true, capture: true });
     window.addEventListener("resize", this.onResize, { passive: true });
 
@@ -979,8 +1004,14 @@ export class AntigravityCursorController {
     window.removeEventListener("pagehide", this.onPointerLeave);
     window.removeEventListener("pageshow", this.onPageShow);
     window.removeEventListener("close", this.onDialogClose, true);
+    document.removeEventListener("focusin", this.onFocusChange, true);
+    document.removeEventListener("focusout", this.onFocusChange, true);
     window.removeEventListener("scroll", this.onScroll, true);
     window.removeEventListener("resize", this.onResize);
+    if (this.scrollRehitTimer !== null) {
+      window.clearTimeout(this.scrollRehitTimer);
+      this.scrollRehitTimer = null;
+    }
     this.mql?.removeEventListener?.("change", this.onColorSchemeChange);
   }
 
@@ -1017,14 +1048,54 @@ export class AntigravityCursorController {
     this.wake();
   };
 
+  private onFocusChange = (): void => {
+    if (!this.enabled || !this.activeSurfaceEl) return;
+    const st = this.surfaceMap.get(this.activeSurfaceEl);
+    if (!st) return;
+    if (hasFocusedEditable(this.activeSurfaceEl)) {
+      // 点击或 Tab 聚焦卡片内输入框时立即平滑归零 3D 倾角，无需等待下一次鼠标移动
+      st.trx = 0;
+      st.try = 0;
+      st.tlift = 0;
+      this.wake();
+    }
+  };
+
+  private rehitUnderPointer(): void {
+    if (this.destroyed || !this.enabled || !this.pointer.inside || this.pointer.down) return;
+    if (!isPointerInsideViewport(this.pointer.x, this.pointer.y, this.width, this.height)) return;
+    const target = document.elementFromPoint(this.pointer.x, this.pointer.y);
+    if (!target) return;
+    const prevEl = this.hover?.el ?? null;
+    const nextHover = this.inspectTarget(target, this.pointer.x, this.pointer.y);
+    if (prevEl && prevEl !== nextHover?.el && this.magneticMap.has(prevEl)) {
+      const st = this.magneticMap.get(prevEl)!;
+      st.tx = 0;
+      st.ty = 0;
+    }
+    this.hover = nextHover;
+    this.snapLeaveAt = 0;
+    this.updateActiveSurface(target, this.pointer.x, this.pointer.y);
+    this.syncNativeCursorVisibility();
+    this.wake();
+  }
+
   private onScroll = (): void => {
     if (!this.enabled) return;
-    if (this.hover?.type === "snap") {
+    if (this.hover && this.hover.type !== "drag") {
       this.hover = null;
       this.snapLeaveAt = 0;
     }
+    this.releaseAllMagnetic();
     this.releaseActiveSurface();
     this.pointer.scrollKick = clamp(this.pointer.scrollKick + 0.55, 0, 1);
+    if (this.scrollRehitTimer !== null) {
+      window.clearTimeout(this.scrollRehitTimer);
+    }
+    this.scrollRehitTimer = window.setTimeout(() => {
+      this.scrollRehitTimer = null;
+      this.rehitUnderPointer();
+    }, 75);
     this.wake();
   };
 
@@ -1062,6 +1133,11 @@ export class AntigravityCursorController {
   public onRouteChange(): void {
     this.hover = null;
     this.snapLeaveAt = 0;
+    this.textSelecting = false;
+    if (this.scrollRehitTimer !== null) {
+      window.clearTimeout(this.scrollRehitTimer);
+      this.scrollRehitTimer = null;
+    }
     this.pointer.down = false;
     this.pointer.charge = 0;
     this.pointer.allowVortex = false;
@@ -1099,8 +1175,13 @@ export class AntigravityCursorController {
     this.pointer.inside = false;
     this.pointer.down = false;
     this.pointer.charge = 0;
+    this.textSelecting = false;
     this.hover = null;
     this.snapLeaveAt = 0;
+    if (this.scrollRehitTimer !== null) {
+      window.clearTimeout(this.scrollRehitTimer);
+      this.scrollRehitTimer = null;
+    }
     this.releaseAllMagnetic();
     this.releaseActiveSurface();
     this.syncNativeCursorVisibility();
@@ -1134,7 +1215,14 @@ export class AntigravityCursorController {
       if (modeAttr === "text") return { type: "text", el: explicit, label, beamH: measureTextBeamHeight(explicit) };
       if (modeAttr === "card") return { type: "card", el: explicit, label };
       if (explicit.hasAttribute("data-ag-magnetic") || modeAttr === "magnetic") {
-        return { type: "snap", el: explicit, label, magnetic: true, external: isExt };
+        return {
+          type: "snap",
+          el: explicit,
+          label,
+          magnetic: true,
+          external: isExt,
+          borderRadius: this.readBorderRadius(explicit),
+        };
       }
       if (modeAttr === "pointer") return { type: "pointer", el: explicit, label, external: isExt };
     }
@@ -1167,6 +1255,7 @@ export class AntigravityCursorController {
           label,
           magnetic: interactive.hasAttribute("data-ag-magnetic"),
           external: isExt,
+          borderRadius: this.readBorderRadius(interactive),
         };
       }
       return { type: "pointer", el: interactive, label, external: isExt };
@@ -1264,8 +1353,8 @@ export class AntigravityCursorController {
     st.tspot = 1;
     st.active = true;
 
-    // 卡片内表单正在输入时暂停 3D 倾角，仅保留静谧聚光灯，避免打字时画面晃动
-    const wantsTilt = this.options.tiltCards && !hasFocusedEditable(surface);
+    // 卡片内表单聚焦或正在拖拽框选文字时暂停 3D 倾角，仅保留静谧聚光灯，避免打字/选字晃动
+    const wantsTilt = this.options.tiltCards && !this.textSelecting && !hasFocusedEditable(surface);
     if (wantsTilt) {
       const maxDeg = parseFloat(surface.getAttribute("data-ag-tilt-max") ?? "") || DEFAULT_CARD_TILT_DEG;
       const { rotateX, rotateY, liftY } = computeCardTilt(lx, ly, r.width, r.height, maxDeg);
@@ -1279,6 +1368,17 @@ export class AntigravityCursorController {
     }
 
     this.activeSurfaceEl = surface;
+  }
+
+  private readBorderRadius(el: HTMLElement): number {
+    if (this.hover?.el === el && this.hover.borderRadius !== undefined) {
+      return this.hover.borderRadius;
+    }
+    try {
+      return parseFloat(getComputedStyle(el).borderTopLeftRadius) || 10;
+    } catch {
+      return 10;
+    }
   }
 
   private releaseAllMagnetic(): void {
@@ -1316,15 +1416,25 @@ export class AntigravityCursorController {
     this.pointer.x = e.clientX;
     this.pointer.y = e.clientY;
 
-    if (this.pointer.down && this.pointer.allowVortex) {
+    if (this.pointer.down) {
       const dragDist = Math.hypot(e.clientX - this.pointer.downX, e.clientY - this.pointer.downY);
-      const sel = window.getSelection?.()?.toString();
-      if (dragDist > 16 || (sel && sel.length > 0)) {
+      const hasSelection = Boolean(window.getSelection?.()?.toString().length);
+      if (hasSelection && dragDist > 4) {
+        this.textSelecting = true;
+      }
+      if (this.pointer.allowVortex && (dragDist > 16 || hasSelection)) {
         this.pointer.allowVortex = false;
       }
     }
 
-    const nextHover = this.inspectTarget(e.target, e.clientX, e.clientY);
+    const nextHover = this.textSelecting
+      ? {
+          type: "text" as const,
+          el: (e.target instanceof HTMLElement ? e.target : document.body),
+          label: "",
+          beamH: this.hover?.beamH ?? (e.target instanceof Element ? measureTextBeamHeight(e.target) : 22),
+        }
+      : this.inspectTarget(e.target, e.clientX, e.clientY);
     const prevEl = this.hover?.el ?? null;
     const nextEl = nextHover?.el ?? null;
 
@@ -1386,6 +1496,7 @@ export class AntigravityCursorController {
     this.pointer.downX = e.clientX;
     this.pointer.downY = e.clientY;
     this.pointer.peakFlashed = false;
+    this.textSelecting = this.hover?.type === "text";
 
     if (this.hover?.type === "snap") {
       this.pointer.snapBounce = 1;
@@ -1439,6 +1550,10 @@ export class AntigravityCursorController {
     }
     this.pointer.down = false;
     this.pointer.allowVortex = false;
+    if (this.textSelecting) {
+      this.textSelecting = false;
+      queueMicrotask(() => this.rehitUnderPointer());
+    }
     this.wake();
   };
 
@@ -1652,8 +1767,7 @@ export class AntigravityCursorController {
       ringState = "snap";
       isExternal = Boolean(this.hover.external);
       const rect = this.hover.el.getBoundingClientRect();
-      const cs = getComputedStyle(this.hover.el);
-      const br = parseFloat(cs.borderTopLeftRadius) || 10;
+      const br = this.hover.borderRadius ?? 10;
       const bouncePad = ptr.snapBounce * 4;
       const isCompactControl = rect.width < 36 || rect.height < 26;
       const cx = rect.left + rect.width * 0.5;
@@ -1727,10 +1841,10 @@ export class AntigravityCursorController {
       targetSY *= 0.86;
     }
 
-    // 滚动时保持光标清晰可见，不再突兀淡出
-    const posStiff = ringState === "snap" ? Math.min(0.42, feel.posStiff * 1.35) : feel.posStiff;
-    stepSpring(ring.x, targetX, posStiff, feel.posDamp, dt);
-    stepSpring(ring.y, targetY, posStiff, feel.posDamp, dt);
+    // 不同交互态匹配最优弹簧参数（text 态高刚度无过冲保证字符间精准落点）
+    const { stiff: posStiff, damp: posDamp } = resolveRingSpring(ringState, feel);
+    stepSpring(ring.x, targetX, posStiff, posDamp, dt);
+    stepSpring(ring.y, targetY, posStiff, posDamp, dt);
     stepSpring(ring.w, targetW, feel.sizeStiff, feel.sizeDamp, dt);
     stepSpring(ring.h, targetH, feel.sizeStiff, feel.sizeDamp, dt);
     stepSpring(ring.radius, targetR, feel.sizeStiff, feel.sizeDamp, dt);
@@ -1746,6 +1860,19 @@ export class AntigravityCursorController {
     while (dRot > 180) dRot -= 360;
     while (dRot < -180) dRot += 360;
     ring.rotation += dRot * 0.24 * dt;
+
+    // 高速扫过页面时自动抑制卡片微标闪现；减速/停驻时先量尺寸再写样式，避免帧内强制重排
+    const suppressCardBadge = this.hover?.type === "card" && ptr.speed > 12;
+    const label = showCursor && !suppressCardBadge && this.hover?.label ? this.hover.label : "";
+    const targetBadgeOpacity = label ? 1 : 0;
+    const targetBadgeScale = label ? 1 : 0.9;
+    if (label && this.badgeEl.textContent !== label) {
+      this.badgeEl.textContent = label;
+      const bw = this.badgeEl.offsetWidth;
+      const bh = this.badgeEl.offsetHeight;
+      if (bw > 0) this.badge.w = bw;
+      if (bh > 0) this.badge.h = bh;
+    }
 
     const safeW = Math.max(2, ring.w.v);
     const safeH = Math.max(2, ring.h.v);
@@ -1774,17 +1901,6 @@ export class AntigravityCursorController {
     this.coreEl.style.opacity = core.opacity.toFixed(3);
     this.coreEl.style.transform = `translate3d(${core.x.toFixed(2)}px, ${core.y.toFixed(2)}px, 0) scale(${core.scale.toFixed(3)})`;
 
-    // 高速扫过页面时自动抑制卡片微标闪现；减速/停驻时带边缘防裁切平滑浮现
-    const suppressCardBadge = this.hover?.type === "card" && ptr.speed > 12;
-    const label = showCursor && !suppressCardBadge && this.hover?.label ? this.hover.label : "";
-    const targetBadgeOpacity = label ? 1 : 0;
-    const targetBadgeScale = label ? 1 : 0.9;
-    if (label && this.badgeEl.textContent !== label) {
-      this.badgeEl.textContent = label;
-      const rect = this.badgeEl.getBoundingClientRect();
-      if (rect.width > 0) this.badge.w = rect.width;
-      if (rect.height > 0) this.badge.h = rect.height;
-    }
     const desiredBadge = computeBadgePosition(core.x, core.y, this.badge.w, this.badge.h, this.width, this.height);
     if (!this.badge.initialized || this.badge.opacity < 0.02) {
       this.badge.x = desiredBadge.x;

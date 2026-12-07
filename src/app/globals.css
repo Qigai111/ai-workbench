@@ -1166,6 +1166,8 @@ html.ag-cursor-enabled.ag-cursor-levitate [data-ag-tilt] {
 
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"] {
   will-change: transform;
+  /* 阻止 .resource-card 等元素的 CSS transform 过渡与 120fps JS 物理插值互相拉扯 */
+  transition-property: box-shadow, border-color, background-color;
 }
 
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-spotlight] {
