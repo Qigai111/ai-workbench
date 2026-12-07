@@ -498,9 +498,15 @@ export function AntigravityCursorSettingsSection() {
                 禁用态示例
               </button>
             </div>
-            <div className={styles.previewCard} data-ag-tilt="" data-ag-spotlight="" data-ag-label="微悬浮预览">
-              <strong>4° 微重力光学卡片</strong>
-              <span>移动指针滑过卡片边缘，感受 1px 扫光边框、双色聚光灯与磨砂微标</span>
+            <div className={styles.previewGrid}>
+              <div className={styles.previewCard} data-ag-tilt="" data-ag-spotlight="" data-ag-label="微悬浮预览">
+                <strong>4° 微重力光学卡片</strong>
+                <span>划过卡片边缘体验 1px 扫光边框、双色聚光灯与磨砂微标</span>
+              </div>
+              <div className={styles.previewZoomCard} data-ag-zoom="" data-ag-label="光学取景">
+                <strong>光学取景镜 & 长按蓄力</strong>
+                <span>悬停切换取景放大镜，或在空白处长按释放奇点脉冲</span>
+              </div>
             </div>
           </div>
         </div>

@@ -656,15 +656,55 @@ export class AntigravityCursorController {
           position: fixed;
           top: 0;
           left: 0;
-          border: 1.25px solid color-mix(in srgb, var(--ag-primary) 78%, transparent);
+          border: 1.25px solid color-mix(in srgb, var(--ag-primary) 76%, transparent);
           box-shadow:
             0 0 12px color-mix(in srgb, var(--ag-primary) 22%, transparent),
             0 0 22px color-mix(in srgb, var(--ag-secondary) 12%, transparent),
-            inset 0 1px 0 rgba(255, 255, 255, 0.28),
+            inset 0 1px 0 rgba(255, 255, 255, 0.3),
             inset 0 0 8px color-mix(in srgb, var(--ag-primary) 7%, transparent);
           will-change: transform, width, height, border-radius, opacity;
           opacity: 0;
           transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        /* 星环轨道默认态：增加一层光学镜片渐变偏振边光，随移动轴角流转 */
+        .ag-ring[data-state="default"][data-style="orbital"]::before {
+          content: "";
+          position: absolute;
+          inset: -1.5px;
+          padding: 1.5px;
+          border-radius: inherit;
+          background: conic-gradient(
+            from -45deg,
+            rgba(255, 255, 255, 0.78) 0deg,
+            var(--ag-primary) 65deg,
+            color-mix(in srgb, var(--ag-secondary) 55%, transparent) 165deg,
+            transparent 245deg,
+            color-mix(in srgb, var(--ag-primary) 45%, transparent) 320deg,
+            rgba(255, 255, 255, 0.78) 360deg
+          );
+          -webkit-mask:
+            linear-gradient(#fff 0 0) content-box,
+            linear-gradient(#fff 0 0);
+          -webkit-mask-composite: xor;
+          mask:
+            linear-gradient(#fff 0 0) content-box,
+            linear-gradient(#fff 0 0);
+          mask-composite: exclude;
+          opacity: 0.92;
+        }
+        .ag-ring[data-state="vortex"] {
+          border-style: dashed;
+          border-width: 1.6px;
+          border-color: color-mix(in srgb, var(--ag-secondary) 85%, #ffffff);
+          background: radial-gradient(
+            circle,
+            color-mix(in srgb, var(--ag-primary) 24%, transparent) 0%,
+            color-mix(in srgb, var(--ag-secondary) 10%, transparent) 62%,
+            transparent 100%
+          );
+          box-shadow:
+            0 0 22px color-mix(in srgb, var(--ag-primary) 48%, transparent),
+            0 0 36px color-mix(in srgb, var(--ag-secondary) 28%, transparent);
         }
         .ag-ring[data-state="text"] {
           border-width: 0;
@@ -2049,24 +2089,45 @@ export class AntigravityCursorController {
       ctx.restore();
     }
 
-    // 丝绸渐变流光尾迹（高速划动时轻盈勾勒双色光丝，静止即自动淡出）
+    // 丝绸二次贝塞尔流光尾迹（双层柔晕 + 锐利丝芯，无缝衔接到核心光点，静止自动淡出）
     if (this.options.enableParticles && this.trail.length > 2 && this.options.mode !== "minimal") {
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      const baseAlpha = (this.isLight ? 0.34 : 0.52) * this.options.intensity;
-      for (let i = 1; i < this.trail.length; i++) {
-        const p0 = this.trail[i - 1];
-        const p1 = this.trail[i];
-        const ratio = i / (this.trail.length - 1);
-        const alpha = clamp(p1.life * ratio * baseAlpha, 0, 0.65);
+      const baseAlpha = (this.isLight ? 0.34 : 0.54) * this.options.intensity;
+      const pts: { x: number; y: number; life: number }[] = showCursor
+        ? [...this.trail, { x: core.x, y: core.y, life: 1 }]
+        : this.trail;
+      const total = pts.length - 1;
+      for (let i = 1; i < pts.length; i++) {
+        const pPrev = pts[i - 1];
+        const pCurr = pts[i];
+        const pNext = pts[Math.min(i + 1, pts.length - 1)];
+        const midX = (pCurr.x + pNext.x) * 0.5;
+        const midY = (pCurr.y + pNext.y) * 0.5;
+        const startX = i === 1 ? pPrev.x : (pPrev.x + pCurr.x) * 0.5;
+        const startY = i === 1 ? pPrev.y : (pPrev.y + pCurr.y) * 0.5;
+        const ratio = i / total;
+        const alpha = clamp(pCurr.life * ratio * ratio * baseAlpha, 0, 0.68);
         if (alpha < 0.01) continue;
-        ctx.strokeStyle = ratio > 0.55 ? this.options.color : this.options.secondaryColor;
-        ctx.globalAlpha = alpha;
-        ctx.lineWidth = Math.max(0.6, ratio * 2.35 * p1.life);
+        const strokeColor = ratio > 0.52 ? this.options.color : this.options.secondaryColor;
+        const coreWidth = Math.max(0.6, ratio * 2.2 * pCurr.life);
+
+        // 外层柔光氛围带
+        ctx.strokeStyle = strokeColor;
+        ctx.globalAlpha = alpha * 0.24;
+        ctx.lineWidth = coreWidth * 2.7;
         ctx.beginPath();
-        ctx.moveTo(p0.x, p0.y);
-        ctx.lineTo(p1.x, p1.y);
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo(pCurr.x, pCurr.y, midX, midY);
+        ctx.stroke();
+
+        // 内层丝绸光芯
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = coreWidth;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo(pCurr.x, pCurr.y, midX, midY);
         ctx.stroke();
       }
       ctx.restore();
