@@ -3,6 +3,13 @@ import { Resend } from "resend";
 
 let resend: Resend | null = null;
 
+interface EmailPayload {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}
+
 function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
@@ -18,12 +25,57 @@ function getResend(): Resend {
   return resend;
 }
 
+export function isEmailDeliveryConfigured(): boolean {
+  const qqEmail = process.env.AIW_CHAMPION_QQ_EMAIL?.trim();
+  const qqAuthCode = process.env.AIW_CHAMPION_QQ_AUTH_CODE?.trim();
+  if (qqEmail && qqAuthCode && /^[A-Z0-9._-]+@qq\.com$/i.test(qqEmail)) {
+    return true;
+  }
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const resendFrom = process.env.AIW_CHAMPION_EMAIL_FROM?.trim();
+  return Boolean(resendKey && resendFrom);
+}
+
+async function deliverEmail(message: EmailPayload, failureLabel: string): Promise<void> {
+  const qqEmail = process.env.AIW_CHAMPION_QQ_EMAIL?.trim();
+  const qqAuthCode = process.env.AIW_CHAMPION_QQ_AUTH_CODE?.trim();
+  if (qqEmail || qqAuthCode) {
+    if (!qqEmail || !/^[A-Z0-9._-]+@qq\.com$/i.test(qqEmail)) {
+      throw new Error("请配置有效的 QQ 发件邮箱 AIW_CHAMPION_QQ_EMAIL");
+    }
+    if (!qqAuthCode) throw new Error("AIW_CHAMPION_QQ_AUTH_CODE 环境变量未设置");
+    const smtp = nodemailer.createTransport({
+      host: "smtp.qq.com",
+      port: 465,
+      secure: true,
+      auth: { user: qqEmail, pass: qqAuthCode },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+    });
+    try {
+      await smtp.sendMail({ ...message, from: { name: "爱之家", address: qqEmail } });
+    } catch (cause) {
+      const error = cause as { code?: string; responseCode?: number } | undefined;
+      if (error?.code === "EAUTH") throw new Error("QQ 邮箱拒绝 SMTP 登录，请检查邮箱授权码和 SMTP 开关");
+      const status = typeof error?.responseCode === "number" ? `（SMTP ${error.responseCode}）` : "";
+      throw new Error(`QQ 邮箱发送${failureLabel}失败${status}`);
+    }
+    return;
+  }
+
+  const from = process.env.AIW_CHAMPION_EMAIL_FROM?.trim();
+  if (!from) throw new Error("AIW_CHAMPION_EMAIL_FROM 环境变量未设置");
+  const { error } = await getResend().emails.send({ ...message, from });
+  if (error) throw new Error(`Resend 拒绝发送${failureLabel}（${error.name}）`);
+}
+
 export async function sendChampionNotification(
   userEmail: string,
   userName: string,
   quoteLink: string
 ): Promise<void> {
-  const message = {
+  const message: EmailPayload = {
     to: userEmail,
     subject: "🏆 恭喜！你成为了今日 AI 之王",
     html: `
@@ -68,33 +120,38 @@ ${quoteLink}
 此邮件由爱之家自动发送，请勿回复
     `.trim(),
   };
-  const qqEmail = process.env.AIW_CHAMPION_QQ_EMAIL?.trim();
-  const qqAuthCode = process.env.AIW_CHAMPION_QQ_AUTH_CODE?.trim();
-  if (qqEmail || qqAuthCode) {
-    if (!qqEmail || !/^[A-Z0-9._-]+@qq\.com$/i.test(qqEmail)) throw new Error("请配置有效的 QQ 发件邮箱 AIW_CHAMPION_QQ_EMAIL");
-    if (!qqAuthCode) throw new Error("AIW_CHAMPION_QQ_AUTH_CODE 环境变量未设置");
-    const smtp = nodemailer.createTransport({
-      host: "smtp.qq.com",
-      port: 465,
-      secure: true,
-      auth: { user: qqEmail, pass: qqAuthCode },
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 15_000,
-    });
-    try {
-      await smtp.sendMail({ ...message, from: { name: "爱之家", address: qqEmail } });
-    } catch (cause) {
-      const error = cause as { code?: string; responseCode?: number } | undefined;
-      if (error?.code === "EAUTH") throw new Error("QQ 邮箱拒绝 SMTP 登录，请检查邮箱授权码和 SMTP 开关");
-      const status = typeof error?.responseCode === "number" ? `（SMTP ${error.responseCode}）` : "";
-      throw new Error(`QQ 邮箱发送冠军邮件失败${status}`);
-    }
-    return;
-  }
+  await deliverEmail(message, "冠军邮件");
+}
 
-  const from = process.env.AIW_CHAMPION_EMAIL_FROM?.trim();
-  if (!from) throw new Error("AIW_CHAMPION_EMAIL_FROM 环境变量未设置");
-  const { error } = await getResend().emails.send({ ...message, from });
-  if (error) throw new Error(`Resend 拒绝发送冠军邮件（${error.name}）`);
+export async function sendVerificationCodeEmail(input: {
+  to: string;
+  code: string;
+  purpose: "login" | "verify";
+  expiresMinutes?: number;
+}): Promise<void> {
+  const expiresMinutes = input.expiresMinutes ?? 10;
+  const actionLabel = input.purpose === "login" ? "登录验证" : "邮箱绑定验证";
+  const safeCode = escapeHtml(input.code);
+  const message: EmailPayload = {
+    to: input.to,
+    subject: `【爱之家】${actionLabel}验证码：${input.code}`,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #182325;">
+        <h2 style="margin: 0 0 12px; color: #123d35; font-size: 20px;">爱之家 · ${actionLabel}</h2>
+        <p style="font-size: 15px; line-height: 1.6; margin: 0 0 18px;">
+          你正在进行${actionLabel}，请在页面中输入以下 6 位验证码：
+        </p>
+        <div style="background: #e6f3ee; border: 1px solid #c6e0d7; border-radius: 12px; padding: 18px; text-align: center; margin: 0 0 18px;">
+          <span style="font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 30px; font-weight: 700; letter-spacing: 8px; color: #123d35;">
+            ${safeCode}
+          </span>
+        </div>
+        <p style="font-size: 13.5px; color: #526365; line-height: 1.6; margin: 0;">
+          验证码 ${expiresMinutes} 分钟内有效且仅限单次使用。如果这不是你的操作，请忽略此邮件。
+        </p>
+      </div>
+    `,
+    text: `爱之家 · ${actionLabel}\n\n验证码：${input.code}\n\n有效期 ${expiresMinutes} 分钟且仅限单次使用。如非本人操作请忽略。`,
+  };
+  await deliverEmail(message, "验证邮件");
 }
