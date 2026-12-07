@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -69,6 +69,7 @@ function identity() {
   ensureColumn("users", "created_at", "TEXT");
   ensureColumn("users", "avatar_data", "TEXT");
   ensureColumn("users", "current_quote", "TEXT");
+  ensureColumn("users", "email_verified_at", "TEXT");
   ensureColumn("news_items", "content_json", "TEXT NOT NULL DEFAULT ''");
   identityDb = db;
   return db;
@@ -132,10 +133,22 @@ export function updateMemberProfile(userId: number, { teamAlias, notificationEma
   }
   if (clean !== undefined && /^成员\s*\d+$/u.test(clean.normalize("NFKC"))) throw new Error("这个格式保留给匿名成员，请换一个代号");
   try {
+    const normalizedEmail = notificationEmail === undefined ? undefined : notificationEmail.trim().toLowerCase();
     const updated = identity().prepare(`UPDATE users SET
       team_alias = COALESCE(?, team_alias),
+      email_verified_at = CASE
+        WHEN ? AND lower(trim(COALESCE(notification_email, ''))) != ? THEN NULL
+        ELSE email_verified_at
+      END,
       notification_email = CASE WHEN ? THEN ? ELSE notification_email END
-      WHERE id = ? RETURNING team_alias, notification_email`).get(clean ?? null, Number(notificationEmail !== undefined), notificationEmail || null, userId) as
+      WHERE id = ? RETURNING team_alias, notification_email`).get(
+      clean ?? null,
+      Number(normalizedEmail !== undefined),
+      normalizedEmail ?? "",
+      Number(normalizedEmail !== undefined),
+      normalizedEmail || null,
+      userId,
+    ) as
       { team_alias: string; notification_email: string | null } | undefined;
     if (!updated) throw new Error("找不到用户");
     return { teamAlias: updated.team_alias, notificationEmail: updated.notification_email ?? "" };
@@ -390,7 +403,7 @@ export async function login(username: string, password: string) {
   if (!created.changes) return { status: "invalid" } as const;
   db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now);
   db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(bucket);
-  return { status: "ok", token } as const;
+  return { status: "ok", token, userId: Number(user.id) } as const;
 }
 
 export interface AdminUserRecord {
@@ -814,4 +827,297 @@ export function getNotificationEmail(userId: number): string | null {
   const row = identity().prepare("SELECT notification_email FROM users WHERE id = ?").get(userId) as
     { notification_email: string | null } | undefined;
   return row?.notification_email ?? null;
+}
+
+export interface LoginAccountSummary {
+  userId: number;
+  username: string;
+  teamAlias: string;
+  avatarData: string | null;
+  notificationEmail: string;
+  emailVerifiedAt: string | null;
+}
+
+export function getLoginAccountSummary(userId: number): LoginAccountSummary | null {
+  const row = identity().prepare(
+    "SELECT id, username, team_alias, avatar_data, notification_email, email_verified_at FROM users WHERE id = ?",
+  ).get(userId) as {
+    id: number;
+    username: string;
+    team_alias: string | null;
+    avatar_data: string | null;
+    notification_email: string | null;
+    email_verified_at: string | null;
+  } | undefined;
+  if (!row) return null;
+  return {
+    userId: Number(row.id),
+    username: String(row.username),
+    teamAlias: String(row.team_alias ?? ""),
+    avatarData: row.avatar_data ?? null,
+    notificationEmail: row.notification_email ?? "",
+    emailVerifiedAt: row.email_verified_at ?? null,
+  };
+}
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export const EMAIL_CODE_TTL_MS = 10 * 60_000;
+export const EMAIL_CODE_COOLDOWN_MS = 60_000;
+
+function hashEmailCode(purpose: "login" | "verify", email: string, code: string): string {
+  return hashToken(`email-code:${purpose}:${email}:${code}`);
+}
+
+export function issueEmailVerificationCode(input: {
+  email: string;
+  purpose: "login" | "verify";
+  userId?: number;
+  nowMs?: number;
+}):
+  | { status: "ok"; code: string; expiresMinutes: number; cooldownSeconds: number; shouldDeliver: boolean }
+  | { status: "limited"; retryAfterSeconds: number; message: string }
+  | { status: "conflict"; message: string } {
+  const email = normalizeEmail(input.email);
+  const now = input.nowMs ?? Date.now();
+  const db = identity();
+
+  // 1. 检查 60 秒冷却期（按 purpose + email）
+  const latest = db.prepare(
+    "SELECT created_at FROM email_verification_codes WHERE email = ? AND purpose = ? ORDER BY created_at DESC LIMIT 1",
+  ).get(email, input.purpose) as { created_at?: number } | undefined;
+  if (latest?.created_at && now - latest.created_at < EMAIL_CODE_COOLDOWN_MS) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((EMAIL_CODE_COOLDOWN_MS - (now - latest.created_at)) / 1000));
+    return {
+      status: "limited",
+      retryAfterSeconds,
+      message: `验证码发送过于频繁，请等待 ${retryAfterSeconds} 秒后再试`,
+    };
+  }
+
+  // 2. 15 分钟窗口限流
+  const limit = takeAuthAttempt(db, `email-send:${input.purpose}:${email}`, {
+    maxAttempts: 6,
+    windowMs: 15 * 60_000,
+    nowMs: now,
+  });
+  if (!limit.allowed) {
+    return {
+      status: "limited",
+      retryAfterSeconds: limit.retryAfterSeconds,
+      message: `发送次数过多，请等待 ${formatRetryWait(limit.retryAfterSeconds)} 后再试`,
+    };
+  }
+
+  let targetUserId: number | null = input.userId ?? null;
+  let shouldDeliver = true;
+
+  if (input.purpose === "verify") {
+    if (!targetUserId) throw new Error("缺少用户身份");
+    const otherOwner = db.prepare(
+      "SELECT id FROM users WHERE lower(trim(notification_email)) = ? AND email_verified_at IS NOT NULL AND disabled_at IS NULL AND id != ?",
+    ).get(email, targetUserId);
+    if (otherOwner) {
+      return { status: "conflict", message: "该邮箱已被其他成员验证绑定，请换用其他邮箱" };
+    }
+  } else {
+    const matched = db.prepare(
+      "SELECT id FROM users WHERE lower(trim(notification_email)) = ? AND disabled_at IS NULL",
+    ).all(email) as Array<{ id: number }>;
+    if (matched.length === 1) {
+      targetUserId = Number(matched[0].id);
+      shouldDeliver = true;
+    } else {
+      // 未绑定或存在多账号碰撞时不真实发信，但对外返回一致提示以防止邮箱枚举
+      targetUserId = null;
+      shouldDeliver = false;
+    }
+  }
+
+  const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
+  const codeHash = hashEmailCode(input.purpose, email, code);
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("DELETE FROM email_verification_codes WHERE expires_at <= ?").run(now);
+    db.prepare(
+      "UPDATE email_verification_codes SET consumed_at = ? WHERE email = ? AND purpose = ? AND consumed_at IS NULL",
+    ).run(now, email, input.purpose);
+    db.prepare(
+      `INSERT INTO email_verification_codes(purpose, email, user_id, code_hash, attempts, max_attempts, expires_at, created_at)
+       VALUES (?, ?, ?, ?, 0, 5, ?, ?)`,
+    ).run(input.purpose, email, targetUserId, codeHash, now + EMAIL_CODE_TTL_MS, now);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+
+  return {
+    status: "ok",
+    code,
+    expiresMinutes: Math.round(EMAIL_CODE_TTL_MS / 60_000),
+    cooldownSeconds: Math.round(EMAIL_CODE_COOLDOWN_MS / 1000),
+    shouldDeliver,
+  };
+}
+
+function checkStoredEmailCode(
+  db: DatabaseSync,
+  purpose: "login" | "verify",
+  email: string,
+  code: string,
+  now: number,
+  expectedUserId?: number,
+): { ok: true; recordId: number; userId: number | null } | { ok: false } {
+  const cleanCode = code.trim();
+  if (!/^\d{6}$/.test(cleanCode)) return { ok: false };
+  const row = db.prepare(
+    `SELECT id, user_id, code_hash, attempts, max_attempts, expires_at
+     FROM email_verification_codes
+     WHERE email = ? AND purpose = ? AND consumed_at IS NULL
+     ORDER BY created_at DESC LIMIT 1`,
+  ).get(email, purpose) as {
+    id: number;
+    user_id: number | null;
+    code_hash: string;
+    attempts: number;
+    max_attempts: number;
+    expires_at: number;
+  } | undefined;
+  if (!row || row.expires_at <= now || row.attempts >= row.max_attempts) return { ok: false };
+  if (expectedUserId !== undefined && row.user_id !== expectedUserId) return { ok: false };
+
+  const expected = Buffer.from(row.code_hash, "hex");
+  const actual = Buffer.from(hashEmailCode(purpose, email, cleanCode), "hex");
+  if (expected.length !== actual.length || !timingSafeEqual(actual, expected)) {
+    const nextAttempts = row.attempts + 1;
+    db.prepare(
+      "UPDATE email_verification_codes SET attempts = ?, consumed_at = CASE WHEN ? >= max_attempts THEN ? ELSE consumed_at END WHERE id = ?",
+    ).run(nextAttempts, nextAttempts, now, row.id);
+    return { ok: false };
+  }
+
+  return { ok: true, recordId: Number(row.id), userId: row.user_id == null ? null : Number(row.user_id) };
+}
+
+export function verifyEmailLoginCode(
+  rawEmail: string,
+  code: string,
+  nowMs?: number,
+):
+  | { status: "ok"; token: string; userId: number }
+  | { status: "limited"; retryAfterSeconds: number; message: string }
+  | { status: "invalid" } {
+  const email = normalizeEmail(rawEmail);
+  const now = nowMs ?? Date.now();
+  const db = identity();
+  const bucket = `email-login:${email}`;
+  const limit = takeAuthAttempt(db, bucket, { maxAttempts: 8, windowMs: 15 * 60_000, nowMs: now });
+  if (!limit.allowed) {
+    return {
+      status: "limited",
+      retryAfterSeconds: limit.retryAfterSeconds,
+      message: `验证尝试次数过多，请等待 ${formatRetryWait(limit.retryAfterSeconds)} 后再试`,
+    };
+  }
+
+  const matched = checkStoredEmailCode(db, "login", email, code, now);
+  if (!matched.ok || matched.userId === null) {
+    return { status: "invalid" };
+  }
+
+  const user = db.prepare(
+    "SELECT id FROM users WHERE id = ? AND lower(trim(notification_email)) = ? AND disabled_at IS NULL",
+  ).get(matched.userId, email) as { id?: number } | undefined;
+  if (!user?.id) {
+    return { status: "invalid" };
+  }
+
+  const token = randomBytes(32).toString("base64url");
+  const verifiedIso = new Date(now).toISOString();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const consumed = db.prepare(
+      "UPDATE email_verification_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+    ).run(now, matched.recordId);
+    if (!consumed.changes) {
+      db.exec("ROLLBACK");
+      return { status: "invalid" };
+    }
+    db.prepare("INSERT INTO sessions(token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(
+      hashToken(token),
+      matched.userId,
+      now + sessionSeconds * 1000,
+    );
+    db.prepare(
+      "UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?",
+    ).run(verifiedIso, matched.userId);
+    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now);
+    db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(bucket);
+    db.exec("COMMIT");
+    return { status: "ok", token, userId: matched.userId };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function verifyUserEmailCode(
+  userId: number,
+  rawEmail: string,
+  code: string,
+  nowMs?: number,
+):
+  | { status: "ok"; email: string; verifiedAt: string }
+  | { status: "limited"; retryAfterSeconds: number; message: string }
+  | { status: "conflict"; message: string }
+  | { status: "invalid" } {
+  const email = normalizeEmail(rawEmail);
+  const now = nowMs ?? Date.now();
+  const db = identity();
+  const bucket = `email-verify:${userId}:${email}`;
+  const limit = takeAuthAttempt(db, bucket, { maxAttempts: 8, windowMs: 15 * 60_000, nowMs: now });
+  if (!limit.allowed) {
+    return {
+      status: "limited",
+      retryAfterSeconds: limit.retryAfterSeconds,
+      message: `验证尝试次数过多，请等待 ${formatRetryWait(limit.retryAfterSeconds)} 后再试`,
+    };
+  }
+
+  const matched = checkStoredEmailCode(db, "verify", email, code, now, userId);
+  if (!matched.ok) return { status: "invalid" };
+
+  const otherOwner = db.prepare(
+    "SELECT id FROM users WHERE lower(trim(notification_email)) = ? AND email_verified_at IS NOT NULL AND disabled_at IS NULL AND id != ?",
+  ).get(email, userId);
+  if (otherOwner) {
+    return { status: "conflict", message: "该邮箱已被其他成员验证绑定，请换用其他邮箱" };
+  }
+
+  const verifiedAt = new Date(now).toISOString();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const consumed = db.prepare(
+      "UPDATE email_verification_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+    ).run(now, matched.recordId);
+    if (!consumed.changes) {
+      db.exec("ROLLBACK");
+      return { status: "invalid" };
+    }
+    db.prepare("UPDATE users SET notification_email = ?, email_verified_at = ? WHERE id = ?").run(
+      email,
+      verifiedAt,
+      userId,
+    );
+    db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(bucket);
+    db.exec("COMMIT");
+    return { status: "ok", email, verifiedAt };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
