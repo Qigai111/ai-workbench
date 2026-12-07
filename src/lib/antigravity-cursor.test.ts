@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clamp,
+  computeBadgePosition,
   computeCardTilt,
   createSpring,
   DEFAULT_CURSOR_PREFS,
@@ -95,6 +96,18 @@ describe("antigravity-cursor engine utilities", () => {
     expect(formatCardBadge("  本月用量总览（北京时间）  ")).toBe("本月用量总览");
     expect(formatCardBadge("一个非常非常非常长的卡片标题名称")).toBe("一个非常非常非常长…");
     expect(formatCardBadge("   ")).toBe("");
+  });
+
+  it("flips floating badge away from viewport top and right edges", () => {
+    // Center: standard top-right offset
+    expect(computeBadgePosition(400, 300, 80, 22, 1280, 800)).toEqual({ x: 416, y: 266 });
+    // Near right edge: flips left of cursor
+    const nearRight = computeBadgePosition(1250, 300, 80, 22, 1280, 800);
+    expect(nearRight.x).toBeLessThan(1250);
+    expect(nearRight.x + 80).toBeLessThanOrEqual(1272);
+    // Near top edge: flips below cursor
+    const nearTop = computeBadgePosition(400, 12, 80, 22, 1280, 800);
+    expect(nearTop.y).toBeGreaterThan(12);
   });
 
   it("detects spurious in-viewport pointerleave coordinates cleanly", () => {

@@ -1157,12 +1157,11 @@ select:focus {
   border-width: 0;
 }
 
-/* Antigravity 全页卡片 4° 微重力悬浮与径向聚光灯（仅开启光标且启用卡片微悬浮开关时生效） */
+/* Antigravity 全页卡片 4° 微重力悬浮与径向聚光灯（transform 与聚光灯由引擎 120fps 平滑驱动） */
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"],
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-spotlight],
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-tilt] {
   position: relative;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
 }
 
 html.ag-cursor-enabled.ag-cursor-levitate [data-ag-surface="active"] {
@@ -1183,7 +1182,6 @@ html.ag-cursor-enabled.ag-cursor-levitate [data-ag-tilt]::after {
   pointer-events: none;
   z-index: 1;
   opacity: calc(var(--ag-spot-opacity, 0) * var(--ag-intensity, 1));
-  transition: opacity 0.24s ease;
   background: radial-gradient(
     240px circle at var(--ag-mx, 50%) var(--ag-my, 50%),
     color-mix(in srgb, var(--ag-accent, var(--cyan)) 11%, transparent),

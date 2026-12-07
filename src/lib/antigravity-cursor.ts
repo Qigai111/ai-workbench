@@ -207,6 +207,40 @@ export function formatCardBadge(raw: string | null | undefined): string {
   return cleaned.length > 10 ? `${cleaned.slice(0, 9)}…` : cleaned;
 }
 
+/**
+ * 计算悬浮微标胶囊坐标：靠视口右缘自动向左翻转，靠顶缘自动向下翻转，避免裁切出屏。
+ */
+export function computeBadgePosition(
+  x: number,
+  y: number,
+  badgeW: number,
+  badgeH: number,
+  viewportW: number,
+  viewportH: number,
+): { x: number; y: number } {
+  const pad = 8;
+  const gapX = 16;
+  const gapY = 12;
+  let bx = x + gapX;
+  if (bx + badgeW > viewportW - pad) {
+    bx = x - badgeW - gapX;
+  }
+  let by = y - badgeH - gapY;
+  if (by < pad) {
+    by = y + 18;
+  }
+  return {
+    x: clamp(bx, pad, Math.max(pad, viewportW - badgeW - pad)),
+    y: clamp(by, pad, Math.max(pad, viewportH - badgeH - pad)),
+  };
+}
+
+function hasFocusedEditable(container: HTMLElement): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !container.contains(active)) return false;
+  return active.matches("input, textarea, select, [contenteditable='true'], [contenteditable='']");
+}
+
 function isStyledCardSurface(el: HTMLElement): boolean {
   if (el.hasAttribute("data-ag-tilt") || el.hasAttribute("data-ag-spotlight")) return true;
   try {
@@ -394,6 +428,20 @@ interface MagneticEntry {
   sy: SpringChannel;
 }
 
+interface SurfaceMotion {
+  rx: number;
+  ry: number;
+  lift: number;
+  spot: number;
+  trx: number;
+  try: number;
+  tlift: number;
+  tspot: number;
+  mx: number;
+  my: number;
+  active: boolean;
+}
+
 export class AntigravityCursorController {
   private options: ResolvedOptions;
   private feel: FeelParams;
@@ -455,7 +503,8 @@ export class AntigravityCursorController {
   private hover: HoverState | null = null;
   private magneticMap = new Map<HTMLElement, MagneticEntry>();
   private activeSurfaceEl: HTMLElement | null = null;
-  private activeSurfaceTilt = false;
+  private surfaceMap = new Map<HTMLElement, SurfaceMotion>();
+  private badge = { x: 0, y: 0, opacity: 0, scale: 0.9, initialized: false, w: 72, h: 22 };
 
   private fieldDots: FieldNode[] = [];
   private shockwaves: Shockwave[] = [];
@@ -974,7 +1023,7 @@ export class AntigravityCursorController {
       this.hover = null;
       this.snapLeaveAt = 0;
     }
-    this.resetActiveSurface();
+    this.releaseActiveSurface();
     this.pointer.scrollKick = clamp(this.pointer.scrollKick + 0.55, 0, 1);
     this.wake();
   };
@@ -1017,7 +1066,7 @@ export class AntigravityCursorController {
     this.pointer.charge = 0;
     this.pointer.allowVortex = false;
     this.releaseAllMagnetic();
-    this.resetActiveSurface();
+    this.clearAllSurfacesImmediate();
     if (this.options.theme === "auto") {
       this.isLight = this.resolveIsLight();
       this.syncVisualVars();
@@ -1053,7 +1102,7 @@ export class AntigravityCursorController {
     this.hover = null;
     this.snapLeaveAt = 0;
     this.releaseAllMagnetic();
-    this.resetActiveSurface();
+    this.releaseActiveSurface();
     this.syncNativeCursorVisibility();
     this.wake();
   };
@@ -1162,28 +1211,40 @@ export class AntigravityCursorController {
     return null;
   }
 
-  private resetActiveSurface(): void {
+  private releaseActiveSurface(): void {
     if (this.activeSurfaceEl) {
-      if (this.activeSurfaceTilt) {
-        this.activeSurfaceEl.style.transform = "";
+      const st = this.surfaceMap.get(this.activeSurfaceEl);
+      if (st) {
+        st.trx = 0;
+        st.try = 0;
+        st.tlift = 0;
+        st.tspot = 0;
+        st.active = false;
       }
-      this.activeSurfaceEl.style.setProperty("--ag-spot-opacity", "0");
-      this.activeSurfaceEl.removeAttribute("data-ag-surface");
       this.activeSurfaceEl = null;
-      this.activeSurfaceTilt = false;
     }
+  }
+
+  private clearAllSurfacesImmediate(): void {
+    for (const [el] of this.surfaceMap) {
+      el.style.transform = "";
+      el.style.setProperty("--ag-spot-opacity", "0");
+      el.removeAttribute("data-ag-surface");
+    }
+    this.surfaceMap.clear();
+    this.activeSurfaceEl = null;
   }
 
   private updateActiveSurface(rawTarget: EventTarget | null, clientX: number, clientY: number): void {
     if (!this.options.enableCardLevitation) {
-      this.resetActiveSurface();
+      this.releaseActiveSurface();
       return;
     }
 
     const surface = this.findCardSurface(rawTarget);
 
     if (this.activeSurfaceEl && this.activeSurfaceEl !== surface) {
-      this.resetActiveSurface();
+      this.releaseActiveSurface();
     }
 
     if (!surface) return;
@@ -1191,20 +1252,33 @@ export class AntigravityCursorController {
     const r = surface.getBoundingClientRect();
     const lx = clientX - r.left;
     const ly = clientY - r.top;
-    surface.setAttribute("data-ag-surface", "active");
-    surface.style.setProperty("--ag-mx", `${lx.toFixed(1)}px`);
-    surface.style.setProperty("--ag-my", `${ly.toFixed(1)}px`);
-    surface.style.setProperty("--ag-spot-opacity", "1");
+    let st = this.surfaceMap.get(surface);
+    if (!st) {
+      st = { rx: 0, ry: 0, lift: 0, spot: 0, trx: 0, try: 0, tlift: 0, tspot: 0, mx: lx, my: ly, active: true };
+      this.surfaceMap.set(surface, st);
+    }
 
-    const wantsTilt = this.options.tiltCards;
+    surface.setAttribute("data-ag-surface", "active");
+    st.mx = lx;
+    st.my = ly;
+    st.tspot = 1;
+    st.active = true;
+
+    // 卡片内表单正在输入时暂停 3D 倾角，仅保留静谧聚光灯，避免打字时画面晃动
+    const wantsTilt = this.options.tiltCards && !hasFocusedEditable(surface);
     if (wantsTilt) {
       const maxDeg = parseFloat(surface.getAttribute("data-ag-tilt-max") ?? "") || DEFAULT_CARD_TILT_DEG;
       const { rotateX, rotateY, liftY } = computeCardTilt(lx, ly, r.width, r.height, maxDeg);
-      surface.style.transform = `perspective(900px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) translateY(${liftY}px)`;
+      st.trx = rotateX;
+      st.try = rotateY;
+      st.tlift = liftY;
+    } else {
+      st.trx = 0;
+      st.try = 0;
+      st.tlift = 0;
     }
 
     this.activeSurfaceEl = surface;
-    this.activeSurfaceTilt = wantsTilt;
   }
 
   private releaseAllMagnetic(): void {
@@ -1487,6 +1561,48 @@ export class AntigravityCursorController {
       }
     }
 
+    // 120fps 平滑驱动所有活跃与离场卡片的 3D 倾角与聚光灯（彻底消除离开时的生硬回弹）
+    let surfaceMoving = false;
+    const surfLerp = clamp(0.18 * dt, 0.05, 0.45);
+    const spotLerp = clamp(0.2 * dt, 0.05, 0.5);
+    for (const [el, st] of this.surfaceMap) {
+      if (!el.isConnected) {
+        this.surfaceMap.delete(el);
+        if (this.activeSurfaceEl === el) this.activeSurfaceEl = null;
+        continue;
+      }
+      st.rx += (st.trx - st.rx) * surfLerp;
+      st.ry += (st.try - st.ry) * surfLerp;
+      st.lift += (st.tlift - st.lift) * surfLerp;
+      st.spot += (st.tspot - st.spot) * spotLerp;
+
+      el.style.setProperty("--ag-mx", `${st.mx.toFixed(1)}px`);
+      el.style.setProperty("--ag-my", `${st.my.toFixed(1)}px`);
+      el.style.setProperty("--ag-spot-opacity", st.spot.toFixed(3));
+
+      const hasTilt = Math.abs(st.rx) > 0.02 || Math.abs(st.ry) > 0.02 || Math.abs(st.lift) > 0.04;
+      if (hasTilt) {
+        el.style.transform = `perspective(900px) rotateX(${st.rx.toFixed(2)}deg) rotateY(${st.ry.toFixed(2)}deg) translateY(${st.lift.toFixed(2)}px)`;
+      } else {
+        el.style.transform = "";
+      }
+
+      const settling =
+        Math.abs(st.trx - st.rx) > 0.02 ||
+        Math.abs(st.try - st.ry) > 0.02 ||
+        Math.abs(st.tlift - st.lift) > 0.04 ||
+        Math.abs(st.tspot - st.spot) > 0.01;
+
+      if (settling) {
+        surfaceMoving = true;
+      } else if (!st.active && !hasTilt && st.spot < 0.01) {
+        el.style.transform = "";
+        el.style.setProperty("--ag-spot-opacity", "0");
+        el.removeAttribute("data-ag-surface");
+        this.surfaceMap.delete(el);
+      }
+    }
+
     // 路由切换、弹窗关闭或 40ms 缝隙防抖超时后释放旧悬停态
     if (this.hover && (!this.hover.el.isConnected || (this.snapLeaveAt > 0 && now - this.snapLeaveAt > 40))) {
       this.hover = null;
@@ -1658,13 +1774,31 @@ export class AntigravityCursorController {
     this.coreEl.style.opacity = core.opacity.toFixed(3);
     this.coreEl.style.transform = `translate3d(${core.x.toFixed(2)}px, ${core.y.toFixed(2)}px, 0) scale(${core.scale.toFixed(3)})`;
 
-    const label = showCursor && this.hover?.label ? this.hover.label : "";
-    if (label) {
-      if (this.badgeEl.textContent !== label) this.badgeEl.textContent = label;
-      this.badgeEl.style.opacity = "1";
-      this.badgeEl.style.transform = `translate3d(${(core.x + 18).toFixed(1)}px, ${(core.y - 28).toFixed(1)}px, 0) scale(1)`;
+    // 高速扫过页面时自动抑制卡片微标闪现；减速/停驻时带边缘防裁切平滑浮现
+    const suppressCardBadge = this.hover?.type === "card" && ptr.speed > 12;
+    const label = showCursor && !suppressCardBadge && this.hover?.label ? this.hover.label : "";
+    const targetBadgeOpacity = label ? 1 : 0;
+    const targetBadgeScale = label ? 1 : 0.9;
+    if (label && this.badgeEl.textContent !== label) {
+      this.badgeEl.textContent = label;
+      const rect = this.badgeEl.getBoundingClientRect();
+      if (rect.width > 0) this.badge.w = rect.width;
+      if (rect.height > 0) this.badge.h = rect.height;
+    }
+    const desiredBadge = computeBadgePosition(core.x, core.y, this.badge.w, this.badge.h, this.width, this.height);
+    if (!this.badge.initialized || this.badge.opacity < 0.02) {
+      this.badge.x = desiredBadge.x;
+      this.badge.y = desiredBadge.y;
+      this.badge.initialized = true;
     } else {
-      this.badgeEl.style.opacity = "0";
+      this.badge.x += (desiredBadge.x - this.badge.x) * clamp(0.28 * dt, 0.08, 0.55);
+      this.badge.y += (desiredBadge.y - this.badge.y) * clamp(0.28 * dt, 0.08, 0.55);
+    }
+    this.badge.opacity += (targetBadgeOpacity - this.badge.opacity) * clamp(0.26 * dt, 0.08, 0.5);
+    this.badge.scale += (targetBadgeScale - this.badge.scale) * clamp(0.26 * dt, 0.08, 0.5);
+    this.badgeEl.style.opacity = this.badge.opacity.toFixed(3);
+    if (this.badge.opacity > 0.01) {
+      this.badgeEl.style.transform = `translate3d(${this.badge.x.toFixed(1)}px, ${this.badge.y.toFixed(1)}px, 0) scale(${this.badge.scale.toFixed(3)})`;
     }
 
     this.currentState = !showCursor ? "STANDBY" : ringState.toUpperCase();
@@ -1844,10 +1978,12 @@ export class AntigravityCursorController {
       springSettled &&
       Math.abs(ring.scaleX - targetSX) < 0.005 &&
       Math.abs(ring.opacity - targetRingOpacity) < 0.01 &&
+      Math.abs(this.badge.opacity - targetBadgeOpacity) < 0.01 &&
       this.shockwaves.length === 0 &&
       this.delayedPulses.length === 0 &&
       this.particles.length === 0 &&
       !magneticActive &&
+      !surfaceMoving &&
       !fieldMoving;
 
     if (isSettled) {
@@ -1881,7 +2017,7 @@ export class AntigravityCursorController {
     this.options.enableVortex = prefs.enableVortex;
     this.options.enableCardLevitation = prefs.enableCardLevitation;
     if (!prefs.enableCardLevitation) {
-      this.resetActiveSurface();
+      this.releaseActiveSurface();
       if (this.hover?.type === "card") {
         this.hover = null;
       }
@@ -1902,7 +2038,7 @@ export class AntigravityCursorController {
     this.syncNativeCursorVisibility();
     if (!this.enabled) {
       this.releaseAllMagnetic();
-      this.resetActiveSurface();
+      this.clearAllSurfacesImmediate();
       this.ringEl.style.opacity = "0";
       this.coreEl.style.opacity = "0";
       this.badgeEl.style.opacity = "0";
@@ -1926,7 +2062,7 @@ export class AntigravityCursorController {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.detachEvents();
     this.releaseAllMagnetic();
-    this.resetActiveSurface();
+    this.clearAllSurfacesImmediate();
     this.host.remove();
     this.hostStyle.remove();
   }
